@@ -2,6 +2,9 @@
 <html lang="en" data-theme="agency">
   <head>
     <meta charset="UTF-8" />
+    <!-- Empty on purpose (no href, so it changes nothing): the hash router looks for a <base> on EVERY link it
+         draws; with none, each look scanned the whole page — 500 brand rows × the whole DOM was the Brands lag. -->
+    <base />
     <link rel="icon" href="/influenceflow-crm/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/influenceflow-crm/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

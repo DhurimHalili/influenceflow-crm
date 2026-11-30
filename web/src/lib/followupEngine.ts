@@ -1,4 +1,4 @@
-import type { Brand, Creator, DayUnit, EmailEvent, EntityStatus, Followup, FollowupRules } from "../types";
+import type { Brand, BrandContact, Creator, DayUnit, EmailEvent, EntityStatus, Followup, FollowupRules } from "../types";
 import { dateFmt, dayKey, parseDay } from "./days.ts";
 import { isAck, quotedOwnDate } from "./replyReader.ts";
 
@@ -75,8 +75,10 @@ export type ThreadInfo = {
 /** What happens when the clock runs out: another follow-up, or (after the cap) a fresh thread. */
 export type NextStep = "followup" | "new-thread";
 
-export type FollowupState = ({ thread?: ThreadInfo }) & (
-  | { kind: "idle"; reason: "no-contact" | "paused" | "closed" | "snoozed"; touches: Touch[]; until?: string; cancel?: Touch }
+/** who = for a brand with several people: whose conversation this is ("Anna Berg", "General email"). */
+export type FollowupState = ({ thread?: ThreadInfo; who?: string }) & (
+  /** covered = someone else at the same brand answered: no need to chase this person (by = who, at = when). */
+  | { kind: "idle"; reason: "no-contact" | "paused" | "closed" | "snoozed" | "covered"; touches: Touch[]; until?: string; cancel?: Touch; by?: string; at?: string }
   /** won = they are Signed / on your roster; agreed = that message is the one that closed the price (confirm it). */
   | { kind: "reply-needed"; since: string; days: number; touches: Touch[]; last: Touch; cancel?: Touch; won?: boolean; agreed?: boolean }
   /** round = the cadence step (what sets the clock); sent = every message you sent since their last reply, on any channel (what the words say). */
@@ -220,11 +222,11 @@ export function rulesFrom(value: unknown): FollowupRules {
 
 // ----- timeline ------------------------------------------------------------------
 
-type Target = { type: "creator" | "brand"; record: Pick<Creator, "id" | "pipeline_status" | "date_contacted" | "archived_at"> & { status_source?: string; followup_snooze_until?: string | null; contact_channel?: string; email_followups?: boolean; lost_at?: string | null; lost_reason?: string; status_updated_at?: string; primary_thread?: string; primary_thread_at?: string | null; new_thread_gap?: number | null } };
+type Target = { type: "creator" | "brand"; lane?: boolean; record: Pick<Creator, "id" | "pipeline_status" | "date_contacted" | "archived_at"> & { status_source?: string; followup_snooze_until?: string | null; contact_channel?: string; email_followups?: boolean; lost_at?: string | null; lost_reason?: string; status_updated_at?: string; primary_thread?: string; primary_thread_at?: string | null; new_thread_gap?: number | null } };
 
-/** Which thread reminders follow (influencers only; a brand's people each have their own threads). Marks the others quiet. */
+/** Which thread reminders follow (an influencer, or one person at a brand — each person has their own threads). Marks the others quiet. */
 function threadView(target: Target, touches: Touch[]): ThreadInfo | undefined {
-  if (target.type !== "creator") return undefined;
+  if (target.type !== "creator" && !target.lane) return undefined;
   const mail = touches.filter((t) => t.source === "gmail" && t.threadId && !t.crossed);
   const started = new Map<string, string>();
   for (const t of mail) if (t.dir === "out" && !started.has(t.threadId!)) started.set(t.threadId!, t.at);
@@ -385,7 +387,11 @@ export function followupState(target: Target, followups: Followup[], events: Ema
   let live = touches.filter((t) => !t.quiet);
   // Their management (or an autoresponder) declined: email is a dead end until
   // something happens on another channel — or a real reply comes in.
-  const managedAt = live.map((t) => t.kind).lastIndexOf("managed_no");
+  // A manager you're actually talking to (they wrote a real message before or
+  // after it) isn't an automatic wall: their "we'll pass" is part of the
+  // conversation, and your emails after it are answers / follow-ups as usual.
+  const conversed = live.some((t) => t.dir === "in" && !silent(t.kind) && t.kind !== "managed_no");
+  const managedAt = conversed ? -1 : live.map((t) => t.kind).lastIndexOf("managed_no");
   if (managedAt >= 0) {
     const after = live.slice(managedAt + 1).filter((t) => !(t.dir === "out" && t.channel === "email"));
     if (!after.length) return { kind: "managed", since: live[managedAt].at, last: live[managedAt], touches, cancel, thread };
@@ -406,7 +412,7 @@ export function followupState(target: Target, followups: Followup[], events: Ema
   // so turning email reminders off (or switching to WhatsApp) never renumbers your follow-ups.
   // A new thread starts the count over: emails in your other threads (and
   // anything before this thread began) are history, not follow-ups in it.
-  const lastReal = touches.map((t) => t.dir === "in" && !silent(t.kind) && t.kind !== "managed_no").lastIndexOf(true);
+  const lastReal = touches.map((t) => t.dir === "in" && !silent(t.kind) && (conversed || t.kind !== "managed_no")).lastIndexOf(true);
   const sent = Math.max(round, touches.slice(lastReal + 1).filter((t) => t.dir === "out" && !t.crossed && !t.otherThread && t.at >= threadFrom).length);
   // After the cap (4 by default) of email follow-ups in one thread, the next
   // step is a fresh thread, not another follow-up — after its own wait.
@@ -490,6 +496,13 @@ const agoWords = (iso: string) => {
 export const lateWords = (n: number, unit?: DayUnit) => `${n} ${unit === "calendar" ? "" : "business "}day${n === 1 ? "" : "s"}`;
 
 export function flagFor(state: FollowupState): Flag | null {
+  const f = flagOf(state);
+  if (!f || !state.who) return f;
+  return { ...f, short: `${f.short} · ${firstWord(state.who)}`, long: `${state.who}: ${f.long}` };
+}
+const firstWord = (who: string) => (/@/.test(who) ? who.split("@")[0] : who.split(/\s+/)[0]).slice(0, 18);
+
+function flagOf(state: FollowupState): Flag | null {
   if (state.cancel) {
     const when = sendsAt(state.cancel.at);
     const reply = [...state.touches].reverse().find((t) => t.dir === "in" && !silent(t.kind));
@@ -499,7 +512,7 @@ export function flagFor(state: FollowupState): Flag | null {
     case "managed":
       return { tone: "managed", short: "Managed · DM them", long: `Their management turned this down by email ${agoWords(state.since)}${state.last.counterpart ? ` (${state.last.counterpart})` : ""} — it looks automatic, so they may never have seen it. Reach them on Instagram, TikTok or WhatsApp instead.` };
     case "reach-back":
-      return { tone: "reach", short: "New thread · said no", long: `They said no ${agoWords(state.since)}${state.reason ? ` — ${state.reason.toLowerCase()}` : ""}. ${state.wait ? `It's been ${state.wait}` : "Time has passed"}: start a fresh email with a new subject. Plans and budgets change.` };
+      return { tone: "reach", short: "Try again · said no", long: `They said no ${agoWords(state.since)}${state.reason ? ` — ${state.reason.toLowerCase()}` : ""}. ${state.wait ? `It's been ${state.wait}` : "Time has passed"}: write them a fresh email with a new subject (not a follow-up — they answered). Plans and budgets change.` };
     case "due":
       if (state.next === "new-thread") return { tone: "thread", short: state.overdueDays > 0 ? `New thread · ${state.overdueDays}d late` : "Start a new thread", long: `${state.round - 1} follow-ups and no reply in this thread — start a fresh email with a new subject instead of another follow-up${state.overdueDays > 0 ? ` (the window closed ${lateWords(state.overdueDays, state.unit)} ago)` : state.by && state.by !== state.due ? `, best by ${weekday(state.by)}` : ""}` };
       return { tone: "due", short: state.overdueDays > 0 ? `Follow up · ${state.overdueDays}d late` : "Follow up today", long: `No reply to ${lastLabel(state)} — send your ${nextFollowupLabel(state.sent ?? state.round)}${state.overdueDays > 0 ? ` (due ${lateWords(state.overdueDays, state.unit)} ago)` : " today"}` };
@@ -509,7 +522,7 @@ export function flagFor(state: FollowupState): Flag | null {
       if (state.won) return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `${state.last.kind === "team" ? "Their team" : "They"} wrote ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} and it's still unanswered — they're on your roster, so nothing else will remind you` };
       if (state.last.kind === "no") return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `They said no ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} while the deal was open — thank them and mark them Denied; you'll get a reminder to reach back in a month` };
       if (state.last.kind === "maybe_no") return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `Their reply ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} reads like a no, but it isn't certain — answer them, or open the profile and decide` };
-      return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `${state.last.kind === "team" ? "Their team" : "They"} wrote ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} — your turn to answer` };
+      return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `${state.last.kind === "team" || state.last.kind === "managed_no" ? "Their team" : "They"} wrote ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} — your turn to answer` };
     case "waiting": {
       if (state.last.scheduled) {
         const when = sendsAt(state.last.at);
@@ -558,17 +571,142 @@ function nextWorkday(from: Date, rules: FollowupRules) {
 
 export type Chase = { type: "creator" | "brand"; id: string; name: string; state: FollowupState; flag: Flag | null };
 
-export function chaseList(creators: Creator[], brands: Brand[], followups: Followup[], events: EmailEvent[], rules: FollowupRules, now = new Date()): Chase[] {
+export function chaseList(creators: Creator[], brands: Brand[], followups: Followup[], events: EmailEvent[], rules: FollowupRules, now = new Date(), brandRules: FollowupRules = rules, contacts: BrandContact[] = []): Chase[] {
   const byEntity = new Map<string, EmailEvent[]>();
-  for (const e of events) byEntity.set(e.entity_id, [...(byEntity.get(e.entity_id) || []), e]);
+  for (const e of events) { const l = byEntity.get(e.entity_id); if (l) l.push(e); else byEntity.set(e.entity_id, [e]); }
   const fuByEntity = new Map<string, Followup[]>();
   for (const f of followups) {
     const key = f.creator_id || f.brand_id || "";
-    if (key) fuByEntity.set(key, [...(fuByEntity.get(key) || []), f]);
+    if (!key) continue;
+    const l = fuByEntity.get(key); if (l) l.push(f); else fuByEntity.set(key, [f]);
   }
+  const people = new Map<string, BrandContact[]>();
+  for (const c of contacts) { const l = people.get(c.brand_id); if (l) l.push(c); else people.set(c.brand_id, [c]); }
   const make = (type: "creator" | "brand", record: Creator | Brand): Chase => {
-    const state = followupState({ type, record: record as Creator }, fuByEntity.get(record.id) || [], byEntity.get(record.id) || [], rules, now);
+    if (type === "brand") {
+      // A brand with people: each person has their own conversation; the brand shows the one that needs you most.
+      const lanes = brandLanes(record as Brand, people.get(record.id) || [], byEntity.get(record.id) || [], fuByEntity.get(record.id) || [], brandRules, now);
+      const lead = leadLane(lanes);
+      if (lead) return { type, id: record.id, name: record.name, state: lead.state, flag: flagFor(lead.state) };
+    }
+    const state = followupState({ type, record: record as Creator }, fuByEntity.get(record.id) || [], byEntity.get(record.id) || [], type === "brand" ? brandRules : rules, now);
     return { type, id: record.id, name: record.name, state, flag: flagFor(state) };
   };
   return [...creators.filter((c) => !c.archived_at).map((c) => make("creator", c)), ...brands.filter((b) => !b.archived_at).map((b) => make("brand", b))];
+}
+
+// ----- a brand's people ----------------------------------------------------------
+//
+// An agency writes to several people at one brand (the partnerships lead, the
+// influencer manager, the general inbox). Each one is a LANE: their own emails,
+// their own follow-up clock and threads. Mail is matched to a person by address;
+// a colleague who answers in someone's thread joins that person's lane. Once
+// anyone at the brand really answers, nobody else there is chased ("covered").
+
+export type LaneKind = "person" | "general" | "second" | "other";
+export type Lane = {
+  key: string;
+  kind: LaneKind;
+  contact?: BrandContact;
+  email: string;
+  /** "Anna Berg" · "General email" (or your label) · an address you haven't saved. */
+  label: string;
+  title: string;
+  events: EmailEvent[];
+  followups: Followup[];
+  state: FollowupState;
+  sent: number;
+  replies: number;
+  firstAt: string;
+  lastAt: string;
+  lastDir: "in" | "out" | "";
+  /** Other addresses that wrote in this person's threads (a colleague who answered for them). */
+  via: string[];
+};
+
+const laneOrder: Record<string, number> = { "reply-needed": 0, due: 1, "reach-back": 2, waiting: 3, managed: 4, exhausted: 5, idle: 6 };
+const realIn = (e: EmailEvent) => e.direction === "in" && e.reply_kind !== "auto" && e.reply_kind !== "reaction" && !e.bounced_at;
+
+export function brandLanes(brand: Brand, contacts: BrandContact[], events: EmailEvent[], followups: Followup[], rules: FollowupRules, now = new Date()): Lane[] {
+  const low = (x: string | undefined | null) => String(x || "").trim().toLowerCase();
+  const seeds: { key: string; kind: LaneKind; contact?: BrandContact; email: string; label: string; title: string }[] = [];
+  const byAddr = new Map<string, string>();
+  // A person is a lane even without an email (a LinkedIn DM logged to them); an inbox only with an address.
+  const seed = (x: (typeof seeds)[number]) => {
+    if (x.email && byAddr.has(x.email)) return;
+    if (!x.email && x.kind !== "person") return;
+    if (x.email) byAddr.set(x.email, x.key);
+    seeds.push(x);
+  };
+  for (const c of contacts) seed({ key: `p:${c.id}`, kind: "person", contact: c, email: low(c.email), label: `${c.first_name} ${c.last_name}`.trim() || low(c.email), title: c.title || "" });
+  seed({ key: "general", kind: "general", email: low(brand.contact_email), label: (brand.contact_email_label || "").trim() || "General email", title: "" });
+  seed({ key: "second", kind: "second", email: low(brand.secondary_email), label: (brand.secondary_email_label || "").trim() || "Second email", title: "" });
+  const mail = [...events].sort((a, b) => a.at.localeCompare(b.at));
+  // Who each thread belongs to: the first saved person it was with.
+  const threadLane = new Map<string, string>();
+  for (const e of mail) { const k = byAddr.get(low(e.counterpart)); if (k && e.thread_id && !threadLane.has(e.thread_id)) threadLane.set(e.thread_id, k); }
+  const laneEvents = new Map<string, EmailEvent[]>();
+  const via = new Map<string, Set<string>>();
+  for (const e of mail) {
+    const addr = low(e.counterpart);
+    let k = byAddr.get(addr) || (e.thread_id ? threadLane.get(e.thread_id) : undefined);
+    if (k && !byAddr.has(addr) && addr) { const v = via.get(k) || new Set<string>(); v.add(addr); via.set(k, v); }
+    if (!k) {
+      // Someone at the brand you haven't saved yet: their own lane, so nothing is lost.
+      k = `o:${addr || "unknown"}`;
+      if (!seeds.some((s) => s.key === k)) seeds.push({ key: k, kind: "other", email: addr, label: addr || "Unknown address", title: "" });
+      if (e.thread_id && !threadLane.has(e.thread_id)) threadLane.set(e.thread_id, k);
+    }
+    const l = laneEvents.get(k); if (l) l.push(e); else laneEvents.set(k, [e]);
+  }
+  // Touches logged by hand: to the person you picked; older ones (no person) to the general inbox, else the one person.
+  const withMail = seeds.filter((s) => laneEvents.has(s.key));
+  const fallback = seeds.find((s) => s.key === "general" && s.email) || (withMail.length === 1 ? withMail[0] : seeds.length === 1 ? seeds[0] : undefined);
+  const laneFollowups = new Map<string, Followup[]>();
+  for (const f of followups) {
+    const k = f.contact_id && seeds.some((s) => s.key === `p:${f.contact_id}`) ? `p:${f.contact_id}` : fallback?.key;
+    if (!k) continue;
+    const l = laneFollowups.get(k); if (l) l.push(f); else laneFollowups.set(k, [f]);
+  }
+  if (!seeds.length) return [];
+  const lanes: Lane[] = seeds.filter((s) => laneEvents.has(s.key) || laneFollowups.has(s.key) || s.kind === "person" || s.kind === "general").map((s) => {
+    const ev = laneEvents.get(s.key) || [];
+    const fu = laneFollowups.get(s.key) || [];
+    const personal = s.contact && (s.contact.pipeline_status === "denied" || s.contact.pipeline_status === "no_reply") ? s.contact.pipeline_status : "";
+    const record = {
+      ...brand,
+      pipeline_status: personal || brand.pipeline_status,
+      date_contacted: s.contact ? s.contact.date_contacted : s.kind === "general" ? brand.date_contacted : null,
+      lost_at: personal === "denied" ? s.contact?.lost_at || brand.lost_at : brand.lost_at,
+      primary_thread: "", primary_thread_at: null,
+    };
+    const state = followupState({ type: "brand", lane: true, record: record as unknown as Creator }, fu, ev, rules, now);
+    const live = ev.filter((e) => !e.scheduled);
+    const last = live[live.length - 1];
+    return { ...s, events: ev, followups: fu, state: { ...state, who: s.label }, sent: ev.filter((e) => e.direction === "out").length, replies: ev.filter(realIn).length, firstAt: ev[0]?.at || "", lastAt: last?.at || "", lastDir: last?.direction || "", via: [...(via.get(s.key) || [])] };
+  });
+  // Covered: someone else at the brand answered after you first wrote to this person — don't chase them.
+  for (const l of lanes) {
+    if (l.replies || !(l.state.kind === "due" || l.state.kind === "waiting" || l.state.kind === "exhausted")) continue;
+    const firstOut = l.events.find((e) => e.direction === "out")?.at || l.firstAt;
+    const answer = lanes.filter((o) => o !== l).flatMap((o) => o.events.filter(realIn).map((e) => ({ e, o }))).filter((x) => !firstOut || x.e.at > firstOut).sort((a, b) => b.e.at.localeCompare(a.e.at))[0];
+    if (answer) l.state = { kind: "idle", reason: "covered", touches: l.state.touches, cancel: l.state.cancel, thread: l.state.thread, who: l.label, by: answer.o.label, at: answer.e.at };
+  }
+  return lanes;
+}
+
+/** The lane that needs you most: a scheduled email to cancel, a reply owed (oldest first), a follow-up due (latest first), the next one waiting. */
+export function leadLane(lanes: Lane[]): Lane | undefined {
+  const active = lanes.filter((l) => l.events.length || l.followups.length || l.state.kind !== "idle");
+  if (!active.length) return undefined;
+  const score = (l: Lane) => (l.state.cancel ? -1 : laneOrder[l.state.kind] ?? 9);
+  return [...active].sort((a, b) => {
+    const d = score(a) - score(b);
+    if (d) return d;
+    const sa = a.state as { since?: string; due?: string; overdueDays?: number }, sb = b.state as { since?: string; due?: string; overdueDays?: number };
+    if (a.state.kind === "reply-needed") return (sa.since || "").localeCompare(sb.since || "");
+    if (a.state.kind === "due") return (sb.overdueDays || 0) - (sa.overdueDays || 0);
+    if (a.state.kind === "waiting") return (sa.due || "").localeCompare(sb.due || "");
+    return b.lastAt.localeCompare(a.lastAt);
+  })[0];
 }

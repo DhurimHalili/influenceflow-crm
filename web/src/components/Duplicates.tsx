@@ -5,6 +5,7 @@ import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
 import { brandDuplicates, creatorDuplicates, DUP_LABELS, type DupGroup, type DupKind } from "../lib/duplicates";
 import { compact, dateLabel } from "../lib/utils";
+import { shared } from "../lib/shared";
 import { STATUS_LABELS, type Brand, type Creator, type EntityStatus } from "../types";
 import { Avatar, Button, FieldMergeReview, Modal, StatusBadge } from "./ui";
 
@@ -22,16 +23,21 @@ const OPEN_EVENT = "if:dup-review";
 type Rec = Creator | Brand;
 const noun = (kind: DupKind, n: number) => (kind === "creator" ? (n === 1 ? "influencer" : "influencers") : n === 1 ? "brand" : "brands");
 
+const NONE: string[] = [];
+const indexed = (groups: DupGroup[]) => {
+  const byId = new Map<string, DupGroup>();
+  for (const g of groups) for (const id of g.ids) if (!byId.has(id)) byId.set(id, g);
+  return { groups, byId };
+};
+// One answer for every list, tag and strip that asks (it was worked out per component).
+const creatorDups = shared((creators: Creator[], dismissed: string[]) => indexed(creatorDuplicates(creators, dismissed)));
+const brandDups = shared((brands: Brand[], dismissed: string[]) => indexed(brandDuplicates(brands, dismissed)));
+
 export function useDuplicates(kind: DupKind) {
   const data = useData();
   const { toast } = useToast();
   const dismissed = data.profile.preferences?.not_duplicates;
-  const groups = useMemo(() => (kind === "creator" ? creatorDuplicates(data.creators, dismissed || []) : brandDuplicates(data.brands, dismissed || [])), [kind, data.creators, data.brands, dismissed]);
-  const byId = useMemo(() => {
-    const map = new Map<string, DupGroup>();
-    for (const g of groups) for (const id of g.ids) if (!map.has(id)) map.set(id, g);
-    return map;
-  }, [groups]);
+  const { groups, byId } = kind === "creator" ? creatorDups(data.creators, dismissed || NONE) : brandDups(data.brands, dismissed || NONE);
   const strong = groups.filter((g) => g.strong);
   const setDismissed = (next: string[]) => data.updateProfile({ preferences: { ...data.profile.preferences, not_duplicates: next.slice(-1000) } });
   const keepBoth = (group: DupGroup) => {

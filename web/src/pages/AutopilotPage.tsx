@@ -1,6 +1,6 @@
 import { AnswerGuard } from "../components/AnswerGuard";
 import { TrimList, useMailboxTrims } from "../components/LimitGuard";
-import { AlertTriangle, ArrowRight, BedDouble, Check, ChevronDown, Clock3, Layers, Loader2, Mail, Moon, PenLine, PlaneTakeoff, RefreshCcw, RotateCcw, Send, ShieldCheck, Sparkles, Square, Undo2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, BedDouble, Building2, Check, ChevronDown, Clock3, Layers, Loader2, Mail, Moon, PenLine, PlaneTakeoff, RefreshCcw, RotateCcw, Send, ShieldCheck, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useCoach } from "../components/Coach";
@@ -19,6 +19,7 @@ import { useAutopilotWaiting } from "../components/AutopilotTag";
 import { minutesOf } from "../lib/autopilot";
 import { dateFmt } from "../lib/days";
 import { FillAsk } from "../components/FillAsk";
+import { BrandDesk } from "../components/BrandDesk";
 
 // Autopilot: follow-ups the CRM sends for you — only to influencers who never
 // answered, with your own templates, at their daytime, never past your
@@ -92,6 +93,7 @@ export default function AutopilotPage() {
 
   // The same "due today" as the Follow up now chip on Influencers (no new-thread rounds, nothing Autopilot already has).
   const chase = useChase();
+  const [side, setSide] = useSessionState<"creators" | "brands">("ap.side", "creators");
   const apWaiting = useAutopilotWaiting();
   const dueNow = chase.due.filter((c) => c.type === "creator" && (c.state as { next?: string }).next !== "new-thread" && !apWaiting.has(c.id)).length;
   const marked = auto.pool.byHand.filter((b) => b.why === "marked");
@@ -175,7 +177,13 @@ export default function AutopilotPage() {
 
   const header = <PageHeader eyebrow="Follow-ups on autopilot" title="Autopilot" description="The CRM follows up with influencers who never answered — your own words, in their daytime, never past your midnight. The moment someone replies, anything waiting for them is cancelled." actions={<Link className="btn btn-secondary btn-md" to="/app/settings#follow-templates"><Layers size={15} /> Templates · {total}</Link>} />;
 
-  if (!gmail.connected) return <div className="ap">{header}<section className="ap-setup"><Mail size={22} /><div><h2>Connect Gmail first</h2><p>Autopilot replies in your real Gmail threads, from the mailbox that wrote to them.</p></div><Link className="btn btn-primary btn-md" to="/app/settings#gmail">Connect Gmail <ArrowRight size={15} /></Link></section></div>;
+  const brandDue = chase.due.filter((c) => c.type === "brand").length + chase.reply.filter((c) => c.type === "brand").length;
+  const sideTabs = <div className="ap-side-tabs" role="tablist" aria-label="Who to follow up">
+    <button type="button" role="tab" aria-selected={side === "creators"} className={side === "creators" ? "on" : ""} onClick={() => setSide("creators")}><PlaneTakeoff size={14} aria-hidden="true" /> Influencers<b>{dueNow}</b></button>
+    <button type="button" role="tab" aria-selected={side === "brands"} className={side === "brands" ? "on" : ""} onClick={() => setSide("brands")}><Building2 size={14} aria-hidden="true" /> Brands<b>{brandDue}</b></button>
+  </div>;
+  if (side === "brands") return <div className="ap">{header}{sideTabs}<BrandDesk /></div>;
+  if (!gmail.connected) return <div className="ap">{header}{sideTabs}<section className="ap-setup"><Mail size={22} /><div><h2>Connect Gmail first</h2><p>Autopilot replies in your real Gmail threads, from the mailbox that wrote to them.</p></div><Link className="btn btn-primary btn-md" to="/app/settings#gmail">Connect Gmail <ArrowRight size={15} /></Link></section></div>;
 
   const queue = [...auto.today].sort((a, b) => a.send_at.localeCompare(b.send_at));
   const upcoming = queue.filter((i) => i.status === "pending" || i.status === "sending");
@@ -193,8 +201,10 @@ export default function AutopilotPage() {
     ...(plan?.blocked || []).map((b) => ({ id: b.creatorId, name: b.name, round: b.round, asked: b.asked, kind: b.kind })),
   ];
 
+
   return <div className="ap">
     {header}
+    {sideTabs}
     <AnswerGuard people={unanswered} />
     {!total && <section className="ap-setup">
       <PenLine size={22} />

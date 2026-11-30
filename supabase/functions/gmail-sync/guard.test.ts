@@ -89,5 +89,16 @@ const queue = [
   eq("no permission to cancel in Gmail: tried once, logged once as blocked", [tries.length, logged.map((l) => [l.status, l.note])], [1, [["blocked", "needs_modify"]]]);
 }
 
+{
+  // Nov 2026 (owner): emailing a BRAND counts toward the mailbox's limit like any email — at 20 of 20 with an
+  // Autopilot follow-up waiting, your email to a brand's partnerships lead takes that follow-up back.
+  const calls: Call[] = [];
+  const brandMail = { gmail_id: "brand1", mailbox: BOX, thread_id: "tb", direction: "out", at: iso(NOW - 60_000), scheduled: false, entity_type: "brand", entity_id: "b-1" };
+  const db = recorder({ profiles: [{ preferences: prefs }], email_events: [...sent.slice(0, 19), brandMail], autosend_queue: [queue[0]], mailbox_trims: [] }, calls);
+  const n = await guardMailboxes(db, "u1", rows, () => Promise.resolve({ ok: true }), NOW);
+  const apCancels = calls.filter((c) => c.table === "autosend_queue" && c.op === "update").map((c) => c.filters.find((f) => f[0] === "id")?.[1]);
+  eq("a brand email counts: 21 of 20 → the waiting Autopilot follow-up is taken back", [n, apCancels], [1, ["ap-early"]]);
+}
+
 if (failed) { console.error(`\n${failed} failed`); Deno.exit(1); }
 console.log("\nall mailbox guard server tests passed");

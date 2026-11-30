@@ -8,6 +8,7 @@ import { AGE_BANDS, agreesWithLinkedin, companyView, FACT_LABEL, LINKEDIN_SIZES,
 import { CompanyEdit } from "./CompanyEdit";
 import { brandDomain, countryName } from "../lib/match";
 import type { Brand } from "../types";
+import { brandHome, type BrandHome } from "../lib/geo";
 
 // The Brands list seen as companies (owner's rule, Nov 2026): how big, how much they make, how old, where,
 // listed or part of a group, whether they run a creator program, what their products cost. Every number comes
@@ -26,6 +27,28 @@ const FLAGS: { key: string; label: string; icon: ReactNode; test: (v: CompanyVie
   { key: "store", label: "Online store", icon: <ShoppingBag size={13} />, test: (v) => v.products > 0 || !!v.shop, tip: "Sells online: products listed on their own site" },
   { key: "unknown", label: "No facts yet", icon: <Sparkles size={13} />, test: (v) => v.quality === "none", tip: "Nothing on record yet — small brands often have no official record. Open a brand and use Edit facts to add what you know." },
 ];
+
+/** Where each brand is based (lib/geo `brandHome`) — from the same research in memory, nothing downloaded. */
+export function useBrandHomes(brands: Brand[], views: Map<string, CompanyView>) {
+  const m = useMatch();
+  return useMemo(() => {
+    const out = new Map<string, BrandHome>();
+    for (const b of brands) {
+      const intel = m.intel.get(b.id)?.intel || null;
+      const domain = brandDomain(b);
+      const geo = intel && (!domain || !intel.company || intel.company.domain === domain) ? intel.geo : null;
+      const h = brandHome({ facts: views.get(b.id)?.country || null, geo, domain: b.domain });
+      if (h) out.set(b.id, h);
+    }
+    return out;
+  }, [brands, views, m.intel]);
+}
+
+/** "DE Germany" — the code in a quiet box (flag emoji don't show on Windows), dashed when it's only a guess from the website. */
+export function CountryTag({ home, short }: { home?: BrandHome | null; short?: boolean }) {
+  if (!home) return <span className="ctag none" title="Not known yet — it fills in once their website is read">—</span>;
+  return <span className={`ctag${home.sure ? "" : " guess"}`} title={home.why}><b>{home.code}</b>{!short && countryName(home.code)}</span>;
+}
 
 /** Every brand's company, from the research already loaded. */
 export function useCompanies(brands: Brand[]) {

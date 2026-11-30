@@ -1,9 +1,11 @@
 import { useMemo, useSyncExternalStore } from "react";
+import { shared } from "../lib/shared";
+import type { Brand, BrandContact, Creator, EmailEvent, Followup, FollowupRules } from "../types";
 import { useData } from "../contexts/DataContext";
 import { chaseList, type Chase } from "../lib/followupEngine";
 import { dayShort, dayWord, followupsPaused, followupsResume, modeOn, normalizeWeekend, sendingPaused, sendingResumes, type DayMode } from "../lib/dayMode";
 import { mailboxesByRecord } from "../lib/mailboxOf";
-import { DEFAULT_FOLLOWUP_RULES } from "../lib/prefs";
+import { brandRulesOf, DEFAULT_FOLLOWUP_RULES } from "../lib/prefs";
 import { latestReplies, noVerdict, notInterested, type NoLevel, type NoVerdict } from "../lib/saidNo";
 
 export type NoEntry = { verdict: NoVerdict | null; group: NoLevel | "denied"; type: "creator" | "brand"; denied: boolean };
@@ -73,14 +75,9 @@ function dayInfoFor(weekend: unknown, day: string): DayInfo {
   return info;
 }
 
-/** Follow-up state of every influencer and brand, by id. */
-export function useChase() {
-  const data = useData();
-  const day = useToday();
-  const rules = data.profile.preferences?.followup_rules || DEFAULT_FOLLOWUP_RULES;
-  const today = useDayMode();
-  return useMemo(() => {
-    const list = chaseList(data.creators, data.brands, data.followups, data.emailEvents || [], rules);
+/** Follow-up state of every influencer and brand, by id — worked out once for the whole app per change. */
+const chaseOf = shared((creators: Creator[], brands: Brand[], followups: Followup[], events: EmailEvent[], rules: FollowupRules, _day: string, today: DayInfo, brandRules: FollowupRules, contacts: BrandContact[]) => {
+    const list = chaseList(creators, brands, followups, events, rules, new Date(), brandRules, contacts);
     const byId = new Map<string, Chase>(list.map((c) => [c.id, c]));
     const dueAll = list.filter((c) => c.state.kind === "due");
     const replyAll = list.filter((c) => c.state.kind === "reply-needed");
@@ -97,9 +94,9 @@ export function useChase() {
     /** Said no a while ago: time to try again. */
     const reach = list.filter((c) => c.state.kind === "reach-back");
     /** Said no by email (clear or maybe), or marked Denied: the "Not interested" list. */
-    const last = latestReplies(data.emailEvents || []);
+    const last = latestReplies(events);
     const no = new Map<string, NoEntry>();
-    for (const [type, records] of [["creator", data.creators], ["brand", data.brands]] as const) {
+    for (const [type, records] of [["creator", creators], ["brand", brands]] as const) {
       for (const r of records) {
         if (r.archived_at) continue;
         const verdict = noVerdict(r, last.get(r.id));
@@ -110,6 +107,15 @@ export function useChase() {
     /** Which mailbox each record is emailed from (where the conversation runs now, and every one that ever wrote). */
     const boxes = mailboxesByRecord(list);
     return { list, byId, due, reply, cancel, managed, reach, rules, today, parked, no, boxes };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.creators, data.brands, data.followups, data.emailEvents, rules, day, today]);
+});
+
+const NO_EVENTS: EmailEvent[] = [];
+export function useChase() {
+  const data = useData();
+  const day = useToday();
+  const prefs = data.profile.preferences;
+  const rules = prefs?.followup_rules || DEFAULT_FOLLOWUP_RULES;
+  const brandRules = useMemo(() => (prefs?.brand_followup_rules ? brandRulesOf(prefs) : rules), [prefs, rules]);
+  const today = useDayMode();
+  return chaseOf(data.creators, data.brands, data.followups, data.emailEvents || NO_EVENTS, rules, day, today, brandRules, data.contacts);
 }

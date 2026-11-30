@@ -327,3 +327,15 @@ export const parsePriorityCell = (value: string) => {
 export const pctText = (n: number) => (Number.isFinite(n) ? String(Math.round(n * 100) / 100) : "0");
 /** Male share of an audience: what the source printed, else 100 − female. */
 export const malePct = (a: { gender_female_pct: number; gender_male_pct?: number }) => a.gender_male_pct || Math.round((100 - a.gender_female_pct) * 100) / 100;
+
+/**
+ * "https://www.Brand.com/en/?srsltid=…#top" → "brand.com/en" — the website we keep for a brand.
+ * Query strings and fragments are never part of a brand's site (Google's `srsltid`, `utm_*`, referral codes),
+ * the host is lower-case, and a trailing slash or "index.html" is dropped. Pure, safe on any input.
+ */
+export const cleanWebsite = (value: string) => {
+  let v = String(value || "").trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "");
+  v = v.split(/[?#]/)[0].replace(/\/(?:index\.html?)?$/i, "").replace(/\/+$/, "");
+  const slash = v.indexOf("/");
+  return slash < 0 ? v.toLowerCase() : v.slice(0, slash).toLowerCase() + v.slice(slash);
+};

@@ -1,5 +1,5 @@
 // Run: cd web && node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/geo.test.ts
-import { affinity, audienceOf, brandMarkets, marketFit, tldCountry } from "./geo.ts";
+import { affinity, audienceOf, brandHome, brandMarkets, marketFit, tldCountry } from "./geo.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -57,3 +57,13 @@ yes("…and Hong Kong / China don't lead", !ancel.list.slice(0, 1).some((m) => [
 eq("base currency beats a page currency that followed the visitor", brandMarkets({ domain: "jowua-life.com" }, { currency: "EUR", geo: { shop: "CA", cur: "CAD" } }).list[0]?.code, "CA");
 
 if (fail) { console.log(`\n${fail} failing`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("\nall geo tests pass");
+
+// Where a brand is based (Brands list).
+{
+  const eqh = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) { console.log("FAIL", name, JSON.stringify(got)); process.exitCode = 1; } else console.log("ok  ", name); };
+  eqh("home: company facts win", brandHome({ facts: { v: "SE", verified: true, via: "site" }, geo: { hq: "US" }, domain: "x.de" })?.code, "SE");
+  eqh("home: then the official company home", brandHome({ geo: { hq: "US", shop: "CA" }, domain: "x.de" })?.code, "US");
+  eqh("home: then their store", brandHome({ geo: { shop: "CA" }, domain: "x.com" })?.via, "store");
+  eqh("home: then a country website, marked unsure", brandHome({ domain: "desktronic.de/shop" }), { code: "DE", via: "website", why: "Their website ends in .de", sure: false });
+  eqh("home: a .com says nothing", brandHome({ domain: "acme.com" }), null);
+}

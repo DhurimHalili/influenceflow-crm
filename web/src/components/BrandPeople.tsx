@@ -1,0 +1,186 @@
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, Copy, Crown, Inbox, Linkedin, MessageSquarePlus, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useData } from "../contexts/DataContext";
+import { useToast } from "../contexts/ToastContext";
+import { useChase } from "../hooks/useChase";
+import { copyText } from "../lib/clipboard";
+import { brandLanes, flagFor, leadLane, type Lane } from "../lib/followupEngine";
+import { seniorityOf } from "../lib/peopleFinder";
+import { brandRulesOf } from "../lib/prefs";
+import { dateLabel, daysAgoLabel } from "../lib/utils";
+import { ENTITY_STATUSES, STATUS_LABELS, type Brand, type BrandContact, type EntityStatus } from "../types";
+import { FollowFlag } from "./Conversation";
+import { Avatar, StatusBadge } from "./ui";
+import { WriteEmail } from "./WriteEmail";
+
+// Who you're talking to at a brand. An agency writes to several people at one company
+// (the partnerships lead, the influencer manager, the general inbox): each person is a
+// lane with their own emails, follow-up clock and threads (lib/followupEngine `brandLanes`).
+// Once anyone there answers, the others are "covered" — never chased on top of a live
+// conversation. The card says what to do with each person; the email button writes,
+// replies in their thread, or starts a new one; touches on LinkedIn / calls are logged
+// to that person.
+
+const CHANNELS: { key: string; label: string; kind: "followup" | "reply" }[] = [
+  { key: "email", label: "Email I sent by hand", kind: "followup" },
+  { key: "linkedin", label: "LinkedIn message", kind: "followup" },
+  { key: "call", label: "Call", kind: "followup" },
+  { key: "other", label: "Other touch", kind: "followup" },
+  { key: "reply", label: "They replied (not by email)", kind: "reply" },
+];
+
+/** What the card says about this person right now, in one line. */
+function laneLine(l: Lane): { text: string; tone: "reply" | "due" | "wait" | "covered" | "calm" | "new" } {
+  const s = l.state;
+  if (!l.events.length && !l.followups.length) return { text: l.email ? "Not contacted yet" : "No email — reach them on LinkedIn", tone: "new" };
+  switch (s.kind) {
+    case "reply-needed": return { text: `${l.via.length && l.events[l.events.length - 1]?.counterpart?.toLowerCase() !== l.email ? "A colleague answered" : "Answered"} ${daysAgoLabel(s.since).toLowerCase()} — your turn`, tone: "reply" };
+    case "due": return { text: s.next === "new-thread" ? `No reply after ${s.round - 1} follow-ups — start a new thread` : `Follow-up ${s.sent ?? s.round} due${s.overdueDays > 0 ? ` · ${s.overdueDays}d late` : " today"}`, tone: "due" };
+    case "waiting": return { text: s.last.scheduled ? "Your next email is scheduled" : `You wrote ${daysAgoLabel(s.last.at).toLowerCase()} · ${s.next === "new-thread" ? "new thread" : "follow up"} ${dateLabel(s.due)}`, tone: "wait" };
+    case "idle":
+      if (s.reason === "covered") return { text: `Covered — ${s.by} answered ${daysAgoLabel(s.at).toLowerCase()}, no need to chase`, tone: "covered" };
+      if (s.reason === "snoozed") return { text: "Reminders paused for this brand", tone: "calm" };
+      if (s.reason === "paused") return { text: "Deal won — nobody is chased", tone: "calm" };
+      return { text: `Last touch ${daysAgoLabel(l.lastAt).toLowerCase()}`, tone: "calm" };
+    case "reach-back": return { text: "Said no a while ago — worth a fresh email", tone: "due" };
+    case "managed": return { text: "Declined automatically — try LinkedIn", tone: "calm" };
+    case "exhausted": return { text: "Every follow-up sent — no reply", tone: "calm" };
+  }
+}
+
+/** The last touches as a row of dots: hollow = you, filled = them. */
+function Track({ lane }: { lane: Lane }) {
+  const touches = [...lane.events.map((e) => ({ at: e.at, dir: e.direction, kind: e.reply_kind || "", sched: !!e.scheduled, what: e.subject || "(no subject)" })), ...lane.followups.map((f) => ({ at: f.at, dir: f.kind === "reply" ? "in" as const : "out" as const, kind: "", sched: false, what: f.channel ? `Logged · ${f.channel}` : "Logged touch" }))]
+    .sort((a, b) => a.at.localeCompare(b.at)).slice(-10);
+  if (!touches.length) return null;
+  return <span className="bpp-track" aria-label={`${touches.length} recent touches`}>{touches.map((t, i) => <i key={i} className={`${t.dir}${t.sched ? " sched" : ""}${t.kind === "auto" || t.kind === "reaction" ? " quiet" : ""}`} title={`${t.dir === "in" ? "Them" : t.sched ? "Scheduled" : "You"} · ${dateLabel(t.at)} · ${t.what}`} />)}</span>;
+}
+
+function LogMenu({ onLog }: { onLog: (channel: string, kind: "followup" | "reply") => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => { if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  return <div className="bpl-menu-wrap" ref={ref}>
+    <button type="button" className="bpl-btn" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}><MessageSquarePlus size={14} aria-hidden="true" /> Log</button>
+    {open && <div className="bpl-menu" role="menu">{CHANNELS.map((c) => <button key={c.key} type="button" role="menuitem" onClick={() => { setOpen(false); onLog(c.key === "reply" ? "" : c.key, c.kind); }}>{c.label}</button>)}</div>}
+  </div>;
+}
+
+function PersonCard({ brand, lane, lead, onEdit, onSave }: { brand: Brand; lane: Lane; lead: boolean; onEdit: (c: BrandContact) => void; onSave: (email: string) => void }) {
+  const data = useData();
+  const live = useRef(data);
+  live.current = data;
+  const { toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [more, setMore] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!more) return;
+    const close = (e: MouseEvent | KeyboardEvent) => { if (e instanceof KeyboardEvent ? e.key === "Escape" : !moreRef.current?.contains(e.target as Node)) setMore(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
+  }, [more]);
+  const c = lane.contact;
+  const line = laneLine(lane);
+  const plainState = useMemo(() => ({ ...lane.state, who: undefined }), [lane.state]);
+  const senior = c ? seniorityOf(c.title) : 0;
+  const deals = c ? /partner|influenc|creator|affiliat|talent|ambassador/i.test(c.title) : false;
+  const history = useMemo(() => [...lane.events].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12), [lane.events]);
+  const log = (channel: string, kind: "followup" | "reply") => {
+    const id = data.logTouch({ type: "brand", id: brand.id }, { kind, channel, contactId: c?.id });
+    toast(kind === "reply" ? `${lane.label}'s reply logged` : `Touch with ${lane.label} logged`, "success", { label: "Undo", run: () => live.current.removeTouch({ type: "brand", id: brand.id }, id) });
+  };
+  const copy = () => void copyText(lane.email).then((ok) => toast(ok ? `${lane.email} copied` : "Copy failed", ok ? "success" : "error"));
+  const remove = () => {
+    if (!c || !confirm(`Remove ${lane.label} from ${brand.name}? Their emails stay in the brand's history.`)) return;
+    data.deleteContact(c.id); toast(`${lane.label} removed`);
+  };
+  const name = lane.label;
+  return <article className={`bpl tone-${line.tone}${lead ? " is-lead" : ""} kind-${lane.kind}`}>
+    <header className="bpl-head">
+      {lane.kind === "person" ? <Avatar name={lane.label} size="md" /> : <span className={`bpl-inbox${lane.kind === "other" ? " other" : ""}`} aria-hidden="true">{lane.kind === "other" ? <Users size={18} /> : <Inbox size={18} />}</span>}
+      <div className="bpl-who">
+        <strong title={name}>{name}</strong>
+        <small>{lane.kind === "person" ? c?.title || "No role yet" : lane.kind === "other" ? "Wrote with you · not saved as a person" : "Shared inbox"}</small>
+        <span className="bpl-tags">
+          {lead && <em className="bpl-tag lead">Next up</em>}
+          {senior >= 5 && <em className="bpl-tag senior" title="C-level or founder"><Crown size={10} aria-hidden="true" /> Decision-maker</em>}
+          {deals && <em className="bpl-tag deals" title="Their role covers creator deals"><ShieldCheck size={10} aria-hidden="true" /> Creator deals</em>}
+          {c && !["new", "contacted"].includes(c.pipeline_status) && <StatusBadge status={c.pipeline_status} />}
+        </span>
+      </div>
+      <div className="bpl-more" ref={moreRef}>
+        <button type="button" className="mx-icon-btn" onClick={() => setMore((v) => !v)} aria-haspopup="menu" aria-expanded={more} aria-label={`More for ${lane.label}`}><MoreHorizontal size={15} /></button>
+        {more && <div className="bpl-menu right" role="menu">
+          {c && <button type="button" role="menuitem" onClick={() => { setMore(false); onEdit(c); }}><Pencil size={13} aria-hidden="true" /> Edit person</button>}
+          {lane.kind === "other" && <button type="button" role="menuitem" onClick={() => { setMore(false); onSave(lane.email); }}><UserPlus size={13} aria-hidden="true" /> Save as a person</button>}
+          {lane.email && <button type="button" role="menuitem" onClick={() => { setMore(false); copy(); }}><Copy size={13} aria-hidden="true" /> Copy email</button>}
+          {c && <label className="bpl-menu-status">Their status<select value={c.pipeline_status} onChange={(e) => { const v = e.target.value as EntityStatus; data.updateContact(c.id, { pipeline_status: v }); setMore(false); toast(`${lane.label}: ${STATUS_LABELS[v]}`); }}>{ENTITY_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}</select></label>}
+          {c && <button type="button" role="menuitem" className="danger" onClick={() => { setMore(false); remove(); }}><Trash2 size={13} aria-hidden="true" /> Remove</button>}
+        </div>}
+      </div>
+    </header>
+    <div className="bpl-reach">
+      {lane.email ? <button type="button" className="bpl-addr" onClick={copy} title="Copy">{lane.email}<Copy size={11} aria-hidden="true" /></button> : <span className="bpl-addr none">No email yet</span>}
+      {c?.linkedin_url && <a className="bpl-li" href={/^https?:\/\//.test(c.linkedin_url) ? c.linkedin_url : `https://${c.linkedin_url}`} target="_blank" rel="noopener noreferrer" aria-label={`${lane.label} on LinkedIn`}><Linkedin size={13} aria-hidden="true" /> LinkedIn</a>}
+      {lane.via.length > 0 && <span className="bpl-via" title={lane.via.join(", ")}>+ {lane.via.length === 1 ? lane.via[0] : `${lane.via.length} colleagues`} answered here</span>}
+    </div>
+    <p className={`bpl-line tone-${line.tone}`}><i aria-hidden="true" />{line.text}</p>
+    <div className="bpl-stats">
+      <span><b>{lane.sent}</b> sent</span><span><b>{lane.replies}</b> {lane.replies === 1 ? "reply" : "replies"}</span>
+      {lane.firstAt && <span title={`First email ${dateLabel(lane.firstAt)}`}>since {dateLabel(lane.firstAt)}</span>}
+      <Track lane={lane} />
+      <FollowFlag state={plainState} compact />
+    </div>
+    <footer className="bpl-actions">
+      {lane.email ? <WriteEmail to={lane.email} recordId={brand.id} lane={{ events: lane.events, state: plainState }} compact /> : c?.linkedin_url ? <a className="bpl-btn primary" href={/^https?:\/\//.test(c.linkedin_url) ? c.linkedin_url : `https://${c.linkedin_url}`} target="_blank" rel="noopener noreferrer"><Linkedin size={14} aria-hidden="true" /> Message on LinkedIn</a> : c ? <button type="button" className="bpl-btn" onClick={() => onEdit(c)}><Plus size={14} aria-hidden="true" /> Add their email</button> : null}
+      <LogMenu onLog={log} />
+      {(lane.events.length > 0) && <button type="button" className="bpl-btn ghost" onClick={() => setOpen((v) => !v)} aria-expanded={open}>{open ? "Hide" : "Emails"} <ChevronDown size={13} className={open ? "flip" : ""} aria-hidden="true" /></button>}
+    </footer>
+    {open && <ol className="bpl-history">{history.map((e) => <li key={e.gmail_id} className={e.direction}>
+      <span className="bpl-dir" aria-hidden="true">{e.direction === "in" ? <ArrowDownLeft size={12} /> : <ArrowUpRight size={12} />}</span>
+      <span className="bpl-msg"><b>{e.direction === "in" ? (e.counterpart?.toLowerCase() === lane.email ? "Them" : e.counterpart) : e.scheduled ? "Scheduled" : "You"}</b> · {e.subject || "(no subject)"}{e.snippet && <small>{e.snippet}</small>}</span>
+      <time dateTime={e.at}>{dateLabel(e.at)}</time>
+    </li>)}</ol>}
+  </article>;
+}
+
+export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; contacts: BrandContact[]; onAdd: (prefill?: { email?: string }) => void; onEdit: (c: BrandContact) => void }) {
+  const data = useData();
+  const chase = useChase();
+  const prefs = data.profile.preferences;
+  const rules = useMemo(() => brandRulesOf(prefs), [prefs]);
+  const events = useMemo(() => (data.emailEvents || []).filter((e) => e.entity_id === brand.id), [data.emailEvents, brand.id]);
+  const followups = useMemo(() => data.followups.filter((f) => f.brand_id === brand.id), [data.followups, brand.id]);
+  // The same lanes the lists use — the minute clock comes from useChase's day.
+  const lanes = useMemo(() => brandLanes(brand, contacts, events, followups, rules), [brand, contacts, events, followups, rules]);
+  const lead = leadLane(lanes);
+  const brandFlag = chase.byId.get(brand.id)?.state;
+  const emailed = lanes.filter((l) => l.sent > 0).length;
+  const answered = lanes.filter((l) => l.replies > 0).length;
+  const people = lanes.filter((l) => l.kind === "person").length;
+  // Ones that need you first, then the rest as they were added.
+  const order = (l: Lane) => (l === lead ? 0 : l.state.kind === "reply-needed" ? 1 : l.state.kind === "due" ? 2 : l.kind === "person" ? 3 : l.kind === "general" ? 4 : 5);
+  const sorted = [...lanes].sort((a, b) => order(a) - order(b));
+  const next = lead ? flagFor(lead.state) : null;
+
+  return <div className="bpeople">
+    <div className="bpp-summary">
+      <span className="bpp-stack" aria-hidden="true">{lanes.filter((l) => l.kind === "person").slice(0, 4).map((l) => <Avatar key={l.key} name={l.label} size="sm" />)}{people > 4 && <b>+{people - 4}</b>}</span>
+      <div className="bpp-sum-txt">
+        <strong>{people ? `${people} ${people === 1 ? "person" : "people"}` : "No people yet"}{brand.contact_email ? ` + ${(brand.contact_email_label || "general email").toLowerCase()}` : ""}</strong>
+        <small>{emailed ? `${emailed} emailed · ${answered} answered` : "Nobody emailed yet"}{next && lead ? ` · next: ${next.short.replace(/ · [^·]+$/, "").toLowerCase()} with ${lead.label}` : ""}</small>
+      </div>
+      <div className="bpp-meter" role="img" aria-label={`${answered} of ${emailed || 0} answered`}><i style={{ width: `${emailed ? Math.round((answered / emailed) * 100) : 0}%` }} /></div>
+      {brandFlag && <FollowFlag state={brandFlag} />}
+    </div>
+    {sorted.length > 0 ? <div className="bpp-grid">{sorted.map((l) => <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1} onEdit={onEdit} onSave={(email) => onAdd({ email })} />)}
+      <button type="button" className="bpl-add" onClick={() => onAdd()}><UserPlus size={18} aria-hidden="true" /><span><b>Add a person</b><small>Partnerships, influencer marketing, founder…</small></span></button>
+    </div> : <div className="bpp-empty"><Users size={20} aria-hidden="true" /><span><b>Who decides on creator deals at {brand.name}?</b><small>Add the person you know, or find them below — the partnerships or influencer-marketing lead closes these deals.</small></span><button type="button" className="bpl-btn primary" onClick={() => onAdd()}><UserPlus size={14} aria-hidden="true" /> Add a person</button></div>}
+  </div>;
+}

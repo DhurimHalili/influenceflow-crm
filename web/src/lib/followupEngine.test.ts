@@ -1,7 +1,7 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/followupEngine.test.ts
-import type { EmailEvent, Followup } from "../types";
+import type { Brand, BrandContact, EmailEvent, Followup } from "../types";
 import { DEFAULT_FOLLOWUP_RULES } from "./prefs";
-import { flagFor, followupState, rulesFrom, waitWords } from "./followupEngine";
+import { brandLanes, chaseList, flagFor, followupState, leadLane, rulesFrom, waitWords } from "./followupEngine";
 import { outreachLog, emailsIn, sentIn, withAutopilot } from "./outreach";
 
 let fail = 0;
@@ -44,6 +44,32 @@ const record = (extra: Record<string, unknown> = {}) => ({ type: "creator" as co
   check("an Instagram DM after it restarts the follow-ups", s2.kind === "waiting" ? s2.last.channel : s2.kind, "dm");
 }
 
+// 2b. A talent manager you negotiate with: her "we'll pass" (read as managed_no) is
+// part of the conversation — your answers after her latest message mean you
+// follow up, never "Reply needed" (Retro Renew, Nov 2026).
+{
+  const m = { counterpart: "alena@agency.com" };
+  const list = [
+    ev("out", "2026-11-02T20:56:00"),
+    ev("in", "2026-11-06T13:20:00", { ...m, reply_kind: "team" }),
+    ev("out", "2026-11-06T14:07:00"),
+    ev("in", "2026-11-10T20:20:00", { ...m, reply_kind: "managed_no" }),
+    ev("out", "2026-11-17T22:59:00"),
+    ev("in", "2026-11-19T01:57:00", { ...m, reply_kind: "team" }),
+    ev("out", "2026-11-19T07:40:00"),
+    ev("in", "2026-11-24T14:35:00", { ...m, reply_kind: "team" }),
+    ev("out", "2026-11-24T22:45:00"),
+    ev("out", "2026-11-26T22:56:00"),
+  ];
+  const s = followupState(record({ pipeline_status: "negotiating" }), [], list, rules, new Date("2026-11-30T10:00:00"));
+  check("manager conversation → follow-up, not reply-needed", s.kind === "due" || s.kind === "waiting" ? "followup" : s.kind, "followup");
+  check("…counted from her latest message", s.kind === "due" || s.kind === "waiting" ? s.round : -1, 2);
+  // Her no is the last word: your turn to answer, as her team.
+  const s2 = followupState(record({ pipeline_status: "negotiating" }), [], list.slice(0, 4), rules, new Date("2026-11-11T10:00:00"));
+  check("a human manager's no → reply needed", s2.kind, "reply-needed");
+  check("…worded as their team", flagFor(s2)?.long.startsWith("Their team"), true);
+}
+
 // 3. Out-of-office isn't a reply.
 {
   const first = ev("out", "2026-11-02T10:00:00");
@@ -70,7 +96,7 @@ const record = (extra: Record<string, unknown> = {}) => ({ type: "creator" as co
   check("denied recently → closed", followupState(rec, [], [], rules, new Date("2026-10-20T10:00:00")).kind, "idle");
   const s = followupState(rec, [], [], rules, new Date("2026-11-02T10:00:00"));
   check("denied a month ago → reach back", s.kind, "reach-back");
-  check("…as a new thread", flagFor(s)?.short, "New thread · said no");
+  check("…as a try-again, never mixed with no-reply new threads", flagFor(s)?.short, "Try again · said no");
   // 30 days after Fri Oct 2 is Sun Nov 1 → the next business day.
   const sun = record({ pipeline_status: "denied", lost_at: "2026-10-02T10:00:00" });
   check("30 days landing on a Sunday waits for Monday", [followupState(sun, [], [], rules, new Date("2026-11-01T10:00:00")).kind, followupState(sun, [], [], rules, new Date("2026-11-02T10:00:00")).kind], ["idle", "reach-back"]);
@@ -255,4 +281,40 @@ const record = (extra: Record<string, unknown> = {}) => ({ type: "creator" as co
 }
 
 console.log(fail ? `${fail} failed` : "all passed");
+
+// Brands: every person is their own lane, and someone answering covers the rest.
+{
+  const brand = { id: "b1", name: "Acme", contact_email: "hello@acme.com", contact_email_label: "Partnerships", secondary_email: "", secondary_email_label: "", pipeline_status: "contacted", date_contacted: "2026-11-02", archived_at: null, lost_at: null, status_updated_at: "2026-11-02T10:00:00" } as unknown as Brand;
+  const person = (id: string, email: string, first: string): BrandContact => ({ id, user_id: "u", brand_id: "b1", first_name: first, last_name: "Doe", title: "Partnerships", email, linkedin_url: "", pipeline_status: "contacted", date_contacted: "2026-11-02", notes: "", lost_reason: "", lost_at: null, created_at: "2026-11-01" });
+  const anna = person("p1", "anna@acme.com", "Anna"), ben = person("p2", "ben@acme.com", "Ben");
+  const be = (dir: "in" | "out", at: string, who: string, thread: string, extra: Partial<EmailEvent> = {}) => ev(dir, at, { entity_type: "brand", entity_id: "b1", counterpart: who, thread_id: thread, ...extra });
+  const mail = [be("out", "2026-11-02T10:00:00", "anna@acme.com", "ta"), be("out", "2026-11-02T10:05:00", "ben@acme.com", "tb"), be("out", "2026-11-02T10:10:00", "hello@acme.com", "tg")];
+  const now = new Date("2026-11-04T12:00:00");
+  const lanes = brandLanes(brand, [anna, ben], mail, [], rules, now);
+  check("brand: one lane per person + the general inbox", lanes.map((l) => l.label), ["Anna Doe", "Ben Doe", "Partnerships"]);
+  check("brand: each lane has its own follow-up due", lanes.map((l) => l.state.kind), ["due", "due", "due"]);
+  // Ben answers: he needs a reply, Anna and the inbox are covered.
+  const withReply = [...mail, be("in", "2026-11-03T09:00:00", "ben@acme.com", "tb")];
+  const l2 = brandLanes(brand, [anna, ben], withReply, [], rules, now);
+  check("brand: the person who answered needs a reply", l2.find((l) => l.key === "p:p2")?.state.kind, "reply-needed");
+  check("brand: everyone else there is covered", l2.filter((l) => l.key !== "p:p2").map((l) => l.state.kind === "idle" ? (l.state as { reason: string }).reason : l.state.kind), ["covered", "covered"]);
+  check("brand: the brand shows the lane that needs you", leadLane(l2)?.label, "Ben Doe");
+  const chase = chaseList([], [brand], [], withReply, rules, now, rules, [anna, ben]);
+  check("brand chase: reply needed, named", flagFor(chase[0].state)?.short, "Reply · 1d · Ben");
+  // A colleague answering in Anna's thread belongs to Anna's conversation.
+  const colleague = brandLanes(brand, [anna, ben], [...mail, be("in", "2026-11-03T09:00:00", "carla@acme.com", "ta")], [], rules, now);
+  check("brand: a colleague's answer joins that thread's person", colleague.find((l) => l.key === "p:p1")?.state.kind, "reply-needed");
+  check("…and is named as who answered", colleague.find((l) => l.key === "p:p1")?.via, ["carla@acme.com"]);
+  // Someone you never saved gets their own lane — nothing is lost.
+  const stranger = brandLanes(brand, [anna], [be("out", "2026-11-02T10:00:00", "press@acme.com", "tp")], [], rules, now);
+  check("brand: an unsaved address is its own lane", stranger.map((l) => l.kind), ["person", "general", "other"]);
+  // A LinkedIn DM logged to Ben is Ben's touch.
+  const dm: Followup = { id: "f9", user_id: "u", creator_id: null, brand_id: "b1", contact_id: "p2", kind: "followup", channel: "linkedin", note: "", at: "2026-11-04T09:00:00" };
+  const l3 = brandLanes(brand, [anna, ben], mail, [dm], rules, now);
+  check("brand: a touch logged to a person moves only their clock", l3.find((l) => l.key === "p:p2")?.state.kind, "waiting");
+  // Brand rules are their own.
+  const slow = rulesFrom({ gaps: [5, 5, 5] });
+  check("brand rules: brands wait their own gaps", chaseList([], [brand], [], mail, rules, now, slow, [anna])[0].state.kind, "waiting");
+}
+
 if (fail) throw new Error(`${fail} failed`);

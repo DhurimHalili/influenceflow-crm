@@ -154,3 +154,20 @@ export function marketFit(markets: BrandMarkets, audience: Audience): MarketFit 
   const why = fit >= 0.9 ? "main" : fit >= 0.6 ? "also" : fit >= 0.3 ? "near" : "outside";
   return { fit: Math.round(fit * 100) / 100, best, bestWeight, why };
 }
+
+/** Where a brand is based, for the Brands list — only from something that says so, strongest first:
+ *  the company facts (yours, their website, an official record, a paid estimate), the company's home on
+ *  Wikidata (matched by their own website), their store's country, then a country website (.de). */
+export type BrandHome = { code: string; via: "facts" | "hq" | "store" | "website"; why: string; sure: boolean };
+export function brandHome(o: { facts?: { v: string; label?: string; verified?: boolean; via?: string } | null; geo?: GeoSignals | null; domain?: string }): BrandHome | null {
+  const ok = (c: string | undefined | null) => (/^[A-Z]{2}$/.test(String(c || "").toUpperCase()) ? String(c).toUpperCase() : "");
+  const f = ok(o.facts?.v);
+  if (f) return { code: f, via: "facts", why: o.facts?.via === "you" ? "Set by you" : o.facts?.verified ? "Company facts" : "Company facts · estimate", sure: !!o.facts?.verified || o.facts?.via === "you" };
+  const hq = ok(o.geo?.hq);
+  if (hq) return { code: hq, via: "hq", why: "Company home (official record for their website)", sure: true };
+  const shop = ok(o.geo?.shop);
+  if (shop) return { code: shop, via: "store", why: "Their online store's country", sure: true };
+  const tld = tldCountry(o.domain || "");
+  if (tld) return { code: tld, via: "website", why: `Their website ends in .${String(o.domain || "").replace(/\/.*$/, "").split(".").pop()}`, sure: false };
+  return null;
+}

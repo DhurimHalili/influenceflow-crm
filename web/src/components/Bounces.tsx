@@ -1,23 +1,30 @@
 import { ArrowRight, MailWarning, Pencil, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { openBounces, type WrongEmail } from "../lib/bounces";
 import { dateFmt } from "../lib/days";
 import { freeStage, stageBusy, STAGE_FREE, takeStage } from "../lib/popupStage";
+import { shared } from "../lib/shared";
+import type { Brand, BrandContact, Creator, EmailEvent } from "../types";
 
 // "Wrong email": an email that bounced ("Message not delivered") never counts as sent; the record is flagged
 // until its address is fixed. A popup says so the moment the bounce is found (once per bounce, per browser).
 
+const wrongOf = shared((creators: Creator[], brands: Brand[], contacts: BrandContact[], bounces: EmailEvent[], events: EmailEvent[]) => {
+  const people = new Map<string, string[]>();
+  for (const x of contacts) people.set(x.brand_id, [...(people.get(x.brand_id) || []), x.email]);
+  const recs = [
+    ...creators.filter((c) => !c.archived_at).map((c) => ({ id: c.id, kind: "creator" as const, addresses: [c.contact_email, ...(c.team || []).filter((m) => !m.removed).map((m) => m.email)] })),
+    ...brands.filter((b) => !b.archived_at).map((b) => ({ id: b.id, kind: "brand" as const, addresses: [b.contact_email, ...(people.get(b.id) || [])] })),
+  ];
+  return openBounces(recs, bounces, events);
+});
+const NONE: EmailEvent[] = [];
+/** Records whose email bounced — one answer shared by every tag on a list. */
 export function useWrongEmails() {
   const data = useData();
-  return useMemo(() => {
-    const recs = [
-      ...data.creators.filter((c) => !c.archived_at).map((c) => ({ id: c.id, kind: "creator" as const, addresses: [c.contact_email, ...(c.team || []).filter((m) => !m.removed).map((m) => m.email)] })),
-      ...data.brands.filter((b) => !b.archived_at).map((b) => ({ id: b.id, kind: "brand" as const, addresses: [b.contact_email, ...data.contacts.filter((x) => x.brand_id === b.id).map((x) => x.email)] })),
-    ];
-    return openBounces(recs, data.bounces || [], data.emailEvents || []);
-  }, [data.creators, data.brands, data.contacts, data.bounces, data.emailEvents]);
+  return wrongOf(data.creators, data.brands, data.contacts, data.bounces || NONE, data.emailEvents || NONE);
 }
 
 const nameOf = (data: ReturnType<typeof useData>, w: WrongEmail) => (w.kind === "creator" ? data.creators : data.brands).find((r) => r.id === w.id)?.name || "Unnamed";
