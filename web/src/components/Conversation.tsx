@@ -2,6 +2,7 @@ import { ArrowDownLeft, ArrowUpRight, BellOff, BellRing, CalendarClock, CirclePa
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
+import { brandRulesOf } from "../lib/prefs";
 import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
 import { useChase, useDayMode, type DayInfo } from "../hooks/useChase";
@@ -65,7 +66,7 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   const { toast } = useToast();
   const chaseAll = useChase();
   const chase = chaseAll.byId.get(record.id);
-  const threadRule = threadWindow(chaseAll.rules);
+  const threadRule = threadWindow(type === "brand" ? brandRulesOf(data.profile.preferences) : chaseAll.rules);
   const today = useDayMode();
   const state = chase?.state;
   const flag = state ? dayFlag(state, today) : null;
@@ -186,7 +187,7 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
     toast(`Reminders follow “${freshRow.subject}” — the old thread stays as history`, "success", { label: "Undo", run: () => update(before) });
   };
   // "Your last email was Fri, Oct 16 — 15 business days ago — the first email of your new thread “…”."
-  const rules = data.profile.preferences?.followup_rules;
+  const rules = type === "brand" ? brandRulesOf(data.profile.preferences) : data.profile.preferences?.followup_rules;
   const lastWords = (s: Extract<FollowupState, { kind: "due" | "waiting" }>) => {
     const at = new Date(s.last.at);
     const day = at.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(at.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });

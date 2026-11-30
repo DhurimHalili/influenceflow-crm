@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { blankWorkspace } from "../lib/seed";
 import { EMPTY_RATES, normalizePreferences, normalizeRates } from "../lib/prefs";
-import { normalize, OUTREACH_STAGES, setActiveCurrency, overallStars, RATING_DIMS, ratedCount, sanitize, today, uid } from "../lib/utils";
+import { cleanWebsite, normalize, OUTREACH_STAGES, setActiveCurrency, overallStars, RATING_DIMS, ratedCount, sanitize, today, uid } from "../lib/utils";
 import { hasSupabase, supabase } from "../lib/supabase";
 import { changedParts, loadCloudWorkspace, persistCloudWorkspace, workspaceStamps, type WorkspaceStamps } from "../services/supabaseWorkspace";
 import { DELETABLE, mergeWorkspace, sameRecord, toBase, type DeletableKind, type Deleted } from "../lib/sync";
@@ -77,7 +77,7 @@ type DataContextValue = WorkspaceData & {
   removeFollowup: (creatorId: string, followupId?: string) => void;
   /** Logs a touch by hand on an influencer or a brand: a follow-up you sent, or a reply you got (DM, call…). */
   /** Logs a touch by hand and returns its id (for Undo). */
-  logTouch: (target: TouchTarget, touch?: { kind?: "followup" | "reply"; channel?: string; note?: string; at?: string }) => string;
+  logTouch: (target: TouchTarget, touch?: { kind?: "followup" | "reply"; channel?: string; note?: string; at?: string; contactId?: string }) => string;
   /** Removes one hand-logged touch (the latest follow-up when no id is given). */
   removeTouch: (target: TouchTarget, followupId?: string) => void;
   /** Reloads from the cloud now (e.g. right after a Gmail sync). */
@@ -836,6 +836,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       id: uid(),
       user_id: userId,
       name: sanitize(value.name),
+      domain: cleanWebsite(value.domain || ""),
       notes: sanitize(value.notes),
       draft_subject: value.draft_subject || "",
       draft_body: value.draft_body || "",
@@ -859,6 +860,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       id: uid(),
       user_id: userId,
       name: sanitize(value.name),
+      domain: cleanWebsite(value.domain || ""),
       notes: sanitize(value.notes),
       draft_subject: value.draft_subject || "",
       draft_body: value.draft_body || "",
@@ -893,6 +895,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
               ...item,
               ...value,
               name: value.name ? sanitize(value.name) : item.name,
+              ...(value.domain !== undefined ? { domain: cleanWebsite(value.domain) } : {}),
               notes: value.notes !== undefined ? sanitize(value.notes) : item.notes,
               status_updated_at: statusChanged ? new Date().toISOString() : item.status_updated_at,
               ...(statusChanged ? { status_source: value.status_source || "manual" } : {}),
@@ -1208,11 +1211,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const list = target.type === "creator" ? current.creators : current.brands;
       const record = list.find((item) => item.id === target.id);
       if (!record) return current;
-      const row: Followup = { id, user_id: userId, creator_id: target.type === "creator" ? target.id : null, brand_id: target.type === "brand" ? target.id : null, kind, channel: touch.channel || "", note: sanitize(touch.note || ""), at: stamp };
+      const person = target.type === "brand" && touch.contactId ? current.contacts.find((c) => c.id === touch.contactId && c.brand_id === target.id) : undefined;
+      const row: Followup = { id, user_id: userId, creator_id: target.type === "creator" ? target.id : null, brand_id: target.type === "brand" ? target.id : null, ...(person ? { contact_id: person.id } : {}), kind, channel: touch.channel || "", note: sanitize(touch.note || ""), at: stamp };
       const bump = <T extends { id: string; followup_count?: number; last_followup_at?: string | null }>(item: T): T => (item.id === target.id && kind === "followup" ? { ...item, followup_count: (item.followup_count || 0) + 1, last_followup_at: stamp } : item);
       const next = { ...current, followups: [row, ...current.followups].slice(0, 8000), ...(target.type === "creator" ? { creators: current.creators.map(bump) } : { brands: current.brands.map(bump) }) };
       const how = touch.channel ? ` (${touch.channel === "dm" ? "Instagram DM" : touch.channel})` : "";
-      return addActivity(next, kind === "reply" ? `${record.name} replied${how}` : `Logged a follow-up with ${record.name}${how}`, target.type, target.id);
+      const who = person ? `${person.first_name} ${person.last_name}`.trim() + ` at ${record.name}` : record.name;
+      return addActivity(next, kind === "reply" ? `${who} replied${how}` : `Logged a follow-up with ${who}${how}`, target.type, target.id);
     });
     return id;
   };

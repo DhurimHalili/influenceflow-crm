@@ -36,6 +36,20 @@ export function BrandMatchPanel({ brand }: { brand: Brand }) {
   const byId = new Map(creators.map((c) => [c.id, c]));
   const workers = Array.from(new Map(works.filter(isDeal).map((l) => [l.creator_id, l])).values());
   const affiliates = Array.from(new Map(works.filter((l) => !isDeal(l) && !workers.some((w) => w.creator_id === l.creator_id)).map((l) => [l.creator_id, l])).values());
+  // Add an influencer you know works with them (from the brand's side — the same deal as on the creator's profile).
+  const [adding, setAdding] = useState(false);
+  const [pick, setPick] = useState({ creator: "", kind: "sponsored" as DealKind });
+  const [saving, setSaving] = useState(false);
+  const linkedCreators = useMemo(() => new Set(works.filter(isDeal).map((l) => l.creator_id)), [works]);
+  const creatorOptions = useMemo(() => data.creators.filter((c) => !c.archived_at).map((c) => ({ id: c.id, name: c.name, domain: [c.niche, c.avg_views ? `${compact(c.avg_views)} views` : ""].filter(Boolean).join(" · "), avatar_path: c.avatar_path, pipeline_status: c.pipeline_status })), [data.creators]);
+  const affiliateIds = affiliates.map((l) => l.creator_id);
+  const saveDeal = async () => {
+    if (!pick.creator || saving) return;
+    setSaving(true);
+    const ok = await m.addLink(pick.creator, brand.id, pick.kind);
+    setSaving(false);
+    if (ok) { setAdding(false); setPick({ creator: "", kind: "sponsored" }); }
+  };
 
   return <section className="detail-section mx-panel">
     <div className="detail-section-head"><div><span>Match</span><h2>Who fits {brand.name}</h2></div><Link to={`/app/match?id=${brand.id}`} className="btn btn-secondary btn-sm">All matches <ArrowRight size={13} /></Link></div>
@@ -50,6 +64,13 @@ export function BrandMatchPanel({ brand }: { brand: Brand }) {
     {intel?.summary && <p className="mx-words small">“{intel.summary}”</p>}
     {workers.length > 0 && <div className="mx-works"><p><Handshake size={14} /> <b>Already work with them</b> — don't pitch as new</p><div className="mx-works-list">{workers.map((l) => { const c = byId.get(l.creator_id); return c ? <CreatorChip key={l.id} creator={c} onClick={() => setProof({ link: l, creator: c })}><DealChip link={l} showName={false} /></CreatorChip> : null; })}</div></div>}
     {affiliates.length > 0 && <div className="mx-works aff"><p><b>Affiliate links only</b> — not a brand deal, fine to pitch</p><div className="mx-works-list">{affiliates.map((l) => { const c = byId.get(l.creator_id); return c ? <CreatorChip key={l.id} creator={c} onClick={() => setProof({ link: l, creator: c })}><DealChip link={l} showName={false} compact /></CreatorChip> : null; })}</div></div>}
+    {adding ? <form className="mx-add-deal" onSubmit={(e) => { e.preventDefault(); void saveDeal(); }}>
+      <p className="mx-add-title"><Handshake size={14} aria-hidden="true" /> An influencer who works with {brand.name}</p>
+      <BrandPicker noun="influencer" brands={creatorOptions} value={pick.creator} onChange={(id) => setPick({ ...pick, creator: id })} taken={linkedCreators} autoFocus
+        suggested={affiliateIds.length ? { ids: affiliateIds, label: "Their affiliate links are in these videos" } : undefined} />
+      <div className="mx-kind-seg" role="radiogroup" aria-label="Kind of deal">{(Object.keys(KIND_LABEL) as DealKind[]).map((k) => <button key={k} type="button" role="radio" aria-checked={pick.kind === k} className={`k-${k}${pick.kind === k ? " on" : ""}`} onClick={() => setPick({ ...pick, kind: k })}><strong>{KIND_LABEL[k]}</strong><small>{BRAND_KIND_HINT[k]}</small></button>)}</div>
+      <div className="mx-add-actions"><Button size="sm" type="submit" disabled={!pick.creator} loading={saving}>Save deal</Button><Button size="sm" variant="ghost" type="button" onClick={() => { setAdding(false); setPick({ creator: "", kind: "sponsored" }); }}>Cancel</Button><small>Saved as yours — the videos never change it. They're left out of “who fits” so you don't pitch them as new.</small></div>
+    </form> : <button type="button" className="mx-add-link" onClick={() => setAdding(true)}><Plus size={13} /> Add an influencer who works with them</button>}
     {!sells.length ? null : top.length ? <ol className="mx-rows compact">{top.map(({ c, x }) => <li key={c.id} className={`mx-row tone-${x.tone}`}>
       <ScoreRing match={x} size="sm" />
       <Link to={`/app/influencers/${c.id}`} className="mx-row-main"><span className="mx-row-who"><Avatar name={c.name} path={c.avatar_path} size="sm" /><span><strong>{c.name}</strong><small>{[STATUS_LABELS[c.pipeline_status], c.avg_views ? `${compact(c.avg_views)} views` : ""].filter(Boolean).join(" · ")}</small></span></span>
@@ -61,6 +82,8 @@ export function BrandMatchPanel({ brand }: { brand: Brand }) {
   </section>;
 }
 
+// The same three kinds, said from the brand's side.
+const BRAND_KIND_HINT: Record<DealKind, string> = { sponsored: "They paid them", seeded: "They sent product", affiliate: "Link or code only" };
 // What each kind means, in a few words, under the choice.
 const KIND_HINT: Record<DealKind, string> = { sponsored: "They were paid", seeded: "Product sent", affiliate: "Link or code only" };
 

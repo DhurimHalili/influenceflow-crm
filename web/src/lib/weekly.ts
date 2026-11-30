@@ -17,6 +17,8 @@ export type WeeklyInput = {
   creators: Creator[]; brands: Brand[]; contacts: BrandContact[]; followups: Followup[]; events: EmailEvent[];
   activities: Activity[]; campaigns: Campaign[];
   goal: number; rules: FollowupRules; name: string; timeZone: string;
+  /** Brands' own follow-up rules (absent = the same as influencers). */
+  brandRules?: FollowupRules;
   /** "last" = the full week before the one `now` is in (Monday report); "this" = the week `now` is in (Sunday report). */
   which: "last" | "this";
   now?: Date;
@@ -148,7 +150,7 @@ export function weeklyReport(input: WeeklyInput): WeeklyReport {
 
   const segCount = (seg: "creator" | "brand") => sent.filter((x) => !x.scheduled && x.segment === seg && within(x, s, end)).length;
 
-  const chase = chaseList(input.creators, input.brands, input.followups, input.events, input.rules, now);
+  const chase = chaseList(input.creators, input.brands, input.followups, input.events, input.rules, now, input.brandRules || input.rules, input.contacts);
   const isThread = (c: (typeof chase)[number]) => c.state.kind === "due" && (c.state as { next?: string }).next === "new-thread";
 
   const best = [...days].filter((x) => x.sent > 0).sort((a, b) => b.sent - a.sent)[0] || null;

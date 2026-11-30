@@ -8,7 +8,8 @@ import { useChase } from "../hooks/useChase";
 import { emailPlan, when, type Upcoming } from "../lib/emailAction";
 import { readTemplate, templateFor } from "../lib/replyTemplate";
 import { useAutopilot } from "../contexts/AutopilotContext";
-import { ordinal } from "../lib/followupEngine";
+import { ordinal, type FollowupState } from "../lib/followupEngine";
+import type { EmailEvent } from "../types";
 import { timeIn, placeOf } from "../lib/zones";
 import { dateFmt } from "../lib/days";
 import { FollowupSheet } from "./FollowupSheet";
@@ -24,7 +25,8 @@ const short = (mailbox: string) => mailbox.split("@")[0];
 const scheduledUrl = (mailbox: string) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(mailbox)}#scheduled`;
 const KIND: Record<Upcoming["kind"], string> = { first: "First email", "follow-up": "Follow-up", reply: "Reply", "new thread": "New thread" };
 
-export function WriteEmail({ to, recordId }: { to: string; recordId: string }) {
+/** `lane` = one person at a brand: their emails and their follow-up state (else the whole record's). */
+export function WriteEmail({ to, recordId, lane, compact }: { to: string; recordId: string; lane?: { events: EmailEvent[]; state: FollowupState }; compact?: boolean }) {
   const gmail = useGmail();
   const data = useData();
   const chase = useChase();
@@ -35,7 +37,7 @@ export function WriteEmail({ to, recordId }: { to: string; recordId: string }) {
   const boxes = gmail.mailboxes;
   const events = data.emailEvents;
   const navigate = useNavigate();
-  const state = chase.byId.get(recordId)?.state;
+  const state = lane ? lane.state : chase.byId.get(recordId)?.state;
   const type = chase.byId.get(recordId)?.type || (data.brands.some((b) => b.id === recordId) ? "brand" : "creator");
   const prefs = data.profile.preferences;
   const tpl = readTemplate(prefs?.reply_template);
@@ -49,7 +51,7 @@ export function WriteEmail({ to, recordId }: { to: string; recordId: string }) {
   const cancelledToday = type === "creator" && !autoWaiting && auto.pool.queued.includes(recordId) && dueState?.kind === "due" && !auto.today.some((i) => i.creator_id === recordId && i.status === "sent");
   const autoReady = type === "creator" ? auto.pool.ready.find((r) => r.id === recordId) || auto.pool.held.find((h) => h.id === recordId && h.why === "no-template") || (cancelledToday && dueState?.kind === "due" ? { round: dueState.sent ?? dueState.round } : undefined) : undefined;
   const autoByHand = type === "creator" ? auto.pool.byHand.find((h) => h.id === recordId) : undefined;
-  const plan = useMemo(() => emailPlan({ events: (events || []).filter((e) => e.entity_id === recordId), state, mailboxes: boxes.map((m) => m.email) }), [events, recordId, state, boxes]);
+  const plan = useMemo(() => emailPlan({ events: lane ? lane.events : (events || []).filter((e) => e.entity_id === recordId), state, mailboxes: boxes.map((m) => m.email) }), [events, recordId, state, boxes, lane]);
 
   useEffect(() => {
     if (!open) return;
@@ -98,7 +100,7 @@ export function WriteEmail({ to, recordId }: { to: string; recordId: string }) {
     <Icon size={14} className={busy ? "spin" : undefined} aria-hidden="true" /><span>{label}</span>{many && <em>{short(box)}</em>}
   </>;
 
-  return <div className={`write-email mode-${plan.mode}${strong ? " is-strong" : ""}`} ref={ref}>
+  return <div className={`write-email mode-${plan.mode}${strong ? " is-strong" : ""}${compact ? " is-compact" : ""}`} ref={ref}>
     <div className="write-line"><div className="write-row">
       {plan.mode === "reply"
         ? <button type="button" className="write-go" onClick={() => void reply()} disabled={busy} title={hint} aria-busy={busy}>{main}</button>

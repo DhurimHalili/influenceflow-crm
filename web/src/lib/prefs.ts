@@ -25,6 +25,10 @@ export const DEFAULT_FOLLOWUP_RULES: FollowupRules = rulesFrom({});
 
 export const normalizeFollowupRules = (value: unknown): FollowupRules => rulesFrom(value);
 
+/** The rules brands follow: their own when set, else the influencers' (one reader for app + server). */
+export const brandRulesOf = (prefs: { followup_rules?: unknown; brand_followup_rules?: unknown } | null | undefined): FollowupRules =>
+  rulesFrom(prefs?.brand_followup_rules && typeof prefs.brand_followup_rules === "object" ? prefs.brand_followup_rules : prefs?.followup_rules);
+
 export const DEFAULT_PREFERENCES: WorkspacePreferences = {
   agency_name: "",
   currency: "USD",
@@ -108,10 +112,13 @@ export const normalizePreferences =(value: unknown): WorkspacePreferences => {
     ...(v.people_finder !== undefined ? { people_finder: readFinder(v.people_finder) } : {}),
     action_digest: v.action_digest !== false,
     followup_rules: normalizeFollowupRules(v.followup_rules),
+    ...(v.brand_followup_rules && typeof v.brand_followup_rules === "object" ? { brand_followup_rules: normalizeFollowupRules(v.brand_followup_rules) } : {}),
     start_page: v.start_page === "influencers" || v.start_page === "calendar" ? v.start_page : "dashboard",
     daily_email_goal: Number.isFinite(Number(v.daily_email_goal)) && Number(v.daily_email_goal) >= 5 && Number(v.daily_email_goal) <= 500 ? Math.round(Number(v.daily_email_goal)) : 50,
     coach: v.coach !== false,
     youtube_auto: v.youtube_auto !== false,
+    // Match's "add sure brand deals by themselves" — off must stay off after a reload.
+    ...(typeof v.match_auto_add === "boolean" ? { match_auto_add: v.match_auto_add } : {}),
     youtube_recent: v.youtube_recent === true,
     youtube_criteria: normalizeCriteria(v.youtube_criteria),
     weekly_report: v.weekly_report === "off" || v.weekly_report === "monday" ? v.weekly_report : "sunday",

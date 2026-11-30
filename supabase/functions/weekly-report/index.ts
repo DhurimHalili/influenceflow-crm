@@ -54,9 +54,9 @@ const record = (r: Row) => ({ ...r, name: text(r.name), pipeline_status: text(r.
 // Only the columns the app itself loads (EVENT_COLS in the app) — never the server's bookkeeping.
 const EVENT_COLS = "id, gmail_id, thread_id, direction, entity_type, entity_id, counterpart, subject, snippet, at, created_at, mailbox, message_key, scheduled, reply_kind, in_reply_to, gone, gone_at, bounced_at";
 const event = (r: Row) => ({ id: text(r.id), gmail_id: text(r.gmail_id), thread_id: text(r.thread_id), direction: r.direction === "in" ? "in" : "out", entity_type: r.entity_type === "brand" ? "brand" : "creator", entity_id: text(r.entity_id), counterpart: text(r.counterpart), subject: text(r.subject), snippet: text(r.snippet), at: text(r.at), mailbox: text(r.mailbox).toLowerCase(), scheduled: r.scheduled === true, reply_kind: ["no", "maybe_no", "team", "auto", "managed_no", "reaction"].includes(text(r.reply_kind)) ? text(r.reply_kind) : "", message_key: text(r.message_key), in_reply_to: text(r.in_reply_to), gone: r.gone === "trash" || r.gone === "deleted" ? r.gone : "", gone_at: typeof r.gone_at === "string" ? r.gone_at : null, ...(typeof r.created_at === "string" && r.created_at ? { created_at: r.created_at } : {}) });
-const followup = (r: Row) => ({ id: text(r.id), user_id: text(r.user_id), creator_id: typeof r.creator_id === "string" ? r.creator_id : null, brand_id: typeof r.brand_id === "string" ? r.brand_id : null, kind: r.kind === "reply" ? "reply" : "followup", channel: text(r.channel), note: "", at: text(r.at) });
+const followup = (r: Row) => ({ id: text(r.id), user_id: text(r.user_id), creator_id: typeof r.creator_id === "string" ? r.creator_id : null, brand_id: typeof r.brand_id === "string" ? r.brand_id : null, contact_id: typeof r.contact_id === "string" ? r.contact_id : null, kind: r.kind === "reply" ? "reply" : "followup", channel: text(r.channel), note: "", at: text(r.at) });
 
-type Prefs = { weekly_report?: string; weekly_backup?: boolean; timezone?: string; daily_email_goal?: number; followup_rules?: Record<string, unknown> };
+type Prefs = { weekly_report?: string; weekly_backup?: boolean; timezone?: string; daily_email_goal?: number; followup_rules?: Record<string, unknown>; brand_followup_rules?: Record<string, unknown> };
 
 async function reportFor(admin: SupabaseClient, userId: string, which: "last" | "this", now = new Date()) {
   const [{ data: profile }, creators, brands, contacts, campaigns, activities, followups, events] = await Promise.all([
@@ -85,6 +85,7 @@ async function reportFor(admin: SupabaseClient, userId: string, which: "last" | 
     events: mailEvents as never[],
     goal,
     rules: ruleSet,
+    brandRules: prefs.brand_followup_rules && typeof prefs.brand_followup_rules === "object" ? rulesFrom(prefs.brand_followup_rules) : ruleSet,
     name: text(profile?.display_name), timeZone: safeZone(prefs.timezone), which, now, appUrl: APP_URL,
   });
   // The weekly backup (default on): the whole CRM as one workbook (archived records too), built in memory only

@@ -238,6 +238,10 @@ const secondsOf = (stamp: string) => stamp.split(":").reduce((s, p) => s * 60 + 
 /** Tidy a brand name cut out of a sentence; "" when it isn't a usable name. */
 export function cleanName(raw: string): string {
   let s = String(raw || "").replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, " ").replace(/[®™©]/g, "").replace(/\s+/g, " ").trim();
+  // A site title in two scripts ("Whaee哇鹅_品牌出海全渠道营销云"): the Latin name in front is the brand.
+  const cjk = s.search(/[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/u);
+  if (cjk > 1) s = s.slice(0, cjk);
+  s = s.replace(/_.*$/, "").trim();
   // "- Keysfan.com", "• NordVPN", "> Ridge"
   s = s.replace(/^[\s\-–—•*·>»:~]+/, "");
   // A social handle: "@NZXTglobal" → "NZXT", "@HerschelSupply#ad" → "Herschel Supply".
@@ -702,6 +706,8 @@ const SPOKEN_NO = /\b(?:(?:is|was|it'?s|this is)(?: not|n'?t) (?:a )?sponsored|n
 const SAID_ALOUD = new RegExp(`${SPOKEN_SPONSOR.source}|${SPOKEN_SEEDED.source}`, "i");
 const SPOKEN_DOMAIN = /\b([a-z0-9][a-z0-9-]{2,30})\s?(?:dot|\.)\s?(com|co|io|net|gg|org|de|tv|app|ai|co\.uk)\b/g;
 
+// Words that make the next one an ordinary noun, not a name ("a build", "my setup", "this beta build").
+const DETERMINERS = new Set(["a", "an", "the", "this", "that", "these", "those", "my", "our", "your", "his", "her", "their", "its", "beta", "new", "old", "first", "final", "custom", "whole", "entire"]);
 /** What the creator says about brands, from timed captions. Pure. */
 const PLATFORM_WORDS = new Set(["youtube", "discord", "twitch", "patreon", "instagram", "tiktok", "twitter", "reddit", "facebook", "kick", "x", "threads", "snapchat", "spotify", "xbox", "playstation", "nintendo", "steam", "google", "whatsapp", "telegram", "linkedin"]);
 export function readTranscript(caps: Caption[], ctx: ReadContext & { local?: Mention[]; paid?: boolean; everyday?: (name: string) => boolean }): TranscriptRead {
@@ -745,7 +751,7 @@ export function readTranscript(caps: Caption[], ctx: ReadContext & { local?: Men
   // A known name that is also an everyday word ("hours", "honey", "ridge") counts only right next to the cue:
   // "sponsored by Honey", "Ridge sent us" — never "spend hours at your desk" somewhere near "today's sponsor".
   const everyday = ctx.everyday || (() => false);
-  const place = (win: { text: string }, wide: { text: string }, cueAt: number, capture: string, near: string, sponsorCue: boolean): { key: string; name: string; domain: string; domainFrom: Mention["domainFrom"]; how: "local" | "known" | "far" | "domain" | "guess" | "pushed" } | null => {
+  const place = (win: { text: string }, wide: { text: string }, cueAt: number, capture: string, near: string, sponsorCue: boolean, tight: (spoken: string) => boolean): { key: string; name: string; domain: string; domainFrom: Mention["domainFrom"]; how: "local" | "known" | "far" | "domain" | "guess" | "pushed" } | null => {
     const flatOf = (t: string) => ` ${t.replace(/[^a-z0-9]+/g, " ")} `;
     const flat = flatOf(win.text);
     const squashedWin = flat.replace(/ /g, "");
@@ -771,7 +777,9 @@ export function readTranscript(caps: Caption[], ctx: ReadContext & { local?: Men
       if (PLATFORM_WORDS.has(norm(k.name))) continue;
       const spoken = norm(k.name).replace(/[^a-z0-9]+/g, " ").trim();
       const adjacent = nearFlat.includes(` ${spoken} `) || nearFlat.replace(/ /g, "").includes(spoken.replace(/ /g, ""));
-      if (everyday(k.name) && !adjacent) continue;
+      // An everyday word ("build", "hours", "honey") must BE the cue's object — "sponsored by Honey",
+      // "Ridge sent us" — never merely nearby: "a beta build that he sent me", "partnered with Aaron to build".
+      if (everyday(k.name) && !(adjacent && tight(spoken))) continue;
       const d = dist(norm(k.name).slice(0, 4)) + (adjacent ? 0 : 5e5);
       // A known name somewhere near the cue is weak: it stays below what any screen shows unless it is the
       // name said right with it ("sponsored by X", "X sent us") or the description backs it (above).
@@ -782,6 +790,9 @@ export function readTranscript(caps: Caption[], ctx: ReadContext & { local?: Men
       const domain = normalizeDomain(`${m[1]}.${m[2]}`);
       if (!domain || hostKind(domain) !== "brand") continue;
       const k = idx.byDomain.get(domain);
+      // "the pc build.gg link": a spoken "word dot gg" whose word is everyday is a caption guess, not a brand
+      // (the description's own links were matched above).
+      if (everyday(m[1])) continue;
       return { key: domain, name: k?.name || prettyName(domain), domain, domainFrom: "link", how: "domain" };
     }
     if (pushed && sponsorCue) return { key: pushed.key, name: pushed.name, domain: pushed.domain, domainFrom: pushed.domainFrom, how: "pushed" };
@@ -808,7 +819,20 @@ export function readTranscript(caps: Caption[], ctx: ReadContext & { local?: Men
     // Right next to the cue: the 4 words after it ("sponsored by X"), or for "X sent us" the 4 before it.
     const near = [c.capture, text.slice(c.at + c.len).trim().split(/\s+/).slice(0, 4).join(" "), c.kind === "seeded" ? text.slice(0, c.at).trim().split(/\s+/).slice(-4).join(" ") : ""].join(" ");
     const wide = (() => { const w = wordAt(c.at); return { text: words.slice(Math.max(0, w - 10), Math.min(words.length, w + 140)).join(" ") }; })();
-    const p = place(win, wide, cueAt, after, near, c.kind === "sponsored");
+    // The cue's own object, word for word: the words right after it ("sponsored by X"), or for
+    // "X sent us" the words right before it — with no article or owner in front ("the build he sent me").
+    const flatWords = (t: string) => t.replace(/[^a-z0-9 ]+/g, " ").trim().split(/\s+/).filter(Boolean);
+    const afterWords = flatWords(c.capture || text.slice(c.at + c.len, c.at + c.len + 60));
+    const beforeWords = flatWords(text.slice(Math.max(0, c.at - 60), c.at));
+    const tight = (spoken: string) => {
+      const sw = spoken.split(" ");
+      if (afterWords.slice(0, sw.length).join(" ") === spoken) return true;
+      if (c.kind !== "seeded") return false;
+      const tail = beforeWords.slice(-sw.length);
+      const lead = beforeWords[beforeWords.length - sw.length - 1] || "";
+      return tail.join(" ") === spoken && !DETERMINERS.has(lead);
+    };
+    const p = place(win, wide, cueAt, after, near, c.kind === "sponsored", tight);
     if (!p) continue;
     // A code read inside a sponsor read is the sponsor read.
     let kind = c.kind;

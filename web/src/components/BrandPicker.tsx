@@ -9,11 +9,16 @@ import { Avatar } from "./ui";
 // have yet can be added as a new brand right from the list.
 
 const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "");
-const site = (b: Pick<Brand, "domain">) => String(b.domain || "").replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "");
+const site = (b: Pick<Pickable, "domain">) => String(b.domain || "").replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "");
 const SHOW = 60;
 
+/** Anything with a name that can be picked: brands (website shown) or influencers (`domain` = their handle / niche). */
+export type Pickable = Pick<Brand, "id" | "name" | "domain" | "avatar_path" | "pipeline_status">;
+
 export type BrandPickerProps = {
-  brands: Brand[];
+  brands: Pickable[];
+  /** "brand" (default) or "influencer": the words in the field. */
+  noun?: string;
   value: string;
   onChange: (id: string) => void;
   /** Already linked here: listed with a tick, not pickable. */
@@ -25,7 +30,7 @@ export type BrandPickerProps = {
   autoFocus?: boolean;
 };
 
-export function BrandPicker({ brands, value, onChange, taken, suggested, onCreate, autoFocus }: BrandPickerProps) {
+export function BrandPicker({ brands, value, onChange, taken, suggested, onCreate, autoFocus, noun = "brand" }: BrandPickerProps) {
   const listId = useId();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -38,7 +43,7 @@ export function BrandPicker({ brands, value, onChange, taken, suggested, onCreat
   const rows = useMemo(() => {
     const q = flat(query);
     const sugg = new Set(suggested?.ids || []);
-    const score = (b: Brand) => {
+    const score = (b: Pickable) => {
       if (!q) return 1;
       const n = flat(b.name), d = flat(site(b).split(".")[0] || "");
       if (n === q) return 100;
@@ -107,10 +112,10 @@ export function BrandPicker({ brands, value, onChange, taken, suggested, onCreat
       onFocus={() => { setOpen(true); setActive(firstPickable()); }}
       onBlur={() => setOpen(false)}
       onKeyDown={onKeyDown}
-      placeholder={`Search ${brands.length.toLocaleString("en-US")} brand${brands.length === 1 ? "" : "s"}`}
+      placeholder={`Search ${brands.length.toLocaleString("en-US")} ${noun}${brands.length === 1 ? "" : "s"}`}
       title="Search by name or website"
       role="combobox"
-      aria-label="Brand"
+      aria-label={noun[0].toUpperCase() + noun.slice(1)}
       aria-expanded={open}
       aria-controls={listId}
       aria-autocomplete="list"
@@ -126,7 +131,7 @@ export function BrandPicker({ brands, value, onChange, taken, suggested, onCreat
         const isTaken = !!taken?.has(b.id);
         return <Fragment key={b.id}>
           {!query && suggested && rows.first.length > 0 && i === 0 ? head(suggested.label) : null}
-          {!query && suggested && rows.first.length > 0 && i === rows.first.length ? head("All brands") : null}
+          {!query && suggested && rows.first.length > 0 && i === rows.first.length ? head(`All ${noun}s`) : null}
           <li id={`${listId}-${i}`} data-index={i} role="option" aria-selected={i === active} aria-disabled={isTaken || undefined}
             className={`${i === active ? "active" : ""}${isTaken ? " taken" : ""}`}
             onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => !isTaken && setActive(i)} onClick={() => choose(i)}>
@@ -136,7 +141,7 @@ export function BrandPicker({ brands, value, onChange, taken, suggested, onCreat
           </li>
         </Fragment>;
       })}
-      {!options.length && <li className="bp-empty" role="presentation">No brand matches “{query.trim()}”.</li>}
+      {!options.length && <li className="bp-empty" role="presentation">No {noun} matches “{query.trim()}”.</li>}
       {more > 0 && <li className="bp-more" role="presentation">{more.toLocaleString("en-US")} more — keep typing to narrow it down</li>}
     </ul>}
   </div>;

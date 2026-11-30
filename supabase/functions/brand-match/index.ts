@@ -47,8 +47,8 @@ const ALLOWED_ORIGINS = new Set([new URL(APP_URL).origin, "http://localhost:5173
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const READER_V = 8;
 /** Rules for what was heard in a video (readTranscript). Rows read by older rules are judged again from the
- *  matching lines kept in transcript_hits (cron step 3c) — v2: everyday-word brands, sponsor binding (Nov 2026). */
-const TX_V = 2;
+ *  matching lines kept in transcript_hits (cron step 3c) — v2: everyday-word brands, sponsor binding (Nov 2026); v3: an everyday word must BE the cue's object ("a beta build he sent me" is no brand). */
+const TX_V = 3;
 // Brand research version: 2 = Gemini reads sites that block robots or say too little.
 const INTEL_V = 2;
 const DAY = 86400_000;
@@ -1038,7 +1038,9 @@ async function checkSeen(admin: SupabaseClient, s: SeenRow) {
     }
     // 2. Wikidata, when the link didn't prove it (a short link, a tracker, a wall, nothing) — and also when
     //    the "site" is a short-style host (dell.to, del.ly): the company's official website wins over it.
-    const shortHost = check === "site" && shortLinkDomain(domain);
+    //    Same for a regional shop the creator linked (gmktec.uk, us.roborock.com, shop.zimaspace.com,
+    //    desktronic.lt): the brand's main site, when Wikidata names one that fits, is the one we keep.
+    const shortHost = check === "site" && (shortLinkDomain(domain) || regionalHost(domain));
     if ((check !== "site" || shortHost) && !(fromLabel && !brandish(name))) {
       const wd = await officialSite(name).catch(() => null);
       if (wd && (!shortHost || (wd.domain !== domain && domainFits(name, wd.domain)))) {
@@ -1077,6 +1079,16 @@ async function checkSeen(admin: SupabaseClient, s: SeenRow) {
   return { domain, check, name: cleanName(name) || s.name, via };
 }
 const norm = (x: string) => String(x || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, "and").replace(/[^a-z0-9]+/g, "");
+
+/** A brand's regional or shop host rather than its main site: "us.roborock.com", "shop.zimaspace.com", "gmktec.uk", "desktronic.lt". */
+const GLOBAL_TLDS = new Set(["com", "io", "co", "ai", "gg", "net", "org", "app", "dev", "tech", "me", "tv", "xyz", "store", "shop", "health"]);
+function regionalHost(domain: string): boolean {
+  const parts = normalizeDomain(domain).split(".");
+  if (parts.length < 2) return false;
+  if (parts.length >= 3 && /^(?:us|uk|eu|de|fr|es|it|nl|ca|au|jp|kr|cn|in|br|mx|en|global|intl|shop|store|buy|get|my|go|en-us|en-gb)$/.test(parts[0])) return true;
+  const tld = parts[parts.length - 1];
+  return !GLOBAL_TLDS.has(tld);
+}
 
 /** Add brands found in a NEW creator's videos when they're sure: a paid or seeded deal, the creator's own link, the site confirmed. */
 async function autoAdd(admin: SupabaseClient, s: SeenRow, checked: { domain: string; check: string; name: string; via?: string }) {

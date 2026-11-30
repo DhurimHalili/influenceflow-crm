@@ -73,6 +73,8 @@ export interface WorkspacePreferences {
   action_digest: boolean;
   /** When to follow up with people who haven't replied. */
   followup_rules: FollowupRules;
+  /** Brands follow their own rules (Settings → Follow-up rules → Brands); absent = the same as influencers. */
+  brand_followup_rules?: FollowupRules;
   start_page: "dashboard" | "influencers" | "calendar";
   /** Daily outreach goal (emails + follow-ups) the coach tracks. */
   daily_email_goal: number;
@@ -408,6 +410,8 @@ export interface Brand {
   domain: string;
   brand_type: string;
   contact_email: string;
+  /** What the general address is ("General email", "Partnerships", "Press") — your words. */
+  contact_email_label?: string;
   secondary_email: string;
   secondary_email_label: string;
   brief: BrandBrief;
@@ -537,6 +541,8 @@ export interface Followup {
   user_id: string;
   creator_id: string | null;
   brand_id?: string | null;
+  /** A brand's person this touch was with (null = the brand's general inbox / not said). */
+  contact_id?: string | null;
   kind?: "followup" | "reply";
   channel?: string;
   note: string;
