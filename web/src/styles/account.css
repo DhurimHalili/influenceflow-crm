@@ -86,6 +86,8 @@
 .permission-banner.perm-denied { border-color: color-mix(in srgb, var(--warning) 40%, var(--line)); }
 .permission-banner.perm-denied > svg { color: var(--warning); }
 .reminder-options { margin-bottom: 0; }
+/* The check mark sits top-right: text never runs under it. */
+.reminder-options button { padding-right: 32px; }
 .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 11px; cursor: pointer; }
 .toggle-row strong, .toggle-row small { display: block; }
 .toggle-row strong { font-size: 13px; }

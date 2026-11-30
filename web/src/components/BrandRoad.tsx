@@ -104,7 +104,7 @@ export function BrandJourney({ brand }: { brand: Brand }) {
       case "new": return btn(<><Mail size={14} /> Write the first email</>, () => goTo("people"));
       case "inbound": return btn(<><Reply size={14} /> Answer them</>, () => goTo("people"));
       case "contacted": case "no_reply": return <>{btn(<><Send size={14} /> See who to follow up</>, () => goTo("people"))}{btn(<>They replied</>, () => move("replied", "they replied"), true)}</>;
-      case "replied": return <>{btn(<><Sparkles size={14} /> They're interested</>, () => move("interested", "interested"))}{btn(<>Not interested</>, () => move("denied"), true)}</>;
+      case "replied": return btn(<><Sparkles size={14} /> They're interested</>, () => move("interested", "interested"));
       case "interested": return <>{btn(<><HandCoins size={14} /> They're talking price</>, () => move("negotiating", "talking price"))}{btn(<><Users size={14} /> Pick creators to show</>, () => goTo("match"), true)}</>;
       case "negotiating": return <>{btn(<><Handshake size={14} /> Deal signed</>, () => move("signed", "deal signed"))}<Link className="btn btn-sm btn-ghost" to={`/app/campaigns?new=1&brand=${brand.id}`}>Draft the campaign</Link></>;
       case "signed": return campaign ? <Link className="btn btn-sm btn-primary" to={`/app/campaigns?id=${campaign.id}`}><ArrowRight size={14} /> Open the campaign</Link> : <Link className="btn btn-sm btn-primary" to={`/app/campaigns?new=1&brand=${brand.id}`}><ArrowRight size={14} /> Start the campaign</Link>;
