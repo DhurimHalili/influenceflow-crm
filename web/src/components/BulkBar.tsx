@@ -1,6 +1,6 @@
 import { Archive, Check, ChevronDown, CircleDot, Ellipsis, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ENTITY_STATUSES, STATUS_LABELS, type EntityStatus } from "../types";
+import { labelOf, statusesFor, type EntityStatus } from "../types";
 
 export type BulkAction = { key: string; label: string; icon: LucideIcon; onClick: () => void; title?: string };
 
@@ -88,17 +88,19 @@ function Menu({ trigger, items, label, align = "start", className = "" }: {
  * Count first, then the status menu, the secondary actions (folded into "More" on narrow screens),
  * Archive, and a way out.
  */
-export function BulkBar({ noun, count, total, onSelectAll, onClear, onStatus, actions, onArchive }: {
+export function BulkBar({ noun, count, total, onSelectAll, onClear, onStatus, actions, onArchive, kind = "creator" }: {
   noun: string; count: number; total: number;
   onSelectAll?: () => void; onClear: () => void;
   onStatus: (status: EntityStatus) => void;
   actions: BulkAction[]; onArchive: () => void;
+  /** Brands get their own stages (Interested, Creators sent, Deal signed…). */
+  kind?: "creator" | "brand";
 }) {
   const narrow = useNarrow(1180);
   const canSelectAll = !!onSelectAll && total > count;
-  const statusItems: MenuItem[] = ENTITY_STATUSES.map((status) => ({
+  const statusItems: MenuItem[] = statusesFor(kind).map((status) => ({
     key: status, onSelect: () => onStatus(status),
-    icon: <i className={`bb-dot status-${status}`} aria-hidden="true" />, label: STATUS_LABELS[status],
+    icon: <i className={`bb-dot status-${status}`} aria-hidden="true" />, label: labelOf(status, kind),
   }));
   const moreItems: MenuItem[] = [
     ...actions.map((action) => ({ key: action.key, onSelect: action.onClick, icon: <action.icon size={15} aria-hidden="true" />, label: action.label })),

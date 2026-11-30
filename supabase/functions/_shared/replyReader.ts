@@ -28,7 +28,7 @@
 
 export type IncomingKind = "" | "no" | "maybe_no" | "team" | "auto" | "managed_no" | "reaction";
 /** Bump when the rules below change: stored replies are read again with the new rules. */
-export const READER_VERSION = 4;
+export const READER_VERSION = 5;
 /** Came from their side but isn't a reply: an autoresponder, or an emoji reaction. */
 export const notAReply = (kind: string | null | undefined) => kind === "auto" || kind === "reaction";
 export type ReplyIntent = "yes" | "no" | "";
@@ -180,11 +180,12 @@ const youDeclined = (text: string) => declineLevel(text, false) === "no";
  * A message from their side of a conversation. `fromOther` = it came from an
  * address that isn't theirs (matched by thread): a manager, agency or team.
  */
-export function classifyIncoming(input: { headers?: Record<string, string>; subject?: string; text?: string; fromOther?: boolean; from?: string }): IncomingKind {
+export function classifyIncoming(input: { headers?: Record<string, string>; subject?: string; text?: string; fromOther?: boolean; from?: string; brand?: boolean }): IncomingKind {
   if (isReaction(input.text || "")) return "reaction";
   const auto = looksAutomated(input);
   const level = declineLevel(`${input.text || ""}`);
-  const team = input.fromOther || teamVoice(input.from || "", input.text || "");
+  // A brand's partnerships@ inbox or a colleague in the thread IS the brand: their no is the brand's no.
+  const team = !input.brand && (input.fromOther || teamVoice(input.from || "", input.text || ""));
   if ((auto || team) && level === "no") return "managed_no";
   if (auto) return "auto";
   if (team) return "team";
@@ -253,6 +254,36 @@ export function quotedOwnDate(text: string, own: string[]): Date | null {
   const d = new Date(`${m[1].replace(/^[A-Za-z]{3},? /, "")} ${m[2]}`);
   return Number.isNaN(d.getTime()) ? null : d;
 }
+
+// A brand wanting more: "send over some options", "which creators do you have", "what are their rates",
+// "let's set up a call", "sounds interesting". Asked in their own words, not a thank-you.
+const INTEREST = [
+  /\b(?:we(?:'re| are)|i(?:'m| am)|we'd be|i'd be|would be|definitely|very|really|quite|super) (?:interested|keen|open to (?:it|this|that|exploring|hearing|learning|seeing|a call))\b/i,
+  /\b(?:sounds|looks|seems) (?:interesting|great|good|promising|exciting|like a (?:good|great) fit)\b/i,
+  /\b(?:send|share|forward|email)(?: me| us)?(?: over)? (?:some|a few|your|the|more)? ?(?:options|creators|influencers|profiles|names|list|roster|media ?kits?|rate ?cards?|rates|prices|pricing|proposal|deck|details|info|information|stats|case stud(?:y|ies))\b/i,
+  /\b(?:which|what) (?:creators|influencers|channels|talent)\b/i,
+  /\bwho (?:do you|did you|would you) (?:have|work with|recommend|suggest)\b/i,
+  /\b(?:what are|what's|what is) (?:their|the|your) (?:rates?|prices?|pricing|fees?|costs?)\b/i,
+  /\b(?:book|schedule|set up|arrange|hop on|jump on|have) a (?:quick |short |brief )?(?:call|chat|meeting|zoom|teams call)\b/i,
+  /\blet'?s (?:talk|chat|connect|discuss|explore|set up|hop on|jump on|book)\b/i,
+  /\b(?:tell|show) (?:me|us) more\b/i,
+  /\b(?:we'd|we would|i'd|i would) (?:love|like) to (?:learn|hear|know|see|explore|discuss|talk|chat)\b/i,
+];
+/**
+ * A brand's reply that says they want to hear more (owner's rule, Nov 30 2026): moves them to Interested.
+ * Never a no, never a "maybe no", never a bare thank-you.
+ */
+export function brandInterest(text: string): boolean {
+  const body = stripQuoted(text);
+  if (!body || declineLevel(body) !== "" || isAck(body)) return false;
+  if (POLITE_PARK.some((re) => re.test(body))) return false;
+  return sentences(body).some((s) => !/\b(?:if|unless|whether|in case) (?:we|i)\b/i.test(s) && INTEREST.some((re) => re.test(s)));
+}
+// "We'll keep you on file", "we'll reach out if something comes up": polite, not interested.
+const POLITE_PARK = [
+  /\b(?:keep|have|put) (?:you|your (?:details|info|email|deck)) (?:on file|in mind|in our (?:records|database|list))\b/i,
+  /\b(?:we'll|we will|i'll|i will) (?:reach out|get back to you|let you know|be in touch|contact you) (?:if|when|should|once) (?:something|anything|there's|there is|we have|a need|an opportunity|it fits)/i,
+];
 
 /** How a reply reads, for reports: 'yes' (interested), 'no' (declined) or '' (neither is clear). */
 export function replyTone(text: string): "yes" | "no" | "" {

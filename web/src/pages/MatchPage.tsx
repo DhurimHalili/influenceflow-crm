@@ -14,7 +14,7 @@ import { brandDomain, brandDoubts, brandMarketsOf, brandTwin, budgetOf, counts, 
 import { KIND_LABEL, sureness, type DealKind } from "../lib/sponsors";
 import { topicLabel } from "../lib/taxonomy";
 import { compact, dateLabel, money } from "../lib/utils";
-import { STATUS_LABELS, type Brand, type Creator } from "../types";
+import { BRAND_LABELS, STATUS_LABELS, type Brand, type Creator } from "../types";
 
 // Match: which creators fit which brands, and who already works with whom.
 //   Matches       pick a brand → creators ranked by fit, with the reasons and
@@ -229,7 +229,7 @@ function BrandPane({ brand, creators, openFirst = "" }: { brand: Brand; creators
       <Avatar name={brand.name} path={brand.avatar_path} size="lg" />
       <div className="mx-ph-main">
         <h2><Link to={`/app/brands/${brand.id}`}>{brand.name}</Link>{intel?.verified && <BadgeCheck size={16} className="mx-verified" aria-label="Website checked" />}</h2>
-        <p className="mx-ph-sub">{domain ? <a href={intel?.url || `https://${domain}`} target="_blank" rel="noopener noreferrer"><Globe2 size={12} /> {domain}</a> : <Link to={`/app/brands/${brand.id}?edit=1`}>Add their website</Link>}<span>· {STATUS_LABELS[brand.pipeline_status]}</span>{row?.researched_at && <span title={`Their site is read again every ${m.status?.brandDays || 14} days`}>· site read {ago(row.researched_at)} · next {nextIn(row.researched_at, m.status?.brandDays || 14)}</span>}</p>
+        <p className="mx-ph-sub">{domain ? <a href={intel?.url || `https://${domain}`} target="_blank" rel="noopener noreferrer"><Globe2 size={12} /> {domain}</a> : <Link to={`/app/brands/${brand.id}?edit=1`}>Add their website</Link>}<span>· {BRAND_LABELS[brand.pipeline_status]}</span>{row?.researched_at && <span title={`Their site is read again every ${m.status?.brandDays || 14} days`}>· site read {ago(row.researched_at)} · next {nextIn(row.researched_at, m.status?.brandDays || 14)}</span>}</p>
       </div>
       {domain && <Button size="sm" variant="secondary" loading={researching} onClick={() => void m.research(brand.id)} aria-label="Read their website again"><RefreshCw size={13} /> <span className="hide-sm">Read site again</span></Button>}
     </header>
@@ -502,7 +502,7 @@ function DealsView({ found }: { found: ReturnType<typeof foundBrands> }) {
           return <li key={g.key}>
             <div className="mx-map-brand">
               <button type="button" className="mx-map-name" onClick={() => setHistory({ name: g.name, brand: g.brand, domain: g.domain, links: m.links.filter((l) => g.brand ? linkIsBrand(l, g.brand) : l.brand_key === g.key || (!!g.domain && l.domain === g.domain)).filter((l) => counts(l, 0.45) && creatorsById.has(l.creator_id)) })} aria-label={`Every video with ${g.name}`}>
-                <Avatar name={g.name} path={g.brand?.avatar_path} size="sm" /><span><strong>{g.name}</strong><small>{g.brand ? `In your CRM · ${STATUS_LABELS[g.brand.pipeline_status]}` : g.domain || "Not in your CRM"}</small></span>
+                <Avatar name={g.name} path={g.brand?.avatar_path} size="sm" /><span><strong>{g.name}</strong><small>{g.brand ? `In your CRM · ${BRAND_LABELS[g.brand.pipeline_status]}` : g.domain || "Not in your CRM"}</small></span>
               </button>
               <button type="button" className="link-btn mx-map-hist" onClick={() => setHistory({ name: g.name, brand: g.brand, domain: g.domain, links: m.links.filter((l) => g.brand ? linkIsBrand(l, g.brand) : l.brand_key === g.key || (!!g.domain && l.domain === g.domain)).filter((l) => counts(l, 0.45) && creatorsById.has(l.creator_id)) })}>{(() => { const v = g.links.reduce((s2, l) => s2 + (l.video_ids?.length || l.videos), 0); return `${v} video${v === 1 ? "" : "s"}`; })()}</button>
               {g.brand && <Link to={`/app/brands/${g.brand.id}`} className="link-btn mx-map-hist">Open</Link>}

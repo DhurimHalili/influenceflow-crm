@@ -5,7 +5,7 @@ import { useGmail } from "../contexts/GmailContext";
 import { aiQuestion, fieldsFor, isCrmExport, planColumns, readSheet, statusValues, toCanonical, toCsv, type ColumnPlan, type Confidence, type ImportKind, type Sheet } from "../lib/smartImport";
 import { supabase } from "../lib/supabase";
 import { readXlsx, type Workbook } from "../lib/xlsxRead";
-import { ENTITY_STATUSES, STATUS_LABELS } from "../types";
+import { BRAND_STATUSES, ENTITY_STATUSES, labelOf, type EntityStatus } from "../types";
 import { Button, Textarea } from "./ui";
 
 // The first two steps of an import, shared by Influencers and Brands:
@@ -17,7 +17,7 @@ import { Button, Textarea } from "./ui";
 //      rules weren't sure about. Then the page's own preview takes over
 //      (validation, duplicates, import).
 
-export type ImportSummary = { crm?: boolean; rows: number; rowNumbers: number[]; sheetName: string; skippedTop: number; sections: number; kept: string[]; ignored: string[]; statuses: { raw: string; status: string; count: number }[]; fixes: Record<string, number>; guessedNames: number; ai: boolean };
+export type ImportSummary = { kind?: ImportKind; crm?: boolean; rows: number; rowNumbers: number[]; sheetName: string; skippedTop: number; sections: number; kept: string[]; ignored: string[]; statuses: { raw: string; status: string; count: number }[]; fixes: Record<string, number>; guessedNames: number; ai: boolean };
 
 const CONF_LABEL: Record<Confidence, string> = { sure: "Sure", guess: "Best guess", ai: "AI", you: "Your pick", none: "No match" };
 
@@ -119,7 +119,7 @@ export function SmartImport({ kind, onReady, template }: { kind: ImportKind; onR
     const map = Object.fromEntries(statuses.map((s) => [s.raw, statusMap[s.raw] ?? s.status]));
     const out = toCanonical(sheet, plan, kind, map);
     const summary: ImportSummary = {
-      rows: out.rows.length, rowNumbers: out.rowNumbers, sheetName: grid?.name || "", skippedTop: sheet.skippedTop, sections: sheet.sections,
+      kind, rows: out.rows.length, rowNumbers: out.rowNumbers, sheetName: grid?.name || "", skippedTop: sheet.skippedTop, sections: sheet.sections,
       kept: plan.filter((p) => p.field === "extra").map((p) => p.header), ignored: plan.filter((p) => p.field === "ignore" && p.filled > 0).map((p) => p.header),
       statuses: statuses.map((s) => ({ ...s, status: map[s.raw] || "" })), fixes: out.fixes, guessedNames: out.guessedNames, ai: aiState === "done",
     };
@@ -194,7 +194,7 @@ export function SmartImport({ kind, onReady, template }: { kind: ImportKind; onR
           <ArrowRight size={13} aria-hidden="true" />
           <label className={`si-status status-${value || "none"}`}><select value={value} onChange={(e) => setStatusMap((m) => ({ ...m, [s.raw]: e.target.value }))} aria-label={`CRM status for “${s.raw}”`}>
             <option value="">Pick a status…</option>
-            {ENTITY_STATUSES.filter((st) => (kind === "creator" ? st !== "signed" : st !== "roster")).map((st) => <option key={st} value={st}>{STATUS_LABELS[st]}</option>)}
+            {(kind === "creator" ? ENTITY_STATUSES.filter((st) => st !== "signed") : BRAND_STATUSES).map((st) => <option key={st} value={st}>{labelOf(st, kind)}</option>)}
           </select></label>
         </li>;
       })}</ul>
@@ -220,7 +220,7 @@ export function ImportReport({ summary, youtube }: { summary: ImportSummary; you
   return <div className="si-report">
     <strong><Wand2 size={14} /> Cleaned up for you</strong>
     <ul>
-      {translated.slice(0, 6).map((s) => <li key={s.raw}>“{s.raw}” → <b>{STATUS_LABELS[s.status as keyof typeof STATUS_LABELS] || s.status}</b> <small>×{s.count}</small></li>)}
+      {translated.slice(0, 6).map((s) => <li key={s.raw}>“{s.raw}” → <b>{labelOf(s.status as EntityStatus, summary.kind || "creator") || s.status}</b> <small>×{s.count}</small></li>)}
       {translated.length > 6 && <li>+{translated.length - 6} more status words translated</li>}
       {fixes.map(([what, n]) => <li key={what}>{n} {what}</li>)}
       {summary.guessedNames > 0 && <li>{summary.guessedNames} missing name{summary.guessedNames === 1 ? "" : "s"} taken from the handle or email{youtube ? " — YouTube puts the real channel name in" : ""}</li>}

@@ -722,7 +722,7 @@ body:has(.kit-page) { background: #fbfaf7; }
 .funnel-big { font-size: 46px; font-weight: 850; letter-spacing: -1.6px; line-height: 1; background: linear-gradient(120deg, var(--accent), var(--success)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .funnel-headline strong { display: block; font-size: 15px; line-height: 1.35; }
 .funnel-headline small { color: var(--muted); font-size: 12.5px; }
-.funnel-steps { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 26px; }
+.funnel-steps { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(var(--steps, 4), minmax(0, 1fr)); gap: 26px; }
 .funnel-steps li { position: relative; }
 .fs-conv { position: absolute; left: -26px; top: 50%; transform: translate(-50%, -50%); translate: 13px 0; z-index: 1; color: var(--muted); font-size: 14px; font-weight: 700; line-height: 1; }
 .fs-card { display: grid; gap: 4px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-alt); }

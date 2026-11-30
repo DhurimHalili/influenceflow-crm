@@ -110,9 +110,11 @@ const matches = (view: View, seg: Segment) => view === "all" || view === seg;
 
 const STATUS_WORD = /(?:updated to|moved to) ([A-Za-z_ ]+?)(?:\s+—|$)/;
 /** The status an activity line records a move to ("X updated to negotiating", "Gmail: X moved to Negotiating — …"). */
+const STATUS_ALIAS: Record<string, string> = { creators_sent: "pitched", deal_signed: "signed", not_interested: "denied", lost: "denied" };
 export const statusOfActivity = (text: string) => {
   const m = STATUS_WORD.exec(text);
-  return m ? m[1].trim().toLowerCase().replace(/\s+/g, "_") : "";
+  const s = m ? m[1].trim().toLowerCase().replace(/\s+/g, "_") : "";
+  return STATUS_ALIAS[s] || s;
 };
 
 const CHANNEL_WORD: Record<string, string> = { email: "Email", dm: "Instagram DM", tiktok: "TikTok DM", whatsapp: "WhatsApp", call: "Call", linkedin: "LinkedIn", other: "Other" };

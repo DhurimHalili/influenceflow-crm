@@ -51,7 +51,7 @@ export function BrandMatchPanel({ brand }: { brand: Brand }) {
     if (ok) { setAdding(false); setPick({ creator: "", kind: "sponsored" }); }
   };
 
-  return <section className="detail-section mx-panel">
+  return <section className="detail-section mx-panel" id="match">
     <div className="detail-section-head"><div><span>Match</span><h2>Who fits {brand.name}</h2></div><Link to={`/app/match?id=${brand.id}`} className="btn btn-secondary btn-sm">All matches <ArrowRight size={13} /></Link></div>
     <div className="mx-panel-intel">
       <div className="mx-fact wide"><small>Sells {sellsSource(brand, intel) === "you" ? <em>· set by you</em> : intel?.sells?.length ? <em>· from their site</em> : null}{intel?.verified && <BadgeCheck size={12} className="mx-verified" aria-label="Website checked" />}</small>

@@ -173,9 +173,21 @@ export function isCrmExport(sheet: Pick<Sheet, "header">, kind: ImportKind): boo
   return want.filter((k) => keys.has(k)).length >= want.length - 1;
 }
 
+// A brand's own stages (no roster for brands): asked for more = Interested; creators / a proposal sent = Creators sent.
+const BRAND_DICT: [RegExp, string][] = [
+  [/\b(not interested|no interest|uninterested)\b/, "denied"],
+  [/\b(creators? sent|influencers? sent|options sent|proposal sent|deck sent|kits? sent|media kits? sent|roster sent|shortlist sent|pitch sent|sent (creators|options|influencers|a proposal|the proposal|the deck))\b/, "pitched"],
+  [/\b(interested|keen|warm|hot lead|wants? (more|options|info)|asked for (more|options|creators|info)|call (booked|scheduled)|meeting (booked|scheduled))\b/, "interested"],
+];
+
 export function statusWord(value: string, kind: ImportKind): string {
   const v = value.toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
   if (!v) return "";
+  if (kind === "brand") {
+    const exactBrand: Record<string, string> = { interested: "interested", pitched: "pitched", "creators sent": "pitched", "deal signed": "signed", lost: "denied" };
+    if (exactBrand[v]) return exactBrand[v];
+    for (const [re, st] of BRAND_DICT) if (re.test(v)) return st;
+  }
   const exact: Record<string, string> = { new: "new", inbound: "inbound", contacted: "contacted", replied: "replied", negotiating: "negotiating", roster: "roster", signed: "signed", denied: "denied", "no reply": "no_reply" };
   let s = exact[v] || "";
   if (!s) for (const [re, st] of STATUS_DICT) if (re.test(v)) { s = st; break; }

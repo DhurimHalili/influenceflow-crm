@@ -8,7 +8,7 @@ import { brandLanes, flagFor, leadLane, type Lane } from "../lib/followupEngine"
 import { seniorityOf } from "../lib/peopleFinder";
 import { brandRulesOf } from "../lib/prefs";
 import { dateLabel, daysAgoLabel } from "../lib/utils";
-import { ENTITY_STATUSES, STATUS_LABELS, type Brand, type BrandContact, type EntityStatus } from "../types";
+import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EntityStatus } from "../types";
 import { FollowFlag } from "./Conversation";
 import { Avatar, StatusBadge } from "./ui";
 import { WriteEmail } from "./WriteEmail";
@@ -120,7 +120,7 @@ function PersonCard({ brand, lane, lead, onEdit, onSave }: { brand: Brand; lane:
           {c && <button type="button" role="menuitem" onClick={() => { setMore(false); onEdit(c); }}><Pencil size={13} aria-hidden="true" /> Edit person</button>}
           {lane.kind === "other" && <button type="button" role="menuitem" onClick={() => { setMore(false); onSave(lane.email); }}><UserPlus size={13} aria-hidden="true" /> Save as a person</button>}
           {lane.email && <button type="button" role="menuitem" onClick={() => { setMore(false); copy(); }}><Copy size={13} aria-hidden="true" /> Copy email</button>}
-          {c && <label className="bpl-menu-status">Their status<select value={c.pipeline_status} onChange={(e) => { const v = e.target.value as EntityStatus; data.updateContact(c.id, { pipeline_status: v }); setMore(false); toast(`${lane.label}: ${STATUS_LABELS[v]}`); }}>{ENTITY_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}</select></label>}
+          {c && <label className="bpl-menu-status">Their status<select value={c.pipeline_status} onChange={(e) => { const v = e.target.value as EntityStatus; data.updateContact(c.id, { pipeline_status: v }); setMore(false); toast(`${lane.label}: ${BRAND_LABELS[v]}`); }}>{BRAND_STATUSES.map((s) => <option key={s} value={s}>{BRAND_LABELS[s]}</option>)}</select></label>}
           {c && <button type="button" role="menuitem" className="danger" onClick={() => { setMore(false); remove(); }}><Trash2 size={13} aria-hidden="true" /> Remove</button>}
         </div>}
       </div>

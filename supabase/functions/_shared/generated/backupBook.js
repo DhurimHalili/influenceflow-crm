@@ -4,6 +4,8 @@ var STATUS_LABELS = {
 	inbound: "Inbound",
 	contacted: "Contacted",
 	replied: "Replied",
+	interested: "Interested",
+	pitched: "Creators sent",
 	negotiating: "Negotiating",
 	roster: "Roster",
 	signed: "Signed",
@@ -13,6 +15,7 @@ var STATUS_LABELS = {
 	completed: "Completed",
 	cancelled: "Cancelled"
 };
+({ ...STATUS_LABELS });
 //#endregion
 //#region src/lib/days.ts
 var parseDay = (value) => {
@@ -372,9 +375,16 @@ function withAutopilot(sent, rows, events) {
 //#region src/lib/dashboardStats.ts
 var STATUS_WORD = /(?:updated to|moved to) ([A-Za-z_ ]+?)(?:\s+—|$)/;
 /** The status an activity line records a move to ("X updated to negotiating", "Gmail: X moved to Negotiating — …"). */
+var STATUS_ALIAS = {
+	creators_sent: "pitched",
+	deal_signed: "signed",
+	not_interested: "denied",
+	lost: "denied"
+};
 var statusOfActivity = (text) => {
 	const m = STATUS_WORD.exec(text);
-	return m ? m[1].trim().toLowerCase().replace(/\s+/g, "_") : "";
+	const s = m ? m[1].trim().toLowerCase().replace(/\s+/g, "_") : "";
+	return STATUS_ALIAS[s] || s;
 };
 new Intl.DateTimeFormat("en-US", { weekday: "long" });
 new Intl.DateTimeFormat("en-US", { weekday: "short" });
@@ -1210,6 +1220,8 @@ var ENTITY = [
 	"Contacted",
 	"No reply",
 	"Replied",
+	"Interested",
+	"Creators sent",
 	"Negotiating",
 	"Roster",
 	"Signed",
@@ -1487,7 +1499,7 @@ function crmWorkbookSheets(input) {
 			"StatusList",
 			"Statuses",
 			ENTITY,
-			9
+			11
 		],
 		[
 			"DealStatusList",
@@ -1926,7 +1938,7 @@ function crmWorkbookSheets(input) {
 				},
 				{
 					sqref: `${L("status")}2:${L("status")}${last}`,
-					formula: `OR(${S2}="Replied",${S2}="Negotiating")`,
+					formula: `OR(${S2}="Replied",${S2}="Interested",${S2}="Creators sent",${S2}="Negotiating")`,
 					dxf: D.green
 				},
 				{
@@ -3382,7 +3394,7 @@ function crmWorkbookSheets(input) {
 			v: "Status",
 			s: S.label
 		}, {
-			v: "Roster / Signed dark green · Replied / Negotiating green · Contacted / No reply blue · Inbound purple · Denied red",
+			v: "Roster / Signed dark green · Replied / Interested / Creators sent / Negotiating green · Contacted / No reply blue · Inbound purple · Denied red",
 			s: S.wrap
 		}],
 		[],

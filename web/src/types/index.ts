@@ -8,6 +8,10 @@ export type EntityStatus =
   | "inbound"
   | "contacted"
   | "replied"
+  /** Brands only: they want to hear more — your turn to send creators. */
+  | "interested"
+  /** Brands only: you sent them creators / media kits and wait for their pick. */
+  | "pitched"
   | "negotiating"
   | "roster"
   | "signed"
@@ -608,6 +612,7 @@ export type SearchResult = {
   to: string;
 };
 
+/** Influencer stages (brands have their own list: BRAND_STATUSES). */
 export const ENTITY_STATUSES: EntityStatus[] = [
   "new",
   "inbound",
@@ -620,6 +625,14 @@ export const ENTITY_STATUSES: EntityStatus[] = [
   "no_reply",
 ];
 
+/**
+ * A brand's road (owner's rule, Nov 30 2026): no roster for brands. New → Contacted (No reply) → Replied →
+ * Interested → Creators sent → Negotiating → Deal signed; Denied = "Not interested" (before any interest)
+ * or "Lost" (after it). Inbound = they came to you.
+ */
+export const BRAND_STATUSES: EntityStatus[] = ["new", "inbound", "contacted", "no_reply", "replied", "interested", "pitched", "negotiating", "signed", "denied"];
+export const statusesFor = (kind: "creator" | "brand") => (kind === "brand" ? BRAND_STATUSES : ENTITY_STATUSES);
+
 export const CAMPAIGN_STATUSES: CampaignStatus[] = ["negotiating", "active", "completed", "cancelled"];
 export const PLATFORMS: Platform[] = ["YouTube", "Instagram", "TikTok", "X", "Twitch", "Kick", "LinkedIn", "Facebook", "Snapchat", "Pinterest", "Threads", "Other"];
 
@@ -628,6 +641,8 @@ export const STATUS_LABELS: Record<EntityStatus | CampaignStatus, string> = {
   inbound: "Inbound",
   contacted: "Contacted",
   replied: "Replied",
+  interested: "Interested",
+  pitched: "Creators sent",
   negotiating: "Negotiating",
   roster: "Roster",
   signed: "Signed",
@@ -637,3 +652,6 @@ export const STATUS_LABELS: Record<EntityStatus | CampaignStatus, string> = {
   completed: "Completed",
   cancelled: "Cancelled",
 };
+/** A brand's words for its stages: "Deal signed", and a no is "Not interested" (or "Lost" after interest — see brandStages.ts). */
+export const BRAND_LABELS: Record<EntityStatus, string> = { ...STATUS_LABELS, signed: "Deal signed", denied: "Not interested" };
+export const labelOf = (status: EntityStatus, kind: "creator" | "brand") => (kind === "brand" ? BRAND_LABELS[status] : STATUS_LABELS[status]);
