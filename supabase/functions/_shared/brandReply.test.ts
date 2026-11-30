@@ -1,4 +1,4 @@
-import { backOn, brandClosedBy, readBrandReply } from "./brandReply.ts";
+import { backOn, brandClosedBy, noReason, readBrandReply } from "./brandReply.ts";
 
 let fail = 0;
 const check = (name: string, got: unknown, want: unknown) => { const g = JSON.stringify(got), w = JSON.stringify(want); if (g !== w) { fail++; console.error(`✗ ${name}\n  got  ${g}\n  want ${w}`); } else console.log(`✓ ${name}`); };
@@ -70,6 +70,15 @@ check("not something we'd do = person no", intent("Hi, this isn't something I'd 
   check("the only person you wrote to says no: brand closed", brandClosedBy("no_person", "ben@acme.com", new Set(), new Set(["ben@acme.com"]), new Set()), { brand: true, open: 0, everyone: true });
   check("a reply that isn't a no closes nothing", brandClosedBy("interested", "ben@acme.com", general, reach, new Set()), { brand: false, open: 3, everyone: false });
 }
+
+// Why they said no
+check("reason: budget", noReason("Thanks, but there's no influencer budget this year."), "budget");
+check("reason: agency", noReason("We already work with an agency for this."), "agency");
+check("reason: in-house", noReason("We handle all influencer marketing in-house."), "in_house");
+check("reason: no influencers", noReason("We don't work with influencers."), "no_influencers");
+check("reason: timing", noReason("Not at the moment, maybe next quarter."), "timing");
+check("reason: fit", noReason("It's not the right fit for our audience."), "fit");
+check("reason: unknown", noReason("Not interested, thanks."), "");
 
 // Dates
 check("back on 12 January", backOn("I'm out of office and back on 12 January.", "2026-12-20T10:00:00Z"), "2027-01-12");

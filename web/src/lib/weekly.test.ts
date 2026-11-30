@@ -71,6 +71,21 @@ eq("backup file names escaped", withBackup.html.includes("influenceflow-crm-&lt;
 eq("backup in the plain-text part", withBackup.text.includes("To restore: Influencers or Brands → Import"), true);
 
 // "This week so far" on Sunday evening: future days are not judged.
+// Brands this week: who got interested, who said no and why — escaped.
+{
+  const brand = (id: string, name: string, status: string, extra = {}) => ({ id, name, pipeline_status: status, status_updated_at: at(2, 12), created_at: "2026-09-01T00:00:00Z", date_contacted: null, contact_email: `hi@${id}.com`, secondary_email: "", archived_at: null, lost_at: null, lost_reason: "", brief: {}, ...extra });
+  const bev = (id: string, dir: "in" | "out", when: string, extra = {}) => ({ id: `e${++n}`, gmail_id: `g${n}`, thread_id: `t-${id}`, direction: dir, entity_type: "brand", entity_id: id, counterpart: `hi@${id}.com`, subject: "", snippet: "", at: when, mailbox: "me@agency.com", ...extra });
+  const bw = weeklyReport({ ...base, which: "last",
+    brands: [brand("b1", "Acme <b>", "interested"), brand("b2", "Nope Co", "denied", { lost_reason: "Said no by email" })] as never[],
+    events: [...(events as never[]), bev("b1", "out", at(0, 9)), bev("b1", "in", at(1, 9), { intent: "interested" }), bev("b2", "out", at(0, 9)), bev("b2", "in", at(2, 9), { reply_kind: "no", intent: "no_brand", snippet: "We don't work with influencers." })] as never[],
+    activities: [{ id: "x1", text: "Gmail: Acme moved to Interested — they asked for more", at: at(1, 10), entity_type: "brand", entity_id: "b1" }, { id: "x2", text: "Gmail: Nope Co moved to Denied — they said no", at: at(2, 10), entity_type: "brand", entity_id: "b2" }] as never[] });
+  eq("brands: interested this week", bw.brands?.interested, ["Acme <b>"]);
+  eq("brands: said no, with their reason", bw.brands?.notInterested, [{ name: "Nope Co", why: "Doesn't do influencer marketing" }]);
+  const html = renderWeeklyEmail(bw).html;
+  eq("brands section in the email, names escaped", [html.includes("Brands this week"), html.includes("Acme &lt;b&gt;"), html.includes("Acme <b>")], [true, true, false]);
+  eq("no brand section when brands had nothing", weeklyReport({ ...base, which: "last" }).brands, null);
+}
+
 const sunday = weeklyReport({ ...base, which: "this", now: new Date("2026-10-28T17:00:00Z") });
 eq("so far: later days are still to come", sunday.days.slice(3).every((d) => d.status === "future"), true);
 

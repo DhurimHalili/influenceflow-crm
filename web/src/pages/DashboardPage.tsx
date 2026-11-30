@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { BrandPulse } from "../components/BrandReport";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertCircle, ArrowRight, ArrowUpRight, BarChart3, Building2, CalendarDays, CheckCircle2, Clock3, DollarSign, Plus, Sparkles, TrendingUp, Users, Zap } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
@@ -183,6 +184,7 @@ export default function DashboardPage() {
       </section>
 
       <OutreachBoard />
+      <BrandPulse />
 
       <section className="dashboard-primary-grid">
         <div className="dash-panel pipeline-panel">
