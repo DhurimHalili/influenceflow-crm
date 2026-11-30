@@ -8,7 +8,8 @@ import { decodeEntities, isWarmup } from "../_shared/leadScanner.ts";
 import { bounceOf } from "../_shared/bounce.ts";
 import { fillReply, templateFor } from "../../../web/src/lib/replyTemplate.ts";
 import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, replyRaw, replyRecipients, replySubject, threadUrl, type Msg, type SendAs } from "../_shared/replyDraft.ts";
-import { brandInterest, classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
+import { brandClosedBy, readBrandReply, type BrandIntent } from "../_shared/brandReply.ts";
+import { classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
 import { answerKind, pairFit, questionKind } from "../../../web/src/lib/followupPairing.ts";
 import { canFollow, cancelOnReply, doneWithToday, fillFor, flushOne, insertQueue, loadWorld, mailboxDays, planFor, poolOf, prepareOne, rowsOf, tick, type Kit, type PlanRow, type Row as AutoRow } from "./autopilot.ts";
 import { brandPoolOf, brandQueued, loadBrandWorld, splitLane } from "./brandAutopilot.ts";
@@ -92,11 +93,11 @@ type TokenRow = { id: string; user_id: string; access_token: string | null; refr
 type Entity = { type: "creator" | "brand"; id: string; name?: string; via?: "team" };
 type TeamMember = { email: string; role?: string; removed?: boolean };
 type Meta = { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; payload?: { headers?: { name: string; value: string }[] } };
-type EventRow = { user_id: string; gmail_id: string; thread_id: string; direction: "out" | "in"; entity_type: "creator" | "brand"; entity_id: string; counterpart: string; subject: string; snippet: string; at: string; mailbox: string; message_key: string; scheduled: boolean; reply_kind: IncomingKind; in_reply_to: string; kind_v: number };
+type EventRow = { user_id: string; gmail_id: string; thread_id: string; direction: "out" | "in"; entity_type: "creator" | "brand"; entity_id: string; counterpart: string; subject: string; snippet: string; at: string; mailbox: string; message_key: string; scheduled: boolean; reply_kind: IncomingKind; in_reply_to: string; kind_v: number; intent?: BrandIntent; intent_to?: string; intent_until?: string | null };
 /** Gmail thread → the CRM records already in it (per mailbox: thread ids belong to one). */
 type ThreadBook = Map<string, Entity[]>;
 // Columns added by later migrations: a database without them still gets the mail.
-const LATE_COLUMNS = ["kind_v", "reply_kind", "in_reply_to", "scheduled"] as const;
+const LATE_COLUMNS = ["kind_v", "reply_kind", "in_reply_to", "scheduled", "intent", "intent_to", "intent_until"] as const;
 
 class GmailError extends Error {
   constructor(message: string, public status = 0, public reconnect = false, public retryable = false) {
@@ -292,7 +293,9 @@ function eventsFor(meta: Meta, userId: string, book: Map<string, Entity[]>, own:
     if (seen.has(entity.id)) return;
     seen.add(entity.id);
     const reply_kind: IncomingKind = out ? "" : classifyIncoming({ headers: headersOf(meta), subject, text: snippet, fromOther, from: email, brand: entity.type === "brand" });
-    rows.push({ user_id: userId, gmail_id: meta.id, thread_id: meta.threadId || "", direction: out ? "out" : "in", entity_type: entity.type, entity_id: entity.id, counterpart: email, subject, snippet, at, mailbox, message_key: messageKey(meta), scheduled, reply_kind, in_reply_to: replyToKey(meta), kind_v: READER_VERSION });
+    // A brand's reply, read person by person: interested / pointed elsewhere / away / the brand or only this person said no.
+    const read = !out && entity.type === "brand" ? readBrandReply({ text: snippet, subject, kind: reply_kind, from: email, sentAt: at, own: [...own] }) : null;
+    rows.push({ user_id: userId, gmail_id: meta.id, thread_id: meta.threadId || "", direction: out ? "out" : "in", entity_type: entity.type, entity_id: entity.id, counterpart: email, subject, snippet, at, mailbox, message_key: messageKey(meta), scheduled, reply_kind, in_reply_to: replyToKey(meta), kind_v: READER_VERSION, intent: read?.intent || "", intent_to: read?.to || "", intent_until: read?.until || null });
   };
   for (const email of counterparts) for (const entity of narrow(book.get(email) || [], meta, threads)) push(entity, email, false);
   // Nobody known on it, but it belongs to a conversation you're tracking: their
@@ -457,10 +460,13 @@ const LABEL: Record<string, string> = { contacted: "Contacted", inbound: "Inboun
 /** Stages a clear "no" from them closes. Negotiating / Roster / Signed are yours to decide. */
 const DENIABLE = new Set(["contacted", "no_reply", "replied", "inbound"]);
 /**
- * Brands (owner, Nov 30 2026): a clear no also closes a brand that was Interested or had creators sent —
- * that's a deal lost. A brand reply that asks for more (`brandInterest`) moves an early brand to Interested.
+ * Brands (owner, Nov 30 2026) are read person by person (`email_events.intent`, `readBrandReply`):
+ *  - a reply asking for more moves an early brand to Interested; "talk to Jane" / "not the right person" is a plain reply;
+ *  - the BRAND saying no (company-wide words, or its shared inbox) closes it — also from Interested (a deal lost);
+ *  - ONE person saying no closes that person (brand_contacts → Denied); the brand only closes when nobody
+ *    else there is still open (a saved person with an email, or an address you wrote to, that hasn't said no).
  */
-const BRAND_DENIABLE = new Set([...DENIABLE, "interested", "pitched"]);
+const BRAND_DENIABLE = new Set([...DENIABLE, "interested"]);
 const BRAND_EARLY = new Set(["contacted", "no_reply", "replied", "inbound"]);
 const deniable = (kind: "creator" | "brand", status: string) => (kind === "brand" ? BRAND_DENIABLE : DENIABLE).has(status);
 /** A new email this long after you marked them Denied reopens the conversation. */
@@ -480,8 +486,11 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
     const [{ data: events }, { data: creators }, { data: brands }] = await Promise.all([
       admin.from("email_events").select("*").eq("user_id", userId).in("entity_id", ids).gte("at", since).is("bounced_at", null).order("at", { ascending: true }),
       admin.from("creators").select("id, name, pipeline_status, status_updated_at, status_source, date_contacted, archived_at, lost_reason").eq("user_id", userId).in("id", ids),
-      admin.from("brands").select("id, name, pipeline_status, status_updated_at, status_source, date_contacted, archived_at, lost_reason").eq("user_id", userId).in("id", ids),
+      admin.from("brands").select("id, name, pipeline_status, status_updated_at, status_source, date_contacted, archived_at, lost_reason, contact_email, secondary_email").eq("user_id", userId).in("id", ids),
     ]);
+    // The people at these brands: whose no closes only them, and who is still open.
+    const brandIds = (brands || []).map((b) => b.id);
+    const { data: people } = brandIds.length ? await admin.from("brand_contacts").select("id, brand_id, first_name, email, pipeline_status").eq("user_id", userId).in("brand_id", brandIds) : { data: [] as { id: string; brand_id: string; first_name: string; email: string; pipeline_status: string }[] };
     const records = [...(creators || []).map((r) => ({ ...r, table: "creators" as const, kind: "creator" as const })), ...(brands || []).map((r) => ({ ...r, table: "brands" as const, kind: "brand" as const }))];
     for (const record of records) {
       if (record.archived_at) continue;
@@ -496,6 +505,15 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
       let at: string | null = null;
       let why = "";
       let first: string | null = null;
+      // Brands: who is reachable there, who has said no, and what changes for each person.
+      const lower = (e: unknown) => String(e || "").trim().toLowerCase();
+      const team = record.kind === "brand" ? (people || []).filter((c) => c.brand_id === record.id) : [];
+      const general = new Set(record.kind === "brand" ? [lower((record as { contact_email?: string }).contact_email), lower((record as { secondary_email?: string }).secondary_email)].filter(Boolean) : []);
+      const closed = new Set(team.filter((c) => c.pipeline_status === "denied" && c.email).map((c) => lower(c.email)));
+      const reach = new Set([...team.filter((c) => c.email).map((c) => lower(c.email)), ...(events || []).filter((e) => e.entity_id === record.id && e.direction === "out").map((e) => lower(e.counterpart))].filter(Boolean));
+      const personMoves = new Map<string, { status: string; why: string }>();
+      const personNos: string[] = [];
+      let everyone = false;
       for (const ev of (events || []).filter((e) => e.entity_id === record.id)) {
         first = first || ev.at;
         const t = new Date(ev.at).getTime();
@@ -508,9 +526,23 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
         const reopen = status === "denied" && ev.direction === "out" && !ev.scheduled && t - sinceT >= REOPEN_AFTER_MS ? "contacted" : "";
         // They clearly said no → Denied. A Denied that Gmail set from their "no"
         // goes back to Replied when they write again without saying no.
-        const saidNo = ev.direction === "in" && ev.reply_kind === "no" && deniable(record.kind, status) ? "denied" : "";
-        // A brand asking for more ("send over some creators", "let's set up a call") is Interested.
-        const keen = record.kind === "brand" && ev.direction === "in" && !ev.reply_kind && brandInterest(`${ev.snippet || ""}`);
+        // Brands: whose no is it, and does it close the brand?
+        const isBrand = record.kind === "brand" && ev.direction === "in";
+        const from = lower(ev.counterpart);
+        const intent = isBrand ? String(ev.intent || (ev.reply_kind === "no" ? "no_person" : "")) : "";
+        // The brand said no, its shared inbox did, or everyone you can reach there has → the brand closes; else only this person.
+        const verdict = isBrand ? brandClosedBy(intent, from, general, reach, closed) : { brand: false, open: 0, everyone: false };
+        const brandNo = verdict.brand;
+        if (verdict.everyone) everyone = true;
+        if (isBrand && intent === "no_person" && !brandNo) personNos.push(`${team.find((c) => lower(c.email) === from)?.first_name || from} said no for themselves — ${verdict.open} ${verdict.open === 1 ? "other is" : "others are"} still open at ${record.name}`);
+        const contact = isBrand ? team.find((c) => lower(c.email) === from) : undefined;
+        if (contact) {
+          const next = intent === "no_brand" || intent === "no_person" ? "denied" : intent === "interested" ? "interested" : ["new", "contacted", "no_reply"].includes(contact.pipeline_status) ? "replied" : "";
+          if (next && next !== contact.pipeline_status && contact.pipeline_status !== "signed") personMoves.set(contact.id, { status: next, why: ev.subject || "" });
+        }
+        const saidNo = ev.direction === "in" && (record.kind === "brand" ? brandNo : ev.reply_kind === "no") && deniable(record.kind, status) ? "denied" : "";
+        // A brand asking for more ("send over some options", "let's set up a call") is Interested; "talk to Jane" is a plain reply.
+        const keen = isBrand && intent === "interested";
         const unsaid = !saidNo && status === "denied" && (byGmail || at) && ev.direction === "in" && ev.reply_kind !== "no" && ev.reply_kind !== "maybe_no" ? (keen ? "interested" : "replied") : "";
         const interest = !saidNo && !unsaid && keen && BRAND_EARLY.has(status) ? "interested" : "";
         const next = reopen || saidNo || unsaid || interest || NEXT[status]?.[ev.direction as "out" | "in"];
@@ -521,8 +553,19 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
           at = ev.at > nowIso ? nowIso : ev.at;
           const via = ev.mailbox ? ` (${ev.mailbox})` : "";
           const subj = `“${ev.subject || "(no subject)"}”${via}`;
-          why = reopen ? `you emailed again after they passed — ${subj}` : saidNo ? `they said no in ${subj}` : interest ? `they asked for more in ${subj}` : unsaid ? `they wrote again — ${subj}` : ev.direction === "out" ? `you emailed ${subj}` : `they emailed ${subj}`;
+          why = reopen ? `you emailed again after they passed — ${subj}` : saidNo ? (everyone ? `everyone you wrote to there has said no — last in ${subj}` : `they said no in ${subj}`) : interest ? `they asked for more in ${subj}` : unsaid ? `they wrote again — ${subj}` : ev.direction === "out" ? `you emailed ${subj}` : `they emailed ${subj}`;
         }
+      }
+      // The people at a brand move on their own (a person's no closes only them).
+      for (const [id, move] of personMoves) {
+        const { error } = await admin.from("brand_contacts").update({ pipeline_status: move.status }).eq("id", id).eq("user_id", userId);
+        if (!error && move.status === "denied") changed++;
+      }
+      for (const line of personNos) {
+        // Logged once: the same reply is read again on later runs while the brand stays open.
+        const { data: seen } = await admin.from("activities").select("id").eq("user_id", userId).eq("entity_id", record.id).eq("text", `Gmail: ${line}`.slice(0, 500)).limit(1);
+        if (seen?.length) continue;
+        await admin.from("activities").insert({ user_id: userId, text: `Gmail: ${line}`.slice(0, 500), at: new Date().toISOString(), entity_type: "brand", entity_id: record.id });
       }
       if (!at || status === record.pipeline_status) continue;
       const patch: Record<string, unknown> = { pipeline_status: status, status_updated_at: at, status_source: "gmail" };
@@ -549,10 +592,11 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
 type KindChange = { entityId: string; at: string; from: string; to: string };
 
 async function rereadReplies(admin: Admin, userId: string) {
-  const { data, error } = await admin.from("email_events").select("id, entity_id, entity_type, counterpart, subject, snippet, reply_kind, at, reply_ai_at").eq("user_id", userId).eq("direction", "in").lt("kind_v", READER_VERSION).limit(400);
+  const { data, error } = await admin.from("email_events").select("id, entity_id, entity_type, counterpart, subject, snippet, reply_kind, at, reply_ai_at, intent").eq("user_id", userId).eq("direction", "in").lt("kind_v", READER_VERSION).limit(400);
   if (error || !data?.length) return 0;
   const groups = new Map<string, string[]>();
   const changes: KindChange[] = [];
+  const intents: { id: string; intent: string; intent_to: string; intent_until: string | null }[] = [];
   for (const r of data) {
     let kind = String(r.reply_kind || "");
     // An emoji reaction is never a reply, whatever it was read as before.
@@ -565,7 +609,14 @@ async function rereadReplies(admin: Admin, userId: string) {
       if (next !== kind) { changes.push({ entityId: r.entity_id, at: r.at, from: kind, to: next }); kind = next; }
     }
     groups.set(kind, [...(groups.get(kind) || []), r.id]);
+    // A brand's reply is read again person by person (interested / redirect / away / whose no).
+    if (r.entity_type === "brand") {
+      const read = readBrandReply({ text: r.snippet || "", subject: r.subject || "", kind, from: r.counterpart || "", sentAt: r.at });
+      if (read.intent !== (r.intent || "") || read.intent === "away" || read.intent === "redirect") intents.push({ id: r.id, intent: read.intent, intent_to: read.to, intent_until: read.until });
+      if (read.intent !== (r.intent || "")) changes.push({ entityId: r.entity_id, at: r.at, from: `intent:${r.intent || ""}`, to: `intent:${read.intent}` });
+    }
   }
+  for (const row of intents) await admin.from("email_events").update({ intent: row.intent, intent_to: row.intent_to, intent_until: row.intent_until }).eq("user_id", userId).eq("id", row.id);
   for (const [kind, ids] of groups) {
     for (const part of chunk(ids, 200)) await admin.from("email_events").update({ reply_kind: kind, kind_v: READER_VERSION }).eq("user_id", userId).in("id", part).lt("kind_v", READER_VERSION);
   }
@@ -586,7 +637,7 @@ async function aiReadReplies(admin: Admin, userId: string, token: string, mailbo
   if (!aiEnabled() || budget.ai <= 0 || Date.now() > deadline - 8_000) return 0;
   // Clef answers this first; only when it's out too AND the chat models are cooling down is there nothing to do.
   if ((await aiReadyAt("text").catch(() => 0)) > Date.now() && !((await clefStatus().catch(() => null))?.left)) return 0;
-  const { data } = await admin.from("email_events").select("id, gmail_id, entity_id, counterpart, subject, reply_kind, at").eq("user_id", userId).eq("mailbox", mailbox).eq("direction", "in").is("reply_ai_at", null).in("reply_kind", ["", "no", "maybe_no", "team"]).lt("kind_v", 32767).gte("at", new Date(Date.now() - 60 * 86400000).toISOString()).order("at", { ascending: false }).limit(40);
+  const { data } = await admin.from("email_events").select("id, gmail_id, entity_id, counterpart, subject, reply_kind, at, intent").eq("user_id", userId).eq("mailbox", mailbox).eq("direction", "in").is("reply_ai_at", null).in("reply_kind", ["", "no", "maybe_no", "team"]).lt("kind_v", 32767).gte("at", new Date(Date.now() - 60 * 86400000).toISOString()).order("at", { ascending: false }).limit(40);
   if (!data?.length) return 0;
   const ids = Array.from(new Set(data.map((r) => r.entity_id)));
   const [{ data: creators }, { data: brands }] = await Promise.all([
@@ -620,8 +671,17 @@ async function aiReadReplies(admin: Admin, userId: string, token: string, mailbo
     const merged = mergeReading(rule, reading);
     // A brand has no "team" apart from itself: its colleague's words are the brand's (an autoresponder's stay managed).
     const next: IncomingKind = rec!.kind !== "brand" ? merged : merged === "team" ? "" : merged === "managed_no" && reading?.writer !== "automatic" ? "no" : merged;
-    await admin.from("email_events").update({ reply_kind: next, reply_ai_at: now }).eq("user_id", userId).eq("id", ev.id).lt("kind_v", 32767);
+    // A brand: the AI's view of interest / a no, only where the rules didn't already place the reply
+    // (a redirect, an out-of-office or a company-wide no stay what the rules read).
+    const was = String(ev.intent || "");
+    const intent = rec!.kind !== "brand" || ["redirect", "away", "no_brand"].includes(was) ? was
+      : next === "no" ? (was === "no_person" ? was : "no_person")
+      : was === "no_person" ? ""
+      : !was && next === "" && reading?.answer === "interested" && reading.confidence >= 0.75 && reading.writer !== "automatic" ? "interested"
+      : was;
+    await admin.from("email_events").update({ reply_kind: next, reply_ai_at: now, ...(intent !== was ? { intent } : {}) }).eq("user_id", userId).eq("id", ev.id).lt("kind_v", 32767);
     if (next !== rule) changes.push({ entityId: ev.entity_id, at: ev.at, from: rule, to: next });
+    if (intent !== was) changes.push({ entityId: ev.entity_id, at: ev.at, from: `intent:${was}`, to: `intent:${intent}` });
   }
   for (const part of chunk(skip, 200)) await admin.from("email_events").update({ reply_ai_at: now }).eq("user_id", userId).in("id", part);
   await afterKindChange(admin, userId, changes);
@@ -644,18 +704,25 @@ async function afterKindChange(admin: Admin, userId: string, changes: KindChange
   const [{ data: creators }, { data: brands }, { data: mail }] = await Promise.all([
     admin.from("creators").select("id, name, pipeline_status, status_source, lost_reason").eq("user_id", userId).in("id", ids),
     admin.from("brands").select("id, name, pipeline_status, status_source, lost_reason").eq("user_id", userId).in("id", ids),
-    admin.from("email_events").select("entity_id, direction, at, reply_kind, scheduled").eq("user_id", userId).in("entity_id", ids),
+    admin.from("email_events").select("entity_id, direction, at, reply_kind, scheduled, intent").eq("user_id", userId).in("entity_id", ids),
   ]);
   const records = [...(creators || []).map((r) => ({ ...r, table: "creators" as const, kind: "creator" as const })), ...(brands || []).map((r) => ({ ...r, table: "brands" as const, kind: "brand" as const }))];
   for (const rec of records) {
     const mine = changes.filter((c) => c.entityId === rec.id);
     const events = (mail || []).filter((e) => e.entity_id === rec.id);
     const lastIn = events.filter((e) => e.direction === "in" && !notAReply(e.reply_kind)).sort((a, b) => b.at.localeCompare(a.at))[0];
-    const newNo = mine.filter((c) => c.to === "no" && c.from !== "no").sort((a, b) => b.at.localeCompare(a.at))[0];
-    const gone = mine.filter((c) => c.from === "no" && c.to !== "no").sort((a, b) => a.at.localeCompare(b.at))[0];
+    // A no is a reply_kind "no" (creators) or a brand intent no_brand / no_person.
+    const isNoTo = (v: string) => v === "no" || v === "intent:no_brand" || v === "intent:no_person";
+    const newNo = mine.filter((c) => isNoTo(c.to) && !isNoTo(c.from)).sort((a, b) => b.at.localeCompare(a.at))[0];
+    const gone = mine.filter((c) => isNoTo(c.from) && !isNoTo(c.to)).sort((a, b) => a.at.localeCompare(b.at))[0];
+    // A brand reply now read as interest (or as "talk to Jane") is read again from that reply while it's their latest.
+    const keen = rec.kind === "brand" ? mine.filter((c) => c.to === "intent:interested" || c.to === "intent:redirect").sort((a, b) => b.at.localeCompare(a.at))[0] : undefined;
+    const stillNo = events.some((e) => e.direction === "in" && (rec.kind === "brand" ? e.intent === "no_brand" || e.intent === "no_person" : e.reply_kind === "no"));
     if (newNo && lastIn && lastIn.at === newNo.at && deniable(rec.kind, rec.pipeline_status)) {
       since.set(rec.id, new Date(newNo.at).getTime() - 1);
-    } else if (gone && rec.pipeline_status === "denied" && rec.status_source === "gmail" && rec.lost_reason === SAID_NO && !events.some((e) => e.direction === "in" && e.reply_kind === "no")) {
+    } else if (keen && lastIn && lastIn.at === keen.at && BRAND_EARLY.has(rec.pipeline_status)) {
+      since.set(rec.id, new Date(keen.at).getTime() - 1);
+    } else if (gone && rec.pipeline_status === "denied" && rec.status_source === "gmail" && rec.lost_reason === SAID_NO && !stillNo) {
       const at = new Date(new Date(gone.at).getTime() - 1).toISOString();
       const { error } = await admin.from(rec.table).update({ pipeline_status: "contacted", status_updated_at: at, status_source: "gmail", lost_reason: "", lost_at: null }).eq("id", rec.id).eq("user_id", userId).eq("pipeline_status", "denied");
       if (error) continue;

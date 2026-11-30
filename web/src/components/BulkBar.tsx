@@ -93,7 +93,7 @@ export function BulkBar({ noun, count, total, onSelectAll, onClear, onStatus, ac
   onSelectAll?: () => void; onClear: () => void;
   onStatus: (status: EntityStatus) => void;
   actions: BulkAction[]; onArchive: () => void;
-  /** Brands get their own stages (Interested, Creators sent, Deal signed…). */
+  /** Brands get their own stages (Interested, Deal signed…). */
   kind?: "creator" | "brand";
 }) {
   const narrow = useNarrow(1180);

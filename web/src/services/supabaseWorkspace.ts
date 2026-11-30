@@ -15,7 +15,8 @@ import { normalizeCheck } from "../lib/companyFacts";
 type JoinRow = { campaign_id: string; creator_id: string };
 
 const LEGACY_STATUS = new Set(["reach_back", "reach_back_1", "reach_back_2", "reach_back_3"]);
-const mapStatus = (value: unknown) => (typeof value === "string" && LEGACY_STATUS.has(value) ? "contacted" : value);
+// "pitched" (Creators sent) was a brand stage for a day — it reads as Interested now.
+const mapStatus = (value: unknown) => (typeof value === "string" && LEGACY_STATUS.has(value) ? "contacted" : value === "pitched" ? "interested" : value);
 
 const text = (value: unknown, fallback = "") => (typeof value === "string" ? value : fallback);
 const num = (value: unknown, fallback = 0) => {
@@ -192,6 +193,8 @@ const normalizeEmailEvent = (row: Record<string, unknown>): EmailEvent => ({
   gone_at: typeof row.gone_at === "string" ? row.gone_at : null,
   ...(typeof row.created_at === "string" && row.created_at ? { created_at: row.created_at } : {}),
   ...(typeof row.bounced_at === "string" && row.bounced_at ? { bounced_at: row.bounced_at, bounce_reason: text(row.bounce_reason), bounce_to: text(row.bounce_to).toLowerCase() } : {}),
+  // A brand's reply, read person by person on the server (only known values; anything else reads as nothing).
+  ...((["interested", "redirect", "away", "no_brand", "no_person"] as const).some((k) => k === row.intent) ? { intent: row.intent as EmailEvent["intent"], intent_to: text(row.intent_to).toLowerCase().slice(0, 320), intent_until: typeof row.intent_until === "string" && /^\d{4}-\d{2}-\d{2}/.test(row.intent_until) ? row.intent_until.slice(0, 10) : null } : {}),
 });
 
 const normalizeBrand = (row: Record<string, unknown>, userId: string): Brand => ({
@@ -367,7 +370,7 @@ export function changedParts(before: WorkspaceStamps, now: WorkspaceStamps): Set
 }
 
 // Only what the app shows of a Gmail row — never the server's bookkeeping columns.
-const EVENT_COLS = "id,user_id,gmail_id,thread_id,direction,entity_type,entity_id,counterpart,subject,snippet,at,created_at,mailbox,message_key,scheduled,reply_kind,in_reply_to,gone,gone_at,bounced_at,bounce_reason,bounce_to";
+const EVENT_COLS = "id,user_id,gmail_id,thread_id,direction,entity_type,entity_id,counterpart,subject,snippet,at,created_at,mailbox,message_key,scheduled,reply_kind,in_reply_to,gone,gone_at,bounced_at,bounce_reason,bounce_to,intent,intent_to,intent_until";
 
 const skip: PagedResult = { data: null, error: null };
 

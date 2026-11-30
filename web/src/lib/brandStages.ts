@@ -1,6 +1,6 @@
 // A brand's road, stage by stage (owner's rule, Nov 30 2026 — "there is no roster for brands").
 //
-//   New → Contacted (→ No reply) → Replied → Interested → Creators sent → Negotiating → Deal signed
+//   New → Contacted (→ No reply) → Replied → Interested → Negotiating → Deal signed
 //   Inbound = they came to you. Denied = "Not interested" when it ends before any interest,
 //   "Lost" when it ends after they were interested (a deal that fell through).
 //
@@ -10,11 +10,11 @@ import type { Activity, Brand, EntityStatus } from "../types/index.ts";
 import { statusOfActivity } from "./dashboardStats.ts";
 
 /** The road in order (Inbound and No reply sit beside Contacted; Denied is the exit). */
-export const BRAND_ROAD: EntityStatus[] = ["new", "contacted", "replied", "interested", "pitched", "negotiating", "signed"];
+export const BRAND_ROAD: EntityStatus[] = ["new", "contacted", "replied", "interested", "negotiating", "signed"];
 
 /** How far along the road a status is. Denied has no place on it. */
 export const brandRank = (s: string): number =>
-  ({ new: 0, inbound: 1, contacted: 1, no_reply: 1, replied: 2, interested: 3, pitched: 4, negotiating: 5, signed: 6, roster: 6 } as Record<string, number>)[s] ?? -1;
+  ({ new: 0, inbound: 1, contacted: 1, no_reply: 1, replied: 2, interested: 3, pitched: 3, negotiating: 4, signed: 5, roster: 5 } as Record<string, number>)[s] ?? -1;
 
 /** Interested or further: there is a deal in the air. */
 export const inDeal = (s: string) => brandRank(s) >= 3;
@@ -26,8 +26,7 @@ export const BRAND_STAGE: Record<string, { what: string; next: string }> = {
   contacted: { what: "You wrote, waiting on them", next: "Follow up if they stay quiet" },
   no_reply: { what: "No answer after your follow-ups", next: "Try a new person or a new thread" },
   replied: { what: "They answered", next: "Find out if they're interested" },
-  interested: { what: "They want to hear more", next: "Send them creators" },
-  pitched: { what: "Creators sent, waiting for their pick", next: "Ask which creators they like" },
+  interested: { what: "They want to hear more", next: "Send the details and talk price" },
   negotiating: { what: "Price and terms on the table", next: "Agree the deal" },
   signed: { what: "Deal agreed", next: "Run the campaign" },
   denied: { what: "Closed", next: "Reach back later" },
@@ -56,11 +55,11 @@ export function journeyOf(brand: Pick<Brand, "id" | "pipeline_status" | "status_
   for (const a of own) {
     const s = statusOfActivity(a.text);
     if (!KNOWN.has(s)) continue;
-    const status = (s === "roster" ? "signed" : s) as EntityStatus;
+    const status = (s === "roster" ? "signed" : s === "pitched" ? "interested" : s) as EntityStatus;
     if (steps.length && steps[steps.length - 1].status === status) continue;
     steps.push({ status, at: a.at, by: /^Gmail:/.test(a.text) ? "gmail" : "you" });
   }
-  const now = brand.pipeline_status === "roster" ? "signed" : brand.pipeline_status;
+  const now = (brand.pipeline_status === "roster" ? "signed" : (brand.pipeline_status as string) === "pitched" ? "interested" : brand.pipeline_status) as EntityStatus;
   // The record is the truth for where it stands now, even when the line that moved it is older than what's loaded.
   if (!steps.length || steps[steps.length - 1].status !== now) steps.push({ status: now, at: brand.status_updated_at || brand.created_at, by: "you" });
   const reached = new Map<EntityStatus, string>();
@@ -97,5 +96,5 @@ export const closedLabel = (j: BrandJourney | undefined) => (!j?.closed ? "Not i
 /** Whole days between two moments (never negative). */
 export const daysBetween = (from: string, to: number) => Math.max(0, Math.floor((to - new Date(from).getTime()) / 86400000));
 
-/** A live deal that hasn't moved: Interested / Creators sent / Negotiating for `days`+ days. */
-export const stalled = (status: string, since: string, now: number, days = 10) => ["interested", "pitched", "negotiating"].includes(status) && daysBetween(since, now) >= days;
+/** A live deal that hasn't moved: Interested / Negotiating for `days`+ days. */
+export const stalled = (status: string, since: string, now: number, days = 10) => ["interested", "negotiating"].includes(status) && daysBetween(since, now) >= days;

@@ -15,7 +15,7 @@ eq("dates: ISO, US, day-first, words, Excel serial", [dateOf("2026-10-05"), date
 eq("countries: codes, aliases, flags, cities", [countryOf("US"), countryOf("usa"), countryOf("UK"), countryOf("🇩🇪 Germany"), countryOf("Berlin, Germany"), countryOf("Kosovo"), countryOf("Mars")], ["United States", "United States", "United Kingdom", "Germany", "Germany", "Kosovo", ""]);
 eq("status words people actually use", ["Reached", "emailed ✉️", "Ghosted", "not interested", "In talks", "Signed!", "Won", "to contact", "Replied", "Waiting for reply", "pending"].map((w) => statusWord(w, "creator")), ["contacted", "contacted", "no_reply", "denied", "negotiating", "roster", "roster", "new", "replied", "contacted", "contacted"]);
 eq("a won brand is Signed, not Roster", statusWord("closed won", "brand"), "signed");
-eq("brand stages from sheet words", ["Interested", "warm", "Creators sent", "proposal sent", "Not interested", "Lost", "Deal signed", "In talks"].map((w) => statusWord(w, "brand")), ["interested", "interested", "pitched", "pitched", "denied", "denied", "signed", "negotiating"]);
+eq("brand stages from sheet words", ["Interested", "warm", "Creators sent", "proposal sent", "Not interested", "Lost", "Deal signed", "In talks"].map((w) => statusWord(w, "brand")), ["interested", "interested", "interested", "interested", "denied", "denied", "signed", "negotiating"]);
 eq("influencers never get brand stages", statusWord("interested", "creator"), "negotiating");
 eq("priorities", ["High", "medium", "low", "🔥", "whatever"].map(priorityWord), ["urgent", "soon", "none", "urgent", ""]);
 

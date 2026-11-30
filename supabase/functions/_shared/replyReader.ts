@@ -28,7 +28,7 @@
 
 export type IncomingKind = "" | "no" | "maybe_no" | "team" | "auto" | "managed_no" | "reaction";
 /** Bump when the rules below change: stored replies are read again with the new rules. */
-export const READER_VERSION = 5;
+export const READER_VERSION = 6;
 /** Came from their side but isn't a reply: an autoresponder, or an emoji reaction. */
 export const notAReply = (kind: string | null | undefined) => kind === "auto" || kind === "reaction";
 export type ReplyIntent = "yes" | "no" | "";
@@ -68,7 +68,7 @@ const DECLINE = [
   /\b(?:i'?ll|we'?ll|i will|we will|gonna|going to) (?:have to )?(?:pass|skip)\b/i,
   /\b(?:pass|skip)(?:ing)? (?:for now|on this|this (?:one|time))\b/i,
   /\b(?:does|do)(?:n't| not) (?:fit|suit|align with|match|work for) (?:us|me|my|our)\b/i,
-  /\bnot (?:something|anything) (?:i|we)(?:'d| would| am| are|'m|'re)? (?:do|be interested|interested|want|looking)/i,
+  /\b(?:not|isn't|is not) (?:something|anything) (?:i|we)(?:'d| would| am| are|'m|'re| can| could)? (?:be able to )?(?:do|be interested|interested|want|looking|take on|help with)/i,
   /\b(?:i|we) (?:don't|do not|won't|will not) (?:do|take|accept|work with) (?:sponsor|brand|paid|promo|ad|collab)/i,
   /\bnot (?:taking on|accepting) (?:new|any|more)\b/i,
   /\bwe(?:'ve| have) decided (?:not|to go)\b/i,
@@ -262,6 +262,10 @@ const INTEREST = [
   /\b(?:sounds|looks|seems) (?:interesting|great|good|promising|exciting|like a (?:good|great) fit)\b/i,
   /\b(?:send|share|forward|email)(?: me| us)?(?: over)? (?:some|a few|your|the|more)? ?(?:options|creators|influencers|profiles|names|list|roster|media ?kits?|rate ?cards?|rates|prices|pricing|proposal|deck|details|info|information|stats|case stud(?:y|ies))\b/i,
   /\b(?:which|what) (?:creators|influencers|channels|talent)\b/i,
+  /\b(?:who|which) (?:is|are|was|were) (?:the |this |these |your )?(?:creators?|influencers?|channels?|talent|youtubers?)\b/i,
+  /\bhow much (?:would|will|does|do|is|are|did)\b/i,
+  /\b(?:what|how) (?:would|does|do) (?:it|this|that|a (?:video|post|integration|campaign)) cost\b/i,
+  /\b(?:audience|demographics|stats|statistics|analytics|insights|media ?kit|rate ?card)\b[^.!?]{0,20}\?/i,
   /\bwho (?:do you|did you|would you) (?:have|work with|recommend|suggest)\b/i,
   /\b(?:what are|what's|what is) (?:their|the|your) (?:rates?|prices?|pricing|fees?|costs?)\b/i,
   /\b(?:book|schedule|set up|arrange|hop on|jump on|have) a (?:quick |short |brief )?(?:call|chat|meeting|zoom|teams call)\b/i,

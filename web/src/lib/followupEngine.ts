@@ -78,7 +78,8 @@ export type NextStep = "followup" | "new-thread";
 /** who = for a brand with several people: whose conversation this is ("Anna Berg", "General email"). */
 export type FollowupState = ({ thread?: ThreadInfo; who?: string }) & (
   /** covered = someone else at the same brand answered: no need to chase this person (by = who, at = when). */
-  | { kind: "idle"; reason: "no-contact" | "paused" | "closed" | "snoozed" | "covered"; touches: Touch[]; until?: string; cancel?: Touch; by?: string; at?: string }
+  /** away = their out-of-office says when they're back (until), and maybe who to write meanwhile (by = that address). */
+  | { kind: "idle"; reason: "no-contact" | "paused" | "closed" | "snoozed" | "covered" | "away"; touches: Touch[]; until?: string; cancel?: Touch; by?: string; at?: string }
   /** won = they are Signed / on your roster; agreed = that message is the one that closed the price (confirm it). */
   | { kind: "reply-needed"; since: string; days: number; touches: Touch[]; last: Touch; cancel?: Touch; won?: boolean; agreed?: boolean }
   /** round = the cadence step (what sets the clock); sent = every message you sent since their last reply, on any channel (what the words say). */
@@ -673,7 +674,10 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
   const lanes: Lane[] = seeds.filter((s) => laneEvents.has(s.key) || laneFollowups.has(s.key) || s.kind === "person" || s.kind === "general").map((s) => {
     const ev = laneEvents.get(s.key) || [];
     const fu = laneFollowups.get(s.key) || [];
-    const personal = s.contact && (s.contact.pipeline_status === "denied" || s.contact.pipeline_status === "no_reply") ? s.contact.pipeline_status : "";
+    // A person who said no for themselves is closed, saved or not (the brand stays open for the others).
+    const lastIn = [...ev].reverse().find(realIn);
+    const saidNo = !!lastIn && (lastIn.intent === "no_person" || lastIn.intent === "no_brand") && !ev.some((e) => e.direction === "out" && !e.scheduled && e.at > lastIn.at);
+    const personal = s.contact && (s.contact.pipeline_status === "denied" || s.contact.pipeline_status === "no_reply") ? s.contact.pipeline_status : saidNo ? "denied" : "";
     const record = {
       ...brand,
       pipeline_status: personal || brand.pipeline_status,
@@ -683,7 +687,13 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
       lost_at: personal === "denied" ? s.contact?.lost_at || brand.lost_at : brand.lost_at,
       primary_thread: "", primary_thread_at: null,
     };
-    const state = followupState({ type: "brand", lane: true, record: record as unknown as Creator }, fu, ev, rules, now);
+    let state = followupState({ type: "brand", lane: true, record: record as unknown as Creator }, fu, ev, rules, now);
+    // Out of office with a return date and nothing from you since: wait for them (not a follow-up into an empty inbox).
+    const away = [...ev].reverse().find((e) => e.direction === "in" && e.intent === "away");
+    const backOn = away?.intent_until || "";
+    if (away && backOn && backOn > now.toISOString().slice(0, 10) && !ev.some((e) => e.direction === "out" && !e.scheduled && e.at > away.at) && (state.kind === "due" || state.kind === "waiting" || state.kind === "exhausted")) {
+      state = { kind: "idle", reason: "away", touches: state.touches, cancel: state.cancel, thread: state.thread, until: backOn, by: away.intent_to || "", at: away.at };
+    }
     const live = ev.filter((e) => !e.scheduled);
     const last = live[live.length - 1];
     return { ...s, events: ev, followups: fu, state: { ...state, who: s.label }, sent: ev.filter((e) => e.direction === "out").length, replies: ev.filter(realIn).length, firstAt: ev[0]?.at || "", lastAt: last?.at || "", lastDir: last?.direction || "", via: [...(via.get(s.key) || [])] };
@@ -692,7 +702,8 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
   for (const l of lanes) {
     if (l.replies || !(l.state.kind === "due" || l.state.kind === "waiting" || l.state.kind === "exhausted")) continue;
     const firstOut = l.events.find((e) => e.direction === "out")?.at || l.firstAt;
-    const answer = lanes.filter((o) => o !== l).flatMap((o) => o.events.filter(realIn).map((e) => ({ e, o }))).filter((x) => !firstOut || x.e.at > firstOut).sort((a, b) => b.e.at.localeCompare(a.e.at))[0];
+    // One person saying no for themselves covers nobody else: the others are still worth a follow-up.
+    const answer = lanes.filter((o) => o !== l).flatMap((o) => o.events.filter((e) => realIn(e) && e.intent !== "no_person").map((e) => ({ e, o }))).filter((x) => !firstOut || x.e.at > firstOut).sort((a, b) => b.e.at.localeCompare(a.e.at))[0];
     if (answer) l.state = { kind: "idle", reason: "covered", touches: l.state.touches, cancel: l.state.cancel, thread: l.state.thread, who: l.label, by: answer.o.label, at: answer.e.at };
   }
   return lanes;

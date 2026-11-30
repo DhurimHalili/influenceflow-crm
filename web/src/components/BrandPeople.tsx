@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, Copy, Crown, Inbox, Linkedin, MessageSquarePlus, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, Copy, Crown, Inbox, Linkedin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
@@ -8,7 +8,7 @@ import { brandLanes, flagFor, leadLane, type Lane } from "../lib/followupEngine"
 import { seniorityOf } from "../lib/peopleFinder";
 import { brandRulesOf } from "../lib/prefs";
 import { dateLabel, daysAgoLabel } from "../lib/utils";
-import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EntityStatus } from "../types";
+import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EmailEvent, type EntityStatus } from "../types";
 import { FollowFlag } from "./Conversation";
 import { Avatar, StatusBadge } from "./ui";
 import { WriteEmail } from "./WriteEmail";
@@ -30,14 +30,23 @@ const CHANNELS: { key: string; label: string; kind: "followup" | "reply" }[] = [
 ];
 
 /** What the card says about this person right now, in one line. */
-function laneLine(l: Lane): { text: string; tone: "reply" | "due" | "wait" | "covered" | "calm" | "new" } {
+function laneLine(l: Lane): { text: string; tone: "reply" | "due" | "wait" | "covered" | "calm" | "new" | "no" } {
   const s = l.state;
   if (!l.events.length && !l.followups.length) return { text: l.email ? "Not contacted yet" : "No email — reach them on LinkedIn", tone: "new" };
+  // How their latest answer reads (gmail-sync `readBrandReply`).
+  const said = lastAnswer(l);
+  if (said?.intent === "no_person" && s.kind !== "reply-needed" && s.kind !== "reach-back") return { text: `Said no for themselves ${daysAgoLabel(said.at).toLowerCase()} — not chased; the brand stays open`, tone: "no" };
+  if (said?.intent === "no_brand" && s.kind !== "reply-needed" && s.kind !== "reach-back") return { text: `Said no for the whole brand ${daysAgoLabel(said.at).toLowerCase()}`, tone: "no" };
   switch (s.kind) {
-    case "reply-needed": return { text: `${l.via.length && l.events[l.events.length - 1]?.counterpart?.toLowerCase() !== l.email ? "A colleague answered" : "Answered"} ${daysAgoLabel(s.since).toLowerCase()} — your turn`, tone: "reply" };
+    case "reply-needed":
+      if (said?.intent === "redirect") return { text: `Pointed you to ${said.intent_to || "someone else"} ${daysAgoLabel(said.at).toLowerCase()} — thank them, then write there`, tone: "reply" };
+      if (said?.intent === "interested") return { text: `Interested — asked for more ${daysAgoLabel(said.at).toLowerCase()}. Your turn`, tone: "reply" };
+      if (said?.intent === "no_person") return { text: `Said no for themselves ${daysAgoLabel(said.at).toLowerCase()} — a short thank-you is enough`, tone: "reply" };
+      return { text: `${l.via.length && l.events[l.events.length - 1]?.counterpart?.toLowerCase() !== l.email ? "A colleague answered" : "Answered"} ${daysAgoLabel(s.since).toLowerCase()} — your turn`, tone: "reply" };
     case "due": return { text: s.next === "new-thread" ? `No reply after ${s.round - 1} follow-ups — start a new thread` : `Follow-up ${s.sent ?? s.round} due${s.overdueDays > 0 ? ` · ${s.overdueDays}d late` : " today"}`, tone: "due" };
     case "waiting": return { text: s.last.scheduled ? "Your next email is scheduled" : `You wrote ${daysAgoLabel(s.last.at).toLowerCase()} · ${s.next === "new-thread" ? "new thread" : "follow up"} ${dateLabel(s.due)}`, tone: "wait" };
     case "idle":
+      if (s.reason === "away") return { text: `Away until ${dateLabel(s.until || "")}${s.by ? ` — write ${s.by} meanwhile` : ""}`, tone: "calm" };
       if (s.reason === "covered") return { text: `Covered — ${s.by} answered ${daysAgoLabel(s.at).toLowerCase()}, no need to chase`, tone: "covered" };
       if (s.reason === "snoozed") return { text: "Reminders paused for this brand", tone: "calm" };
       if (s.reason === "paused") return { text: "Deal won — nobody is chased", tone: "calm" };
@@ -46,6 +55,12 @@ function laneLine(l: Lane): { text: string; tone: "reply" | "due" | "wait" | "co
     case "managed": return { text: "Declined automatically — try LinkedIn", tone: "calm" };
     case "exhausted": return { text: "Every follow-up sent — no reply", tone: "calm" };
   }
+}
+
+/** Their latest real answer in this lane (not an out-of-office or a reaction), or their out-of-office if that's all there is. */
+function lastAnswer(l: Lane): EmailEvent | undefined {
+  const ins = l.events.filter((e) => e.direction === "in" && !e.bounced_at && e.reply_kind !== "reaction");
+  return [...ins].reverse().find((e) => e.reply_kind !== "auto") || [...ins].reverse().find((e) => e.intent === "away");
 }
 
 /** The last touches as a row of dots: hollow = you, filled = them. */
@@ -71,7 +86,7 @@ function LogMenu({ onLog }: { onLog: (channel: string, kind: "followup" | "reply
   </div>;
 }
 
-function PersonCard({ brand, lane, lead, onEdit, onSave }: { brand: Brand; lane: Lane; lead: boolean; onEdit: (c: BrandContact) => void; onSave: (email: string) => void }) {
+function PersonCard({ brand, lane, lead, known, onEdit, onSave }: { brand: Brand; lane: Lane; lead: boolean; known: Set<string>; onEdit: (c: BrandContact) => void; onSave: (email: string) => void }) {
   const data = useData();
   const live = useRef(data);
   live.current = data;
@@ -101,6 +116,9 @@ function PersonCard({ brand, lane, lead, onEdit, onSave }: { brand: Brand; lane:
     data.deleteContact(c.id); toast(`${lane.label} removed`);
   };
   const name = lane.label;
+  // Someone they pointed you to ("contact Riikka", an out-of-office stand-in) who isn't saved at the brand yet.
+  const pointed = [...lane.events].reverse().find((e) => e.direction === "in" && e.intent_to && (e.intent === "redirect" || e.intent === "away"));
+  const suggest = pointed?.intent_to && !known.has(pointed.intent_to.toLowerCase()) ? pointed.intent_to.toLowerCase() : "";
   return <article className={`bpl tone-${line.tone}${lead ? " is-lead" : ""} kind-${lane.kind}`}>
     <header className="bpl-head">
       {lane.kind === "person" ? <Avatar name={lane.label} size="md" /> : <span className={`bpl-inbox${lane.kind === "other" ? " other" : ""}`} aria-hidden="true">{lane.kind === "other" ? <Users size={18} /> : <Inbox size={18} />}</span>}
@@ -131,6 +149,7 @@ function PersonCard({ brand, lane, lead, onEdit, onSave }: { brand: Brand; lane:
       {lane.via.length > 0 && <span className="bpl-via" title={lane.via.join(", ")}>+ {lane.via.length === 1 ? lane.via[0] : `${lane.via.length} colleagues`} answered here</span>}
     </div>
     <p className={`bpl-line tone-${line.tone}`}><i aria-hidden="true" />{line.text}</p>
+    {suggest && <div className="bpl-suggest"><UserPlus size={14} aria-hidden="true" /><span><b>{pointed?.intent === "away" ? "Their stand-in" : "They pointed you to"}</b><small>{suggest}</small></span><button type="button" className="bpl-btn" onClick={() => onSave(suggest)}>Add as a person</button></div>}
     <div className="bpl-stats">
       <span><b>{lane.sent}</b> sent</span><span><b>{lane.replies}</b> {lane.replies === 1 ? "reply" : "replies"}</span>
       {lane.firstAt && <span title={`First email ${dateLabel(lane.firstAt)}`}>since {dateLabel(lane.firstAt)}</span>}
@@ -150,6 +169,8 @@ function PersonCard({ brand, lane, lead, onEdit, onSave }: { brand: Brand; lane:
   </article>;
 }
 
+const names = (list: string[]) => (list.length <= 2 ? list.join(" and ") : `${list.slice(0, 2).join(", ")} and ${list.length - 2} more`);
+
 export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; contacts: BrandContact[]; onAdd: (prefill?: { email?: string }) => void; onEdit: (c: BrandContact) => void }) {
   const data = useData();
   const chase = useChase();
@@ -168,6 +189,20 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const order = (l: Lane) => (l === lead ? 0 : l.state.kind === "reply-needed" ? 1 : l.state.kind === "due" ? 2 : l.kind === "person" ? 3 : l.kind === "general" ? 4 : 5);
   const sorted = [...lanes].sort((a, b) => order(a) - order(b));
   const next = lead ? flagFor(lead.state) : null;
+  const known = useMemo(() => new Set([...lanes.map((l) => l.email), brand.contact_email, brand.secondary_email].filter(Boolean).map((e) => String(e).toLowerCase())), [lanes, brand.contact_email, brand.secondary_email]);
+  // One person said no for themselves, others are still open: the brand isn't closed — you decide.
+  const saidNo = lanes.filter((l) => lastAnswer(l)?.intent === "no_person");
+  const stillOpen = lanes.filter((l) => !saidNo.includes(l) && (l.email || l.contact) && lastAnswer(l)?.intent !== "no_brand");
+  const latestNo = saidNo.map((l) => lastAnswer(l)!.at).sort().pop() || "";
+  const kept = data.activities.some((a) => a.entity_id === brand.id && a.text.startsWith(`Kept ${brand.name} open`) && a.at >= latestNo);
+  const askClose = saidNo.length > 0 && stillOpen.length > 0 && brand.pipeline_status !== "denied" && brand.pipeline_status !== "signed" && !kept;
+  const { toast } = useToast();
+  const closeBrand = () => {
+    const before = brand.pipeline_status;
+    data.updateBrand(brand.id, { pipeline_status: "denied" }, { activity: `${brand.name} updated to denied — closed after ${saidNo.map((l) => l.label).join(", ")} said no` });
+    toast(`${brand.name} closed`, "success", { label: "Undo", run: () => data.updateBrand(brand.id, { pipeline_status: before }) });
+  };
+  const keepGoing = () => { data.updateBrand(brand.id, {}, { activity: `Kept ${brand.name} open after ${saidNo.map((l) => l.label).join(", ")} said no` }); toast(`${brand.name} stays open — ${stillOpen.length} still to hear from`); };
 
   return <div className="bpeople">
     <div className="bpp-summary">
@@ -179,7 +214,12 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
       <div className="bpp-meter" role="img" aria-label={`${answered} of ${emailed || 0} answered`}><i style={{ width: `${emailed ? Math.round((answered / emailed) * 100) : 0}%` }} /></div>
       {brandFlag && <FollowFlag state={brandFlag} />}
     </div>
-    {sorted.length > 0 ? <div className="bpp-grid">{sorted.map((l) => <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1} onEdit={onEdit} onSave={(email) => onAdd({ email })} />)}
+    {askClose && <div className="bpp-decide" role="status">
+      <MessageCircleX size={18} aria-hidden="true" />
+      <div><strong>{names(saidNo.map((l) => l.label))} said no for themselves, not for {brand.name}</strong><small>{names(stillOpen.map((l) => l.label))} {stillOpen.length === 1 ? "is" : "are"} still open, so {brand.name} isn't closed. Close it only if their no speaks for the brand.</small></div>
+      <span className="bpp-decide-btns"><button type="button" className="bpl-btn" onClick={keepGoing}>Keep going</button><button type="button" className="bpl-btn danger" onClick={closeBrand}>Close {brand.name}</button></span>
+    </div>}
+    {sorted.length > 0 ? <div className="bpp-grid">{sorted.map((l) => <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })} />)}
       <button type="button" className="bpl-add" onClick={() => onAdd()}><UserPlus size={18} aria-hidden="true" /><span><b>Add a person</b><small>Partnerships, influencer marketing, founder…</small></span></button>
     </div> : <div className="bpp-empty"><Users size={20} aria-hidden="true" /><span><b>Who decides on creator deals at {brand.name}?</b><small>Add the person you know, or find them below — the partnerships or influencer-marketing lead closes these deals.</small></span><button type="button" className="bpl-btn primary" onClick={() => onAdd()}><UserPlus size={14} aria-hidden="true" /> Add a person</button></div>}
   </div>;

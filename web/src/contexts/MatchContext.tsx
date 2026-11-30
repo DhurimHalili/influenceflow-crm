@@ -329,13 +329,7 @@ export function MatchProvider({ children }: { children: ReactNode }) {
     if (e) { patch("pitches", (ps) => ps.filter((p) => !temp.includes(p))); toast("Couldn't mark them as pitched — check your connection.", "error"); return; }
     const saved = (rows || []) as Pitch[];
     patch("pitches", (ps) => [...ps.filter((p) => !temp.includes(p) && !saved.some((r) => r.id === p.id)), ...saved]);
-    // A brand that answered (Replied / Interested) and now got creators from you moves to "Creators sent".
-    const brand = data.brands.find((b) => b.id === brandId);
-    if (brand && (brand.pipeline_status === "replied" || brand.pipeline_status === "interested")) {
-      data.updateBrand(brandId, { pipeline_status: "pitched" }, { activity: `${brand.name} updated to pitched — ${fresh.length} creator${fresh.length === 1 ? "" : "s"} sent from Match` });
-      toast(`${brand.name} moved to Creators sent`, "success", { label: "Undo", run: () => data.updateBrand(brandId, { pipeline_status: brand.pipeline_status }) });
-    }
-  }, [pitches, patch, toast, userId, data]);
+  }, [pitches, patch, toast, userId]);
 
   const unpitch = useCallback(async (brandId: string, creatorId: string) => {
     const gone = pitches.filter((p) => p.brand_id === brandId && p.creator_id === creatorId);
