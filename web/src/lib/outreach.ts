@@ -170,7 +170,10 @@ export function withAutopilot(sent: Sent[], rows: QueuedSend[], events: EmailEve
   for (const r of rows) {
     const waiting = r.status === "pending" || r.status === "sending";
     if (!waiting && (r.status !== "sent" || !r.gmail_id || tracked.has(r.gmail_id))) continue;
-    extra.push({ key: `autopilot:${r.id}`, at: waiting ? r.send_at : r.sent_at || r.send_at, kind: "followup", role: "followup", scheduled: waiting, autopilot: true, round: r.round, entityId: r.creator_id, entityType: "creator", segment: "creator", recordId: r.creator_id, mailbox: (r.mailbox || "").toLowerCase(), channel: "email", threadId: r.thread_id || undefined });
+    // A brand person's Autopilot follow-up counts for the brand (Autopilot → Brands).
+    const brand = (r as { brand_id?: string | null }).brand_id || "";
+    const id = brand || r.creator_id;
+    extra.push({ key: `autopilot:${r.id}`, at: waiting ? r.send_at : r.sent_at || r.send_at, kind: "followup", role: "followup", scheduled: waiting, autopilot: true, round: r.round, entityId: id, entityType: brand ? "brand" : "creator", segment: brand ? "brand" : "creator", recordId: id, mailbox: (r.mailbox || "").toLowerCase(), channel: "email", threadId: r.thread_id || undefined });
   }
   return extra.length ? [...base, ...extra].sort((a, b) => a.at.localeCompare(b.at)) : base;
 }

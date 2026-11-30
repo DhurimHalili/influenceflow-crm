@@ -23,7 +23,7 @@
 import type { Creator, EmailEvent, Followup } from "../types";
 // For the server (it reads the app's types through here, like followupEngine).
 export type { Creator, EmailEvent, Followup, FollowupRules } from "../types";
-import type { FollowupState } from "./followupEngine.ts";
+import type { FollowupState, Lane } from "./followupEngine.ts";
 import { zonesOf } from "./zones.ts";
 import { answerKind, clashWhy, lastQuestion, pairFit, questionKind, type QuestionKind } from "./followupPairing.ts";
 
@@ -62,24 +62,25 @@ export function readTemplates(value: unknown): TemplateBook {
 export const templateCount = (book: TemplateBook) => ROUNDS.reduce((n, r) => n + book[r].length, 0);
 
 /** Fill your own words for a creator: {first_name}/{name} → "there" when unknown. */
-export function fillTemplate(text: string, vars: { name?: string; my_name?: string; agency?: string }): string {
+export function fillTemplate(text: string, vars: { name?: string; my_name?: string; agency?: string; company?: string }): string {
   const name = (vars.name || "").trim();
   const first = name.split(/\s+/)[0] || "";
-  const values: Record<string, string> = { first_name: first || "there", name: name || "there", my_name: (vars.my_name || "").trim(), agency: (vars.agency || "").trim() };
-  return text.replace(/\{(first_name|name|my_name|agency)\}/g, (_, k: string) => values[k]).replace(/[ \t]+\n/g, "\n").replace(/\r\n?/g, "\n").trimEnd();
+  const values: Record<string, string> = { first_name: first || "there", name: name || "there", my_name: (vars.my_name || "").trim(), agency: (vars.agency || "").trim(), company: (vars.company || "").trim() || "your team" };
+  return text.replace(/\{(first_name|name|my_name|agency|company)\}/g, (_, k: string) => values[k]).replace(/[ \t]+\n/g, "\n").replace(/\r\n?/g, "\n").trimEnd();
 }
 
 // ----- settings -------------------------------------------------------------------------
 
 /** fill: top up your daily goal with follow-ups from `start` to midnight. cap: most follow-ups the CRM sends a day (0 = as many as the goal needs). */
-export type AutopilotPrefs = { fill: boolean; start: string; cap: number };
-export const DEFAULT_AUTOPILOT: AutopilotPrefs = { fill: false, start: "21:00", cap: 0 };
+/** brands: Autopilot may also send brand follow-ups (off until you turn it on — Autopilot → Brands). */
+export type AutopilotPrefs = { fill: boolean; start: string; cap: number; brands: boolean };
+export const DEFAULT_AUTOPILOT: AutopilotPrefs = { fill: false, start: "21:00", cap: 0, brands: false };
 
 export function readAutopilot(value: unknown): AutopilotPrefs {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const start = typeof v.start === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.start) ? v.start : DEFAULT_AUTOPILOT.start;
   const cap = Number.isFinite(Number(v.cap)) ? Math.max(0, Math.min(500, Math.round(Number(v.cap)))) : 0;
-  return { fill: v.fill === true, start, cap };
+  return { fill: v.fill === true, start, cap, brands: v.brands === true };
 }
 
 /** "21:00" → minutes after midnight. */
@@ -110,11 +111,13 @@ export function fillNeed(o: { goal: number; doneToday: number; pendingToday: num
 
 // ----- who ------------------------------------------------------------------------------
 
-export type HoldWhy = "new-thread" | "past-4" | "other-channel" | "no-thread" | "mailbox" | "no-template" | "no-answer" | "paused" | "bounced";
+export type HoldWhy = "new-thread" | "past-4" | "other-channel" | "no-thread" | "mailbox" | "no-template" | "no-answer" | "paused" | "bounced" | "unsaved";
 export type Ready = {
   id: string; name: string; round: Round; threadId: string; mailbox: string; subject: string;
   /** Your email in that thread they'd be answering: the latest one (theirs never exists). */
   lastGmailId: string; firstAt: number; lastAt: number; overdueDays: number; zones: string[]; country: string;
+  /** A brand's person (Autopilot → Brands): which brand, which lane (`brandLanes` key), their address, how the words address them. */
+  brand?: { id: string; name: string; lane: string; to: string; person: string };
 };
 /** replied = they answered (email or logged); conversation = the deal moved on; marked = you set "Replied" but no reply is on file anywhere. */
 export type ByHand = { id: string; name: string; round: number; why: "replied" | "conversation" | "marked" };
@@ -417,3 +420,76 @@ export function pickWithin<T extends { mailbox: string }>(list: T[], count: numb
 /** A mailbox's day: its limit (the weekly ramp), what it used (sent + Gmail-scheduled + Autopilot waiting) and the room left. */
 export type BoxDay = { mailbox: string; limit: number; used: number; room: number };
 export const roomMap = (days: BoxDay[]) => new Map(days.map((d) => [d.mailbox.toLowerCase(), d.room]));
+
+// ----- brands ---------------------------------------------------------------------------------------
+//
+// Brand follow-ups (Autopilot → Brands, off until you turn it on): each person at a brand is a lane
+// (followupEngine `brandLanes`). The CRM may send a lane's 1st–4th follow-up only when NOBODY at the brand
+// ever answered (any email from their side but an out-of-office, or a reply you logged), the brand is still
+// Contacted / No reply, the lane's last word is your own Gmail email in that person's thread from a mailbox
+// that can send, and you saved who it is (an unsaved address waits for you). Your BRAND templates, never the
+// influencer ones. Ids are `${brandId}|${laneKey}` so a brand's people never collide with each other.
+
+export const laneId = (brandId: string, lane: string) => `${brandId}|${lane}`;
+export const splitLane = (id: string) => { const i = id.indexOf("|"); return i < 0 ? null : { brandId: id.slice(0, i), lane: id.slice(i + 1) }; };
+
+export type BrandPoolIn = {
+  brands: { brand: { id: string; name: string; pipeline_status: string; archived_at: string | null; contact_channel?: string; email_followups?: boolean }; lanes: Lane[]; answered: boolean }[];
+  mailboxes: string[];
+  templates: TemplateBook;
+  /** Lane ids with a follow-up waiting (or done with today). */
+  queued?: Set<string>;
+  paused?: boolean;
+  /** Addresses that bounced and weren't fixed (lowercase). */
+  bounced?: Set<string>;
+};
+
+/** Did anyone at this brand ever answer — by email (anyone, any kind but an out-of-office) or logged by hand? */
+export function brandAnswered(brandId: string, events: EmailEvent[], followups: Followup[]): boolean {
+  return events.some((e) => e.entity_type === "brand" && e.entity_id === brandId && e.direction === "in" && (e.reply_kind || "") !== "auto")
+    || followups.some((f) => f.brand_id === brandId && f.kind === "reply");
+}
+
+export function brandAutopilotPool(input: BrandPoolIn): Pool {
+  const boxes = new Set(input.mailboxes.map((m) => m.toLowerCase()));
+  const out: Pool = { ready: [], byHand: [], held: [], queued: [] };
+  for (const { brand: b, lanes, answered } of input.brands) {
+    if (b.archived_at) continue;
+    for (const l of lanes) {
+      const s = l.state;
+      if (s.kind !== "due") continue;
+      const id = laneId(b.id, l.key);
+      const name = `${l.label} · ${b.name}`;
+      const round = s.sent ?? s.round;
+      if (s.next === "new-thread") { out.held.push({ id, name, round, why: "new-thread" }); continue; }
+      if (answered) { out.byHand.push({ id, name, round, why: "replied" }); continue; }
+      if (!LIVE.has(b.pipeline_status)) { out.byHand.push({ id, name, round, why: b.pipeline_status === "replied" ? "marked" : "conversation" }); continue; }
+      if (input.queued?.has(id)) { out.queued.push(id); continue; }
+      const hold = (why: HoldWhy, mailbox?: string) => out.held.push({ id, name, round, why, ...(mailbox ? { mailbox } : {}) });
+      if (input.paused) { hold("paused"); continue; }
+      if (round < 1 || round > 4) { hold("past-4"); continue; }
+      if (l.kind === "other" || !l.email) { hold("unsaved"); continue; }
+      if ((b.contact_channel && b.contact_channel !== "email") || b.email_followups === false || s.last.source !== "gmail" || s.last.channel !== "email" || s.last.dir !== "out") { hold("other-channel"); continue; }
+      const thread = s.thread?.active || s.last.threadId || "";
+      const mail = l.events.filter((e) => e.direction === "out" && e.thread_id === thread && !e.scheduled && e.mailbox).sort((a, c) => a.at.localeCompare(c.at));
+      if (!thread || !mail.length) { hold("no-thread"); continue; }
+      if (input.bounced?.has(l.email.toLowerCase())) { hold("bounced"); continue; }
+      const last = mail[mail.length - 1];
+      const mailbox = (last.mailbox || "").toLowerCase();
+      if (!boxes.has(mailbox)) { hold("mailbox", mailbox); continue; }
+      if (!input.templates[round as Round].length) { hold("no-template"); continue; }
+      const snip = (last as { snippet?: string }).snippet || "";
+      if (snip) {
+        const kind = questionKind(snip);
+        if (!input.templates[round as Round].some((t) => pairFit(kind, answerKind(t.text)) > 0)) { out.held.push({ id, name, round, why: "no-answer", asked: lastQuestion(snip), kind }); continue; }
+      }
+      out.ready.push({
+        id, name, round: round as Round, threadId: thread, mailbox, subject: (mail[0].subject || "").replace(/^\s*(re|fwd?)\s*:\s*/gi, ""),
+        lastGmailId: last.gmail_id, firstAt: new Date(mail[0].at).getTime(), lastAt: new Date(last.at).getTime(),
+        overdueDays: s.overdueDays, zones: [], country: "",
+        brand: { id: b.id, name: b.name, lane: l.key, to: l.email.toLowerCase(), person: l.kind === "person" ? l.label : "" },
+      });
+    }
+  }
+  return out;
+}

@@ -33,10 +33,11 @@ export async function guardMailboxes(admin: Admin, userId: string, rows: Row[], 
   const end = dayEndIn(tz, now);
   const waiting: Waiting[] = [];
 
-  const { data: queued } = await admin.from("autosend_queue").select("id, creator_id, mailbox, send_at, round").eq("user_id", userId).eq("day", day).eq("status", "pending").limit(500);
-  for (const q of (queued || []) as { id: string; creator_id: string; mailbox: string; send_at: string; round: number }[]) {
+  const { data: queued } = await admin.from("autosend_queue").select("id, creator_id, brand_id, mailbox, send_at, round").eq("user_id", userId).eq("day", day).eq("status", "pending").limit(500);
+  for (const q of (queued || []) as { id: string; creator_id: string | null; brand_id?: string | null; mailbox: string; send_at: string; round: number }[]) {
     if (!overSet.includes(String(q.mailbox || "").toLowerCase())) continue;
-    waiting.push({ source: "autopilot", id: q.id, mailbox: q.mailbox, at: new Date(q.send_at).getTime(), role: "followup", entityType: "creator", entityId: q.creator_id, round: q.round });
+    // A brand person's Autopilot follow-up is taken back like an influencer's (and logged on the brand).
+    waiting.push({ source: "autopilot", id: q.id, mailbox: q.mailbox, at: new Date(q.send_at).getTime(), role: "followup", entityType: q.brand_id ? "brand" : "creator", entityId: (q.brand_id || q.creator_id || ""), round: q.round });
   }
   if (guard.gmail) {
     const { data: sched } = await admin.from("email_events").select("gmail_id, thread_id, at, mailbox, entity_type, entity_id, subject")
@@ -70,7 +71,7 @@ export async function guardMailboxes(admin: Admin, userId: string, rows: Row[], 
     if (t.source === "autopilot") {
       const { data: hit } = await admin.from("autosend_queue").update({ status: "cancelled", reason: "mailbox_full", updated_at: new Date().toISOString() }).eq("id", t.id).eq("status", "pending").select("id");
       if (!(hit || []).length) continue; // already sent / cancelled meanwhile
-      await admin.from("activities").insert({ user_id: userId, text: `Mailbox limit: ${why}, so the ${what} at ${at} was cancelled — write to them tomorrow, or DM them.`, at: new Date().toISOString(), entity_type: "creator", entity_id: t.entityId });
+      await admin.from("activities").insert({ user_id: userId, text: `Mailbox limit: ${why}, so the ${what} at ${at} was cancelled — write to them tomorrow, or DM them.`, at: new Date().toISOString(), entity_type: t.entityType === "brand" ? "brand" : "creator", entity_id: t.entityId });
     } else {
       const res = await cancelGmail(t.id, `Mailbox limit: ${why}, so your ${trimLabel(t).toLowerCase()} for ${at} was cancelled (it's in Gmail's Trash for 30 days) — write to them tomorrow, or DM them.`);
       if ("error" in res) {

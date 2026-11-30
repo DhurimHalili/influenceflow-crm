@@ -190,5 +190,42 @@ const firstAt = NOW - 7 * 86400_000;
   eq("…unless the guard is switched off", off.status, "sent");
 }
 
+
+// Brands (Autopilot → Brands): one person at a brand, only when switched on, never after anyone there answered.
+{
+  const brand = { id: "b1", name: "Acme", pipeline_status: "contacted", archived_at: null, contact_channel: "email", email_followups: true, contact_email: "", secondary_email: "", date_contacted: "2026-11-09" };
+  const anna = { id: "p1", brand_id: "b1", first_name: "Sam", last_name: "Rivera", title: "Partnerships", email: "sam@creator.com", pipeline_status: "contacted", date_contacted: "2026-11-09", lost_at: null };
+  const bOut = (id: string, at: number) => ({ ...out(id, at), entity_type: "brand" as const, entity_id: "b1" });
+  const bw = (extra = {}) => ({ on: true, rules: world([]).rules, templates: world([]).templates, brands: [brand], contacts: [anna], events: [bOut("g1", firstAt)], followups: [], bounced: new Set<string>(), ...extra }) as never;
+  const bq: QueueRow = { ...q, id: "qb", creator_id: null as unknown as string, brand_id: "b1", lane_key: "p:p1", to_email: "sam@creator.com" };
+  const brandDb = () => fakeDb({ autosend_queue: [{ status: "sending", gmail_id: "" }], gmail_tokens: [] });
+  {
+    const sent: string[] = [];
+    const res = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], sent), bq, rows, world([], { creators: [], brandWorld: bw() }), NOW);
+    eq("brand person never answered, brands on → sent in their thread", [res.status, sent.length], ["sent", 1]);
+  }
+  {
+    const sent: string[] = [];
+    const res = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], sent), bq, rows, world([], { creators: [], brandWorld: bw({ on: false }) }), NOW);
+    eq("brand sending switched off → cancelled, nothing sent", [res.status, res.reason, sent.length], ["cancelled", "brands_off", 0]);
+  }
+  {
+    const sent: string[] = [];
+    const colleague = { ...bOut("r9", NOW - 3600_000), direction: "in" as const, counterpart: "ceo@acme.com", thread_id: "t9" };
+    const res = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], sent), bq, rows, world([], { creators: [], brandWorld: bw({ events: [bOut("g1", firstAt), colleague] }) }), NOW);
+    eq("someone else at the brand answered (another thread) → cancelled", [res.status, res.reason, sent.length], ["cancelled", "replied", 0]);
+  }
+  {
+    const sent: string[] = [];
+    const res = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], sent), { ...bq, to_email: "someone@else.com" }, rows, world([], { creators: [], brandWorld: bw() }), NOW);
+    eq("the person's address changed since → never sent to the old one", [res.status, sent.length], ["cancelled", 0]);
+  }
+  {
+    const sent: string[] = [];
+    const res = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], sent), bq, rows, world([], { creators: [], brandWorld: bw({ brands: [] }) }), NOW);
+    eq("brand no longer Contacted / No reply → cancelled", [res.status, res.reason], ["cancelled", "status"]);
+  }
+}
+
 if (failed) { console.error(`\n${failed} failed`); Deno.exit(1); }
 console.log("\nall autopilot server tests passed");

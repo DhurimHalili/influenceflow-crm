@@ -3,7 +3,10 @@ import { useAuth } from "./AuthContext";
 import { useData } from "./DataContext";
 import { invoke, useGmail } from "./GmailContext";
 import { hasSupabase, supabase } from "../lib/supabase";
-import { autopilotPool, readAutopilot, readTemplates, type Pool, type Round } from "../lib/autopilot";
+import { autopilotPool, brandAnswered, brandAutopilotPool, laneId, readAutopilot, readTemplates, type Pool, type Round } from "../lib/autopilot";
+import { brandLanes } from "../lib/followupEngine";
+import { brandRulesOf } from "../lib/prefs";
+import type { BrandContact, EmailEvent, Followup } from "../types";
 import { planTimes, type Plan } from "../lib/smartTime";
 import type { QuestionKind } from "../lib/followupPairing";
 import { dayKeyIn, validZone } from "../lib/zones";
@@ -19,13 +22,14 @@ import type { BoxDay } from "../lib/autopilot";
 // which checks everything again). The pool — who the CRM may write to right
 // now — is worked out here from the same rules the server uses (lib/autopilot).
 
+/** creator_id for an influencer's row; brand_id + lane_key + to_email for one person at a brand (creator_id null). */
 export type QueueItem = {
-  id: string; creator_id: string; mailbox: string; thread_id: string; round: Round; template_id: string; template_name: string; body: string;
+  id: string; creator_id: string; brand_id?: string | null; lane_key?: string; to_email?: string; mailbox: string; thread_id: string; round: Round; template_id: string; template_name: string; body: string;
   send_at: string; day: string; origin: "manual" | "batch" | "fill"; batch_id: string | null; status: "pending" | "sending" | "sent" | "cancelled" | "failed";
   reason: string; gmail_id: string; fit: { score: number; why: string; by: "ai" | "rules"; echo: boolean } | null; their_zone: string; created_at: string; sent_at: string | null;
 };
 export type DayRow = { day: string; extra_ok: boolean; declined: boolean; checked_at: string | null; need: number; short: number; available: number; note: string };
-export type PlanRow = { creatorId: string; name: string; round: Round; mailbox: string; threadId: string; templateId: string; templateName: string; text: string; at: number; theirClock: string; zone: string; zones: string[]; offBy: number; fit: QueueItem["fit"]; asked: string };
+export type PlanRow = { creatorId: string; brand?: { id: string; name: string; lane: string; to: string; person: string }; name: string; round: Round; mailbox: string; threadId: string; templateId: string; templateName: string; text: string; at: number; theirClock: string; zone: string; zones: string[]; offBy: number; fit: QueueItem["fit"]; asked: string };
 export type PlanAnswer = { ok: true; rows: PlanRow[]; blocked?: { creatorId: string; name: string; round: number; asked: string; kind: QuestionKind }[]; can: number; asleep: { creatorId: string; name: string; zone: string; theirClock: string; opensAt: number | null }[]; full: number; from: number; until: number; ai: boolean; seed: number; ready: number; byHand: number; held: number; tz: string; left: number };
 export type Prepared =
   | { ok: true; round: Round; mailbox: string; threadId: string; subject: string; zones: string[]; country: string; asked: string; ai: boolean; templates: { id: string; name: string; text: string; score: number; echo: boolean; clash?: boolean; why: string; by: "ai" | "rules" }[]; question?: { text: string; kind: QuestionKind }; noAnswer?: boolean; smart: { at: number; theirClock: string; offBy: number } | null; asleep: { theirClock: string; opensAt: number | null } | null; firstAt: number; lastAt: number; window: { from: number; until: number }; theirNow: string }
@@ -42,6 +46,8 @@ type Value = {
   day: DayRow | null;
   /** Who the CRM may write to now, who's yours to write, and why the rest can't go. */
   pool: Pool;
+  /** Brand people the CRM may write to (Autopilot → Brands, only counts when brand sending is on). */
+  brandPool: Pool;
   /** Smart times for everyone ready (who still fits today, who's asleep). */
   fits: Plan;
   /** Each sending mailbox today: its limit (weekly ramp), what it used (sent + scheduled + Autopilot) and the room left. */
@@ -52,18 +58,18 @@ type Value = {
   todayKey: string;
   refresh: () => Promise<void>;
   watch: () => () => void;
-  plan: (count: number, exclude?: string[], perBox?: Record<string, number> | null) => Promise<Result<PlanAnswer>>;
-  start: (rows: PlanRow[]) => Promise<Result<{ batch: string; queued: number; rejected: { creatorId: string; why: string }[] }>>;
+  plan: (count: number, exclude?: string[], perBox?: Record<string, number> | null, kind?: "brand") => Promise<Result<PlanAnswer>>;
+  start: (rows: PlanRow[], kind?: "brand") => Promise<Result<{ batch: string; queued: number; rejected: { creatorId: string; why: string }[] }>>;
   prepare: (creatorId: string) => Promise<Result<Prepared>>;
   queue: (input: { creatorId: string; templateId: string; text: string; when: "now" | "smart" | number }) => Promise<Result<{ id: string; sendAt: string; warn: string }>>;
   flush: (id: string) => Promise<Result<{ status: string; reason: string }>>;
-  cancel: (target: { id: string } | { all: true } | { origin: "fill" } | { batch: string }) => Promise<Result<{ cancelled: number }>>;
+  cancel: (target: { id: string } | { all: true } | { origin: "fill" } | { batch: string } | { brands: true }) => Promise<Result<{ cancelled: number }>>;
   fillMore: () => Promise<Result<{ queued: number }>>;
   fillSkip: () => Promise<Result<unknown>>;
 };
 
 const Ctx = createContext<Value | null>(null);
-const COLS = "id, creator_id, mailbox, thread_id, round, template_id, template_name, body, send_at, day, origin, batch_id, status, reason, gmail_id, fit, their_zone, created_at, sent_at";
+const COLS = "id, creator_id, brand_id, lane_key, to_email, mailbox, thread_id, round, template_id, template_name, body, send_at, day, origin, batch_id, status, reason, gmail_id, fit, their_zone, created_at, sent_at";
 const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
 
 async function call<T>(action: string, body: Record<string, unknown> = {}): Promise<Result<T>> {
@@ -133,6 +139,22 @@ export function AutopilotProvider({ children }: { children: ReactNode }) {
   const wrong = useWrongEmails();
   const bounced = useMemo(() => new Set(wrong.keys()), [wrong]);
   const pool = useMemo(() => autopilotPool({ creators: data.creators, followups: data.followups, events: data.emailEvents || [], states, mailboxes: sendBoxes, templates, queued: skip, paused: chase.today.followupsPaused, bounced }), [data.creators, data.followups, data.emailEvents, states, sendBoxes, templates, skip, chase.today.followupsPaused, bounced]);
+  // Brand people (lanes) — the same rule the server uses (`brandAutopilotPool`), from what's already in memory.
+  const brandTemplates = useMemo(() => readTemplates((prefs as unknown as Record<string, unknown> | undefined)?.brand_followup_templates), [prefs]);
+  const brandRules = useMemo(() => brandRulesOf(prefs), [prefs]);
+  const brandSkip = useMemo(() => new Set(items.filter((i) => i.brand_id && (i.status === "pending" || i.status === "sending" || (i.day === todayKey && (i.status === "sent" || i.status === "failed" || (i.status === "cancelled" && !["goal_met", "fill_off", "day_over", "by_you", "brands_off"].includes(i.reason)))))).map((i) => laneId(i.brand_id!, i.lane_key || ""))), [items, todayKey]);
+  const brandPool = useMemo(() => {
+    const live = data.brands.filter((b) => !b.archived_at);
+    const ids = new Set(live.map((b) => b.id));
+    const ev = new Map<string, EmailEvent[]>(), fu = new Map<string, Followup[]>(), people = new Map<string, BrandContact[]>();
+    for (const e of data.emailEvents || []) if (e.entity_type === "brand" && ids.has(e.entity_id)) { const l = ev.get(e.entity_id); if (l) l.push(e); else ev.set(e.entity_id, [e]); }
+    for (const f of data.followups) if (f.brand_id && ids.has(f.brand_id)) { const l = fu.get(f.brand_id); if (l) l.push(f); else fu.set(f.brand_id, [f]); }
+    for (const c of data.contacts) if (ids.has(c.brand_id)) { const l = people.get(c.brand_id); if (l) l.push(c); else people.set(c.brand_id, [c]); }
+    const brands = live.filter((b) => ev.has(b.id)).map((b) => ({ brand: b, lanes: brandLanes(b, people.get(b.id) || [], ev.get(b.id) || [], fu.get(b.id) || [], brandRules), answered: brandAnswered(b.id, ev.get(b.id) || [], fu.get(b.id) || []) }));
+    const addr = new Set<string>();
+    for (const w of wrong.values()) if (w.kind === "brand" && w.address) addr.add(w.address.toLowerCase());
+    return brandAutopilotPool({ brands, mailboxes: sendBoxes, templates: brandTemplates, queued: brandSkip, paused: chase.today.followupsPaused, bounced: addr });
+  }, [data.brands, data.emailEvents, data.followups, data.contacts, brandRules, sendBoxes, brandTemplates, brandSkip, chase.today.followupsPaused, wrong]);
   const fits = useMemo(() => {
     const taken = items.filter((i) => i.status === "pending" || i.status === "sending").map((i) => ({ mailbox: i.mailbox, at: new Date(i.send_at).getTime() }));
     return planTimes(pool.ready.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, weight: r.overdueDays })), { now: clock, userZone: zone, taken, seed: 7 });
@@ -156,16 +178,16 @@ export function AutopilotProvider({ children }: { children: ReactNode }) {
   const canWithin = useMemo(() => boxes.reduce((s, b) => s + Math.min(b.room, b.ready), 0), [boxes]);
   const after = useCallback(async <T,>(p: Promise<Result<T>>) => { const r = await p; void refresh(); return r; }, [refresh]);
   const value = useMemo<Value>(() => ({
-    enabled, loaded, items, today, pendingByCreator, day, pool, fits, boxes, canWithin, zone, todayKey, refresh, watch,
-    plan: (count, exclude = [], perBox = null) => call<PlanAnswer>("autopilot_plan", { count, exclude, ...(perBox ? { perBox } : {}) }),
-    start: (rows) => after(call("autopilot_start", { items: rows.map((r) => ({ creatorId: r.creatorId, templateId: r.templateId, at: r.at })) })),
+    enabled, loaded, items, today, pendingByCreator, day, pool, brandPool, fits, boxes, canWithin, zone, todayKey, refresh, watch,
+    plan: (count, exclude = [], perBox = null, kind) => call<PlanAnswer>("autopilot_plan", { count, exclude, ...(perBox ? { perBox } : {}), ...(kind ? { kind } : {}) }),
+    start: (rows, kind) => after(call("autopilot_start", { items: rows.map((r) => ({ creatorId: r.creatorId, templateId: r.templateId, at: r.at })), ...(kind ? { kind } : {}) })),
     prepare: (creatorId) => call<Prepared>("autopilot_prepare", { creatorId }),
     queue: (input) => after(call("autopilot_queue", input)),
     flush: (id) => after(call("autopilot_flush", { id })),
     cancel: (target) => after(call("autopilot_cancel", target)),
     fillMore: () => after(call("autopilot_fill_more")),
     fillSkip: () => after(call("autopilot_fill_skip")),
-  }), [enabled, loaded, items, today, pendingByCreator, day, pool, fits, boxes, canWithin, zone, todayKey, refresh, watch, after]);
+  }), [enabled, loaded, items, today, pendingByCreator, day, pool, brandPool, fits, boxes, canWithin, zone, todayKey, refresh, watch, after]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

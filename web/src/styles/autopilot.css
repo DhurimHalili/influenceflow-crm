@@ -551,3 +551,46 @@
   .bd-ico { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .ap-side-tabs button { transition: none; } }
+
+/* Autopilot for brands (BrandDesk) */
+.bd-auto { display: grid; gap: 12px; padding: 16px 18px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface-solid); }
+.bd-auto.on { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent); }
+.bd-auto > header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.bd-auto > header h2 { margin: 0; font-size: 16px; color: var(--text); }
+.bd-auto > header p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-soft); line-height: 1.45; }
+.bd-auto:not(.on) .bd-ico { background: var(--surface-alt); color: var(--text-soft); }
+.bd-switch { white-space: nowrap; font-weight: 700; }
+.bd-off { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--bg-soft); font-size: 13px; color: var(--text-soft); }
+.bd-warn { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--warning) 10%, var(--surface-solid)); border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--line)); font-size: 13px; color: var(--text); }
+.bd-warn a { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var(--accent); }
+.bd-auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+.bd-auto-num { display: grid; }
+.bd-auto-num b { font-size: 28px; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.bd-auto-num span { font-size: 12px; color: var(--muted); }
+.bd-auto-why { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 240px; }
+.bd-auto-why span, .bd-auto-why a { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: var(--surface-alt); border: 1px solid var(--line); font-size: 12px; color: var(--text-soft); text-decoration: none; }
+.bd-auto-why a { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.bd-auto-go { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bd-plan, .bd-queue { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.bd-plan > header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; background: var(--bg-soft); border-bottom: 1px solid var(--line); }
+.bd-plan > header small { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; flex: 1 1 200px; }
+.bd-plan ol, .bd-queue ol { list-style: none; margin: 0; padding: 0; }
+.bd-plan li, .bd-queue li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 12px; }
+.bd-plan li + li, .bd-queue li + li { border-top: 1px solid var(--line); }
+.bd-plan li.off { opacity: .5; }
+.bd-plan time, .bd-queue time { font-weight: 700; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+.bd-plan-who, .bd-queue li > span { display: grid; min-width: 0; }
+.bd-plan-who strong, .bd-queue strong { font-size: 13.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-plan-who small, .bd-queue small { font-size: 12px; color: var(--muted); }
+.bd-plan-who em { font-style: normal; font-size: 12.5px; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-plan > footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.bd-queue h3 { margin: 0; padding: 10px 12px; font-size: 13.5px; background: var(--bg-soft); border-bottom: 1px solid var(--line); }
+.bd-queue li.s-sent small { color: var(--success); }
+.bd-queue li.s-cancelled small, .bd-queue li.s-failed small { color: var(--text-soft); }
+.ft-who { margin-bottom: 12px; justify-self: start; }
+@media (max-width: 560px) {
+  .bd-auto > header { grid-template-columns: minmax(0, 1fr) auto; }
+  .bd-auto > header .bd-ico { display: none; }
+  .bd-plan li, .bd-queue li { grid-template-columns: 54px minmax(0, 1fr); }
+  .bd-plan li > button, .bd-queue li > button { grid-column: 2; justify-self: start; }
+}

@@ -20,8 +20,8 @@ function useMinute() {
 const logsOf = shared((creators: Creator[], brands: Brand[], contacts: BrandContact[], followups: Followup[], events: EmailEvent[], minute: number, queued: ReturnType<typeof useAutopilotRows>) => {
   const logs = build({ creators, brands, contacts, followups, events, now: new Date(minute * 60000) });
   // Autopilot's sends count everywhere a total of emails is shown (only for influencers still in your list).
-  const live = new Set(creators.filter((c) => !c.archived_at).map((c) => c.id));
-  return { ...logs, sent: withAutopilot(logs.sent, queued.filter((q) => live.has(q.creator_id)), events) };
+  const live = new Set([...creators.filter((c) => !c.archived_at).map((c) => c.id), ...brands.filter((b) => !b.archived_at).map((b) => b.id)]);
+  return { ...logs, sent: withAutopilot(logs.sent, queued.filter((q) => live.has(q.brand_id || q.creator_id)), events) };
 });
 const NO_EVENTS: EmailEvent[] = [];
 /** Everything you sent and every reply you got, counted once — see lib/outreach. One answer for the whole app. */

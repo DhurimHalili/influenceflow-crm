@@ -100,7 +100,10 @@ function FollowupTemplatesSection() {
   const due: Record<number, number> = {};
   for (const r of auto.pool.ready) due[r.round] = (due[r.round] || 0) + 1;
   for (const h of auto.pool.held) if (h.why === "no-template") due[h.round] = (due[h.round] || 0) + 1;
-  return <FollowupTemplates readyByRound={due} />;
+  const brandDue: Record<number, number> = {};
+  for (const r of auto.brandPool.ready) brandDue[r.round] = (brandDue[r.round] || 0) + 1;
+  for (const h of auto.brandPool.held) if (h.why === "no-template") brandDue[h.round] = (brandDue[h.round] || 0) + 1;
+  return <FollowupTemplates readyByRound={due} brandReadyByRound={brandDue} />;
 }
 
 // Sticky section nav that highlights the section currently on screen.

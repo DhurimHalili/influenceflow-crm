@@ -1,6 +1,6 @@
 import { CircleAlert, Copy, CornerDownRight, Layers, Loader2, Plus, RotateCcw, Save, Sparkles, Trash2, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
 import { useSessionState } from "../hooks/useSessionState";
@@ -23,15 +23,24 @@ const TIPS: Record<Round, { lead: string; example: string }> = {
   3: { lead: "Often a simple question that's easy to answer. Every question you ask here needs an answer in your 4th.", example: "Is this a bad time?" },
   4: { lead: "The last one in this thread, and it answers your 3rd. Each kind of question needs its own answer: “Is this a bad time?” → “Seems like it is.”, “Not the best time?” → “Looks like it's not.”, “Should I check back later?” → “I guess I will.” The CRM only ever sends an answer that fits the question that person got.", example: "Seems like it is. I'll come back another time." },
 };
-const TOKEN_HELP: Record<(typeof REPLY_TOKENS)[number], string> = { "{first_name}": "first name", "{name}": "full name", "{my_name}": "your name", "{agency}": "your agency" };
+const TOKEN_HELP: Record<string, string> = { "{first_name}": "first name", "{name}": "full name", "{my_name}": "your name", "{agency}": "your agency", "{company}": "the brand's name" };
 const same = (a: TemplateBook, b: TemplateBook) => JSON.stringify(a) === JSON.stringify(b);
 
-export function FollowupTemplates({ readyByRound }: { readyByRound?: Record<number, number> }) {
+export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRound }: { readyByRound?: Record<number, number>; brandReadyByRound?: Record<number, number> }) {
   const data = useData();
   const { toast } = useToast();
   const prefs = data.profile.preferences;
-  const saved = useMemo(() => readTemplates(prefs?.followup_templates), [prefs?.followup_templates]);
-  const [draft, setDraft] = useSessionState<TemplateBook | null>(`followup-templates.${data.profile.id}`, null);
+  // Influencers and brands have their own words (a brand inbox reads a creator pitch wrong). Never mixed.
+  const [who, setWho] = useSessionState<"creator" | "brand">("followup-templates.who", typeof window !== "undefined" && window.location.hash.endsWith("#follow-templates-brands") ? "brand" : "creator");
+  // "Write brand templates" links land here with …#follow-templates-brands: open the Brands set.
+  const { hash } = useLocation();
+  useEffect(() => { if (hash === "#follow-templates-brands") setWho("brand"); }, [hash, setWho]);
+  const key = who === "brand" ? "brand_followup_templates" : "followup_templates";
+  const readyByRound = who === "brand" ? brandReadyByRound : creatorReady;
+  const stored = (prefs as unknown as Record<string, unknown> | undefined)?.[key];
+  const saved = useMemo(() => readTemplates(stored), [stored]);
+  const tokens = who === "brand" ? [...REPLY_TOKENS, "{company}"] : [...REPLY_TOKENS];
+  const [draft, setDraft] = useSessionState<TemplateBook | null>(`followup-templates.${who}.${data.profile.id}`, null);
   const book = draft ? readTemplatesLoose(draft) : saved;
   const dirty = !!draft && !same(readTemplates(draft), saved);
   const [round, setRound] = useSessionState<Round>("followup-templates.round", 1);
@@ -71,10 +80,10 @@ export function FollowupTemplates({ readyByRound }: { readyByRound?: Record<numb
   };
   const save = () => {
     const clean = readTemplates(book);
-    data.updateProfile({ preferences: { ...prefs, followup_templates: clean } });
+    data.updateProfile({ preferences: { ...prefs, [key]: clean } });
     setDraft(null);
     const n = ROUNDS.reduce((s, r) => s + clean[r].length, 0);
-    toast(n ? `Follow-up templates saved · ${n} in all` : "Follow-up templates cleared", "success");
+    toast(n ? `${who === "brand" ? "Brand" : "Influencer"} follow-up templates saved · ${n} in all` : `${who === "brand" ? "Brand" : "Influencer"} follow-up templates cleared`, "success");
   };
   useEffect(() => { if (focus) requestAnimationFrame(() => { boxes.current.get(focus)?.focus(); setFocus(""); }); }, [focus]);
 
@@ -117,8 +126,12 @@ export function FollowupTemplates({ readyByRound }: { readyByRound?: Record<numb
   const due = readyByRound?.[round] || 0;
   const spread = list.filter((t) => t.text.trim()).length;
   return <section id="follow-templates" className="settings-section" onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s" && dirty) { e.preventDefault(); save(); } }}>
-    <div className="settings-heading"><span><Layers /></span><div><h2>Follow-up templates</h2><p>Your own words for each follow-up. <Link to="/app/autopilot">Autopilot</Link> sends them only to influencers who never answered — never one text to everyone.</p></div></div>
+    <div className="settings-heading"><span><Layers /></span><div><h2>Follow-up templates</h2><p>Your own words for each follow-up — one set for influencers, one for brands. <Link to="/app/autopilot">Autopilot</Link> sends them only to people who never answered — never one text to everyone.</p></div></div>
     <div className="settings-body ft">
+      <span id="follow-templates-brands" aria-hidden="true" />
+      <div className="rules-who-seg ft-who" role="tablist" aria-label="Whose templates">
+        {([["creator", "Influencers", "Creators you pitch"], ["brand", "Brands", "Their people · uses {company}"]] as const).map(([k, label, sub]) => <button key={k} type="button" role="tab" aria-selected={who === k} className={who === k ? "on" : ""} disabled={dirty && who !== k} title={dirty && who !== k ? "Save or discard your changes first" : undefined} onClick={() => setWho(k)}><span><b>{label}</b><small>{sub}</small></span></button>)}
+      </div>
       <div className="ft-rounds" role="tablist" aria-label="Which follow-up">
         {ROUNDS.map((r) => {
           const n = book[r].length;
@@ -152,7 +165,7 @@ export function FollowupTemplates({ readyByRound }: { readyByRound?: Record<numb
             </header>
             <textarea ref={(el) => { if (el) boxes.current.set(t.id, el); else boxes.current.delete(t.id); }} className="ft-text" rows={Math.min(9, Math.max(3, t.text.split("\n").length + 1))} value={t.text} maxLength={TEMPLATE_MAX} placeholder={TIPS[round].example} aria-label={`${t.name} text`} onChange={(e) => patch(t.id, { text: e.target.value })} />
             <footer>
-              <span className="ft-tokens" role="group" aria-label="Insert a name">{REPLY_TOKENS.map((k) => <button type="button" key={k} onClick={() => insert(t.id, k)} title={`Insert ${TOKEN_HELP[k]}`}>{k}</button>)}</span>
+              <span className="ft-tokens" role="group" aria-label="Insert a name">{tokens.map((k) => <button type="button" key={k} onClick={() => insert(t.id, k)} title={`Insert ${TOKEN_HELP[k]}`}>{k}</button>)}</span>
               <small className={t.text.trim() ? "" : "warn"}>{t.text.trim() ? `${t.text.length}/${TEMPLATE_MAX}` : "Empty — it won't be used"}</small>
             </footer>
             {t.text.trim() && filled !== t.text && <p className="ft-preview" aria-label="How it reads"><span>Reads as</span>{filled.split("\n").filter(Boolean).slice(0, 3).join(" ")}</p>}

@@ -1,5 +1,5 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/autopilot.test.ts
-import { assignTemplates, autopilotPool, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
+import { assignTemplates, autopilotPool, brandAnswered, brandAutopilotPool, splitLane, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
 import { planTimes } from "./smartTime";
 import { countryCode, dayEndIn, dayKeyIn, dayStartIn, localMinute, offsetMin, zonesOf } from "./zones";
 import { followupState, type FollowupState } from "./followupEngine";
@@ -62,7 +62,8 @@ check("23:30: India asleep, the no-country one goes", [tight.unplaced.map((u) =>
 // ----- templates ---------------------------------------------------------------------------------
 const book = (n: Record<number, string[]>): TemplateBook => readTemplates(Object.fromEntries(Object.entries(n).map(([r, list]) => [r, list.map((text, i) => ({ id: `r${r}t${i}`, name: `T${i}`, text }))])));
 check("bad template entries dropped", readTemplates({ 1: [{ id: "ok-1", name: "A", text: "Hi" }, { id: "ok-1", text: "dup" }, { id: "x", text: "too short id" }, { id: "ok-2", text: "  " }, "junk"] })[1].map((t) => t.id), ["ok-1"]);
-check("autopilot prefs defaults", readAutopilot(null), { fill: false, start: "21:00", cap: 0 });
+check("autopilot prefs defaults", readAutopilot(null), { fill: false, start: "21:00", cap: 0, brands: false });
+check("brand sending only when switched on", readAutopilot({ brands: "yes" }).brands, false);
 check("fill tokens", fillTemplate("Hi {first_name},\nfrom {my_name} at {agency}", { name: "Sam Rivera", my_name: "Dhurim", agency: "" }), "Hi Sam,\nfrom Dhurim at");
 const counts = (m: Map<string, string>) => { const c: Record<string, number> = {}; for (const v of m.values()) c[v] = (c[v] || 0) + 1; return Object.values(c).sort((a, b) => b - a); };
 const five = book({ 1: ["a", "b", "c", "d", "f"] });
@@ -156,6 +157,32 @@ check("fill: goal already met → 0", fillNeed({ goal: 20, doneToday: 18, pendin
 const sh = shiftToZone("Europe/Belgrade", offsetMin);
 const shifted = new Date(sh.shift(Date.UTC(2026, 10, 16, 23, 30)));
 check("shift: 23:30Z on the 16th reads as 00:30 on the 17th (Kosovo wall clock)", [shifted.getDate(), shifted.getHours(), shifted.getMinutes()], [17, 0, 30]);
+
+
+// Brands: one lane per person, never after anyone at the brand answered, only with brand templates.
+{
+  const { brandLanes } = await import("./followupEngine.ts");
+  const { DEFAULT_FOLLOWUP_RULES: R } = await import("./prefs.ts");
+  const brand = { id: "b1", name: "Acme", contact_email: "hello@acme.com", contact_email_label: "", secondary_email: "", secondary_email_label: "", pipeline_status: "contacted", date_contacted: "2026-11-02", archived_at: null, lost_at: null, status_updated_at: "2026-11-02T10:00:00" } as never;
+  const anna = { id: "p1", user_id: "u", brand_id: "b1", first_name: "Anna", last_name: "Berg", title: "", email: "anna@acme.com", linkedin_url: "", pipeline_status: "contacted", date_contacted: "2026-11-02", notes: "", lost_reason: "", lost_at: null, created_at: "2026-11-01" };
+  const e = (dir: "in" | "out", at: string, who: string, thread: string, extra = {}) => ({ id: at + who, gmail_id: at + who, thread_id: thread, direction: dir, entity_type: "brand" as const, entity_id: "b1", counterpart: who, subject: "Creators", snippet: "", at, mailbox: "me@agency.com", ...extra });
+  const mail = [e("out", "2026-11-02T10:00:00", "anna@acme.com", "ta"), e("out", "2026-11-02T10:05:00", "press@acme.com", "tp")];
+  const now = new Date("2026-11-04T12:00:00");
+  const book = { 1: [{ id: "b-1", name: "B", text: "Hi {first_name}, did this reach {company}?" }], 2: [], 3: [], 4: [] } as TemplateBook;
+  const run = (events: typeof mail, extra: Partial<Parameters<typeof brandAutopilotPool>[0]> = {}) => brandAutopilotPool({ brands: [{ brand: brand as never, lanes: brandLanes(brand, [anna] as never, events as never, [], R, now), answered: brandAnswered("b1", events as never, []) }], mailboxes: ["me@agency.com"], templates: book, ...extra });
+  const p = run(mail);
+  check("brand pool: Anna's 1st follow-up can go, to her address, in her thread", p.ready.map((r) => [r.brand?.to, r.threadId, r.round]), [["anna@acme.com", "ta", 1]]);
+  check("brand pool: an address you never saved waits for you", p.held.map((h) => h.why), ["unsaved"]);
+  check("brand pool: lane id splits back", splitLane(p.ready[0].id), { brandId: "b1", lane: "p:p1" });
+  const replied = run([...mail, e("in", "2026-11-03T09:00:00", "press@acme.com", "tp")]);
+  check("brand pool: anyone at the brand answered → nobody there is written by Autopilot", [replied.ready.length, replied.byHand.length >= 0], [0, true]);
+  const ooo = run([...mail, e("in", "2026-11-02T10:01:00", "anna@acme.com", "ta", { reply_kind: "auto" })]);
+  check("brand pool: an out-of-office doesn't stop it", ooo.ready.length, 1);
+  check("brand pool: no brand template → held", run(mail, { templates: { 1: [], 2: [], 3: [], 4: [] } as TemplateBook }).held.map((h) => h.why).includes("no-template"), true);
+  check("brand pool: queued lane isn't planned twice", run(mail, { queued: new Set(["b1|p:p1"]) }).ready.length, 0);
+  check("brand pool: a bounced address is held", run(mail, { bounced: new Set(["anna@acme.com"]) }).held.map((h) => h.why).includes("bounced"), true);
+  check("brand templates fill the company", fillTemplate(book[1][0].text, { name: "Anna Berg", company: "Acme" }), "Hi Anna, did this reach Acme?");
+}
 
 if (fail) { console.log(`\n${fail} failed`); process.exit(1); }
 // Each mailbox stays within its limit: 18/20 and 16/20 used → 2 and 4 at most, never 6 from one.
