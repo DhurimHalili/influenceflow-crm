@@ -27,6 +27,7 @@ import { dayEndIn, dayKeyIn, dayStartIn, localMinute, offsetMin, validZone } fro
 import { rankFollowups, QuotaExhausted } from "../_shared/ai.ts";
 import { bodyOf, headerOf, htmlToText, isMine, pickSendAs, pickTarget, quoteAttr, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import type { Creator, EmailEvent, Followup, FollowupRules } from "../../../web/src/lib/autopilot.ts";
+import { brandReason, cancelBrandOnReply, loadBrandWorld, type BrandWorld } from "./brandAutopilot.ts";
 
 type Admin = SupabaseClient;
 export type Row = { id: string; user_id: string; email: string | null; scopes: string; send_day?: string | null; send_count?: number };
@@ -39,7 +40,8 @@ export type Kit = {
   gmailError: (e: unknown) => { status: number; reconnect: boolean; retryable: boolean } | null;
   b64url: (bytes: Uint8Array) => string;
 };
-export type QueueRow = { id: string; user_id: string; creator_id: string; mailbox: string; thread_id: string; round: number; template_id: string; template_name: string; body: string; send_at: string; day: string; origin: "manual" | "batch" | "fill"; batch_id: string | null; status: string; reason: string; attempts: number; gmail_id: string; their_zone: string; created_at: string; updated_at: string };
+/** creator_id for an influencer; brand_id + lane_key (+ to_email, the person's address) for one person at a brand. */
+export type QueueRow = { id: string; user_id: string; creator_id: string; brand_id?: string | null; lane_key?: string; to_email?: string; mailbox: string; thread_id: string; round: number; template_id: string; template_name: string; body: string; send_at: string; day: string; origin: "manual" | "batch" | "fill"; batch_id: string | null; status: string; reason: string; attempts: number; gmail_id: string; their_zone: string; created_at: string; updated_at: string };
 
 const SEND_LIMIT = 400; // per mailbox per day, like gmail-sync's own sends
 const DAY_MAX = 300; // follow-ups the CRM sends for one member in a day, whatever is asked
@@ -58,6 +60,8 @@ export type World = {
   creators: Creator[]; events: EmailEvent[]; followups: Followup[];
   /** Creators whose address bounced and wasn't fixed ("Wrong email") — never written to. */
   bounced: Set<string>;
+  /** Brand follow-ups (Autopilot → Brands): only loaded when a brand row is planned, sent or checked. */
+  brandWorld?: BrandWorld;
 };
 
 const CREATOR_COLS = "id, name, country, youtube, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, primary_thread, primary_thread_at, new_thread_gap, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, contact_email, team";
@@ -217,7 +221,7 @@ async function recentUse(admin: Admin, userId: string) {
 
 // ----- planning ---------------------------------------------------------------------------------------
 
-export type PlanRow = { creatorId: string; name: string; round: Round; mailbox: string; threadId: string; templateId: string; templateName: string; text: string; at: number; theirClock: string; zone: string; zones: string[]; offBy: number; fit: { score: number; why: string; by: "ai" | "rules"; echo: boolean } | null; asked: string };
+export type PlanRow = { creatorId: string; brand?: Ready["brand"]; name: string; round: Round; mailbox: string; threadId: string; templateId: string; templateName: string; text: string; at: number; theirClock: string; zone: string; zones: string[]; offBy: number; fit: { score: number; why: string; by: "ai" | "rules"; echo: boolean } | null; asked: string };
 /** People no template can answer: your last email asked `asked` and none of that follow-up's templates fit after it. */
 export type Blocked = { creatorId: string; name: string; round: Round; asked: string; kind: QuestionKind };
 export type PlanOut = { rows: PlanRow[]; blocked: Blocked[]; can: number; asleep: { creatorId: string; name: string; zone: string; theirClock: string; opensAt: number | null }[]; full: number; from: number; until: number; ai: boolean; seed: number };
@@ -243,6 +247,8 @@ export async function planFor(admin: Admin, kit: Kit, w: World, rows: Row[], rea
   const { fits: scored, ai } = await fitsOf(going, prev, w.templates);
   const pick = assignTemplates(going.map((r) => ({ id: r.id, round: r.round, fits: scored.get(r.id) })), w.templates, await recentUse(admin, w.userId), seed);
   const byName = new Map(w.creators.map((c) => [c.id, c.name]));
+  // A brand's person is addressed by their own name (the general inbox: "there") and the brand fills {company}.
+  const wordsFor = (r: Ready) => (r.brand ? { name: r.brand.person, company: r.brand.name } : { name: byName.get(r.id) || r.name });
   const out: PlanRow[] = [];
   const blocked: Blocked[] = [];
   for (const r of going) {
@@ -255,7 +261,7 @@ export async function planFor(admin: Admin, kit: Kit, w: World, rows: Row[], rea
       continue;
     }
     const f = scored.get(r.id)?.[t.id];
-    out.push({ creatorId: r.id, name: byName.get(r.id) || r.name, round: r.round, mailbox: r.mailbox, threadId: r.threadId, templateId: t.id, templateName: t.name, text: fillTemplate(t.text, { name: byName.get(r.id) || r.name, my_name: w.name, agency: w.prefs.agency_name }), at: p.at, theirClock: p.theirClock, zone: p.zone, zones: r.zones, offBy: p.offBy, fit: f ? { score: Math.round(f.score * 100) / 100, why: f.why, by: f.by, echo: f.echo } : null, asked: askedOf(prev.get(r.id)?.text || "") });
+    out.push({ creatorId: r.id, ...(r.brand ? { brand: r.brand } : {}), name: byName.get(r.id) || r.name, round: r.round, mailbox: r.mailbox, threadId: r.threadId, templateId: t.id, templateName: t.name, text: fillTemplate(t.text, { ...wordsFor(r), my_name: w.name, agency: w.prefs.agency_name }), at: p.at, theirClock: p.theirClock, zone: p.zone, zones: r.zones, offBy: p.offBy, fit: f ? { score: Math.round(f.score * 100) / 100, why: f.why, by: f.by, echo: f.echo } : null, asked: askedOf(prev.get(r.id)?.text || "") });
   }
   out.sort((a, b) => a.at - b.at);
   const asleep = all.unplaced.filter((u) => u.why === "asleep").map((u) => ({ creatorId: u.id, name: byName.get(u.id) || "", zone: u.zone, theirClock: u.theirClock, opensAt: u.opensAt }));
@@ -278,7 +284,7 @@ export async function insertQueue(admin: Admin, userId: string, tz: string, rows
   const skipped: string[] = [];
   for (const r of rows) {
     const { error } = await admin.from("autosend_queue").insert({
-      user_id: userId, creator_id: r.creatorId, mailbox: r.mailbox, thread_id: r.threadId, round: r.round, template_id: r.templateId, template_name: r.templateName.slice(0, 40), body: r.text.slice(0, 2000),
+      user_id: userId, ...(r.brand ? { creator_id: null, brand_id: r.brand.id, lane_key: r.brand.lane, to_email: r.brand.to } : { creator_id: r.creatorId }), mailbox: r.mailbox, thread_id: r.threadId, round: r.round, template_id: r.templateId, template_name: r.templateName.slice(0, 40), body: r.text.slice(0, 2000),
       send_at: iso(r.at), day: dayKeyIn(tz, r.at), origin, batch_id: batchId, fit: r.fit, their_zone: r.zones.join(","),
     });
     if (error) skipped.push(r.creatorId); else made++;
@@ -356,8 +362,10 @@ export async function mailboxDays(admin: Admin, w: World, rows: Row[], now: numb
 
 // ----- sending --------------------------------------------------------------------------------------------
 
-const ourSends = async (admin: Admin, userId: string, creatorId: string) => {
-  const { data } = await admin.from("autosend_queue").select("gmail_id").eq("user_id", userId).eq("creator_id", creatorId).eq("status", "sent").limit(50);
+const ourSends = async (admin: Admin, userId: string, q: Pick<QueueRow, "creator_id" | "brand_id" | "lane_key">) => {
+  let sel = admin.from("autosend_queue").select("gmail_id").eq("user_id", userId).eq("status", "sent");
+  sel = q.brand_id ? sel.eq("brand_id", q.brand_id).eq("lane_key", q.lane_key || "") : sel.eq("creator_id", q.creator_id);
+  const { data } = await sel.limit(50);
   return new Set(((data || []) as { gmail_id: string }[]).map((r) => r.gmail_id).filter(Boolean));
 };
 
@@ -376,12 +384,16 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
   const zones = q.their_zone ? q.their_zone.split(",").filter(validZone) : [];
   // Late (the cron was down, or a retry): only while it's still their day.
   if (now - sendAt > 15 * MIN && zones.length && !awakeAt(zones, now)) return "their_night";
+  if (q.brand_id) {
+    if (!w.brandWorld) return "status";
+    return brandReason(q as never, w, w.brandWorld, await ourSends(admin, w.userId, q), now);
+  }
   const c = w.creators.find((x) => x.id === q.creator_id);
   if (!c) return "status";
   const mine = w.events.filter((e) => e.entity_id === q.creator_id);
   if (mine.some((e) => e.direction === "in" && (e.reply_kind || "") !== "auto") || w.followups.some((f) => f.creator_id === q.creator_id && f.kind === "reply")) return "replied";
   if (c.contact_channel && c.contact_channel !== "email") return "status";
-  const ours = await ourSends(admin, w.userId, q.creator_id);
+  const ours = await ourSends(admin, w.userId, q);
   const queuedAt = new Date(q.created_at).getTime() - 60_000;
   if (mine.some((e) => e.direction === "out" && !ours.has(e.gmail_id) && new Date(e.at).getTime() > queuedAt && !e.scheduled)) return "you_followed_up";
   if (mine.some((e) => e.direction === "out" && e.scheduled && new Date(e.at).getTime() > now)) return "scheduled_in_gmail";
@@ -423,12 +435,14 @@ export async function sendOne(admin: Admin, kit: Kit, q: QueueRow, rows: Row[], 
     const { latest } = pickTarget(real, now);
     if (!latest || !isMine(latest, own)) return { status: "cancelled", reason: "gone" };
     // A newer email of yours than the one planned on = you followed up yourself (Gmail shows it before the sync does).
-    const ours = await ourSends(admin, w.userId, q.creator_id);
-    const lastKnown = w.events.filter((e) => e.thread_id === q.thread_id && e.direction === "out" && !e.scheduled).map((e) => e.gmail_id);
+    const ours = await ourSends(admin, w.userId, q);
+    const lastKnown = [...w.events, ...(w.brandWorld?.events || [])].filter((e) => e.thread_id === q.thread_id && e.direction === "out" && !e.scheduled).map((e) => e.gmail_id);
     if (!lastKnown.includes(latest.id) && !ours.has(latest.id) && Number(latest.internalDate || 0) > new Date(q.created_at).getTime() - 60_000) return { status: "cancelled", reason: "you_followed_up" };
     const sorted = [...real].sort((a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0));
     const to = replyRecipients(latest, own, sorted);
     if (!to.length) return { status: "failed", reason: "no_recipient" };
+    // A brand person's follow-up goes to that person: if the thread now answers someone else, it doesn't go.
+    if (q.brand_id && !to.some((a) => String(a).toLowerCase().includes((q.to_email || "").toLowerCase()))) return { status: "cancelled", reason: "gone" };
     const from = pickSendAs(latest, own, sendAs, mailboxOf(row));
     const full = await kit.call<Msg>(token, `/messages/${latest.id}?format=full`).catch(() => null);
     const body = full ? bodyOf(full.payload) : { html: "", text: "" };
@@ -455,8 +469,20 @@ export async function sendOne(admin: Admin, kit: Kit, q: QueueRow, rows: Row[], 
 }
 
 const ORDINAL = ["", "1st", "2nd", "3rd", "4th"];
+/** Whose timeline a queued row belongs to. */
+const targetOf = (q: Pick<QueueRow, "creator_id" | "brand_id">) => (q.brand_id ? { entity_type: "brand", entity_id: q.brand_id } : { entity_type: "creator", entity_id: q.creator_id });
+/** The world a set of queued rows needs: their influencers, and their brands' people when there are brand rows. */
+async function worldFor(admin: Admin, userId: string, qs: QueueRow[]): Promise<World> {
+  const creatorIds = Array.from(new Set(qs.map((q) => q.creator_id).filter(Boolean)));
+  const brandIds = Array.from(new Set(qs.map((q) => q.brand_id).filter((x): x is string => !!x)));
+  const w = await loadWorld(admin, userId, creatorIds.length ? creatorIds : [NO_ID]);
+  if (brandIds.length) w.brandWorld = await loadBrandWorld(admin, w, brandIds);
+  return w;
+}
+const NO_ID = "00000000-0000-0000-0000-000000000000";
 const REASON_TEXT: Record<string, string> = {
   no_answer: "its words didn't answer the question in your last email (add an answer in Settings → Follow-up templates)",
+  brands_off: "brand follow-ups were switched off in Autopilot",
   replied: "they replied", you_followed_up: "you followed up yourself", scheduled_in_gmail: "you scheduled one in Gmail", goal_met: "your goal was already met",
   day_over: "the day ended before it could go", mailbox_full: "the mailbox reached its daily limit", their_night: "it was too late in their day", status: "they're no longer Contacted / No reply", gone: "the conversation is gone from Gmail", fill_off: "the night fill was switched off",
 };
@@ -473,9 +499,9 @@ export async function settle(admin: Admin, kit: Kit, q: QueueRow, out: Outcome, 
   if (out.status === "sent" && out.gmailId) {
     const row = rows.find((r) => mailboxOf(r) === q.mailbox);
     if (row) await kit.record(row, rows, out.gmailId).catch(() => undefined);
-    await admin.from("activities").insert({ user_id: q.user_id, text: `Autopilot sent your ${ORDINAL[q.round] || ""} follow-up (template “${q.template_name}”)`, at: now, entity_type: "creator", entity_id: q.creator_id });
+    await admin.from("activities").insert({ user_id: q.user_id, text: `Autopilot sent your ${ORDINAL[q.round] || ""} follow-up${q.brand_id ? " to a person here" : ""} (template “${q.template_name}”)`, at: now, ...targetOf(q) });
   } else if (out.status === "cancelled" && REASON_TEXT[out.reason] && out.reason !== "by_you") {
-    await admin.from("activities").insert({ user_id: q.user_id, text: `Autopilot didn't send your ${ORDINAL[q.round] || ""} follow-up: ${REASON_TEXT[out.reason]}`, at: now, entity_type: "creator", entity_id: q.creator_id });
+    await admin.from("activities").insert({ user_id: q.user_id, text: `Autopilot didn't send your ${ORDINAL[q.round] || ""} follow-up: ${REASON_TEXT[out.reason]}`, at: now, ...targetOf(q) });
   }
 }
 
@@ -490,7 +516,7 @@ export async function flushOne(admin: Admin, kit: Kit, userId: string, id: strin
   const { data: own } = await admin.from("autosend_queue").select("id").eq("id", id).eq("user_id", userId).eq("status", "pending").maybeSingle();
   const q = own ? await claim(admin, id) : null;
   if (!q) return { status: "gone" as const, reason: "" };
-  const w = await loadWorld(admin, userId, [q.creator_id]);
+  const w = await worldFor(admin, userId, [q]);
   const out = await sendOne(admin, kit, q, rows, w);
   await settle(admin, kit, q, out, rows);
   return out;
@@ -518,7 +544,7 @@ export async function tick(admin: Admin, kit: Kit, deadline: number) {
     const claimed: QueueRow[] = [];
     for (const id of ids) { const q = await claim(admin, id); if (q) claimed.push(q); }
     if (!claimed.length) continue;
-    const w = await loadWorld(admin, userId, Array.from(new Set(claimed.map((q) => q.creator_id))));
+    const w = await worldFor(admin, userId, claimed);
     for (const q of claimed) {
       if (Date.now() > deadline) { await admin.from("autosend_queue").update({ status: "pending" }).eq("id", q.id); continue; }
       const out = await sendOne(admin, kit, q, rows, w);
@@ -597,9 +623,12 @@ export async function fillFor(admin: Admin, kit: Kit, userId: string, prefs: Pre
  * once. The send itself checks again, so this is the fast path, not the only one.
  */
 export async function cancelOnReply(admin: Admin, userId: string): Promise<number> {
-  const { data } = await admin.from("autosend_queue").select("id, creator_id, thread_id, created_at, round").eq("user_id", userId).eq("status", "pending").limit(500);
+  const brandsDone = await cancelBrandOnReply(admin, userId, async (q, reason) => {
+    await admin.from("activities").insert({ user_id: userId, text: `Autopilot didn't send your ${ORDINAL[q.round] || ""} follow-up: ${REASON_TEXT[reason] || reason}`, at: new Date().toISOString(), entity_type: "brand", entity_id: q.brand_id });
+  }).catch(() => 0);
+  const { data } = await admin.from("autosend_queue").select("id, creator_id, thread_id, created_at, round").eq("user_id", userId).eq("status", "pending").not("creator_id", "is", null).limit(500);
   const waiting = (data || []) as { id: string; creator_id: string; thread_id: string; created_at: string; round: number }[];
-  if (!waiting.length) return 0;
+  if (!waiting.length) return brandsDone;
   const ids = Array.from(new Set(waiting.map((w) => w.creator_id)));
   const answered = new Set<string>(), manual = new Map<string, string>();
   type Out = { entity_id: string; gmail_id: string; scheduled: boolean; at: string; created_at: string };
@@ -625,7 +654,7 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
       const after = (t: string) => new Date(t).getTime() > new Date(q.created_at).getTime();
       const mineNow = (sentSince.get(q.creator_id) || []).filter((e) => after(e.at) || after(e.created_at));
       if (mineNow.length) {
-        const ours = await ourSends(admin, userId, q.creator_id);
+        const ours = await ourSends(admin, userId, q);
         const yours = mineNow.filter((e) => !ours.has(e.gmail_id));
         if (yours.some((e) => !e.scheduled)) reason = "you_followed_up";
         else if (yours.length) reason = "scheduled_in_gmail";
@@ -638,7 +667,7 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
       await admin.from("activities").insert({ user_id: userId, text: `Autopilot didn't send your ${ORDINAL[q.round] || ""} follow-up: ${REASON_TEXT[reason]}`, at: new Date().toISOString(), entity_type: "creator", entity_id: q.creator_id });
     }
   }
-  return n;
+  return n + brandsDone;
 }
 
 // ----- one influencer, from their profile -----------------------------------------------------------------

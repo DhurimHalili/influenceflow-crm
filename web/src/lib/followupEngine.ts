@@ -669,6 +669,7 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
     const l = laneFollowups.get(k); if (l) l.push(f); else laneFollowups.set(k, [f]);
   }
   if (!seeds.length) return [];
+  const anyTouch = laneEvents.size > 0 || laneFollowups.size > 0;
   const lanes: Lane[] = seeds.filter((s) => laneEvents.has(s.key) || laneFollowups.has(s.key) || s.kind === "person" || s.kind === "general").map((s) => {
     const ev = laneEvents.get(s.key) || [];
     const fu = laneFollowups.get(s.key) || [];
@@ -676,7 +677,9 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
     const record = {
       ...brand,
       pipeline_status: personal || brand.pipeline_status,
-      date_contacted: s.contact ? s.contact.date_contacted : s.kind === "general" ? brand.date_contacted : null,
+      // The brand's contact date stands for the general inbox only when nobody there has any touch on file
+      // (else it would invent a "first contact" with an inbox you never wrote to).
+      date_contacted: s.contact ? (ev.length || fu.length ? s.contact.date_contacted : anyTouch ? null : s.contact.date_contacted) : s.kind === "general" && !anyTouch ? brand.date_contacted : null,
       lost_at: personal === "denied" ? s.contact?.lost_at || brand.lost_at : brand.lost_at,
       primary_thread: "", primary_thread_at: null,
     };

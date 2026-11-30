@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 // dashboard, reports, the goal ring). A waiting row is an email that WILL go out — it counts like a Gmail-scheduled
 // one ("Scheduled by Autopilot"); a sent row counts as sent until Gmail sync brings in the real email (then the
 // real one counts instead, never both).
-export type QueuedLite = { id: string; creator_id: string; mailbox: string; thread_id: string; send_at: string; status: string; gmail_id: string; sent_at: string | null; round: number };
+export type QueuedLite = { id: string; creator_id: string; brand_id?: string | null; mailbox: string; thread_id: string; send_at: string; status: string; gmail_id: string; sent_at: string | null; round: number };
 
 let rows: QueuedLite[] = [];
 const listeners = new Set<() => void>();

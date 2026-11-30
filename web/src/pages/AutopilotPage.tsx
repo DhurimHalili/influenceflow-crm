@@ -49,6 +49,7 @@ const HELD: Record<HoldWhy, { title: string; fix?: { to: string; label: string }
   "no-thread": { title: "No email thread to reply in" },
   paused: { title: "A no-follow-up day (Settings → Weekends)", fix: { to: "/app/settings#weekend", label: "Weekends" } },
   bounced: { title: "Their email bounced — fix the address first" },
+  unsaved: { title: "Someone at the brand you haven't saved as a person yet", fix: { to: "/app/brands", label: "Save them" } },
 };
 
 function Ring({ value, goal }: { value: number; goal: number }) {
@@ -175,7 +176,7 @@ export default function AutopilotPage() {
     toast(`${r.data.queued} follow-up${r.data.queued === 1 ? "" : "s"} on autopilot — the first goes at ${hm(first.at)}${r.data.rejected.length ? ` · ${r.data.rejected.length} changed meanwhile and stayed out` : ""}`, "success", { label: "Undo", run: () => void auto.cancel({ batch }).then((x) => toast(x.ok ? "Undone — nothing will be sent" : x.message, x.ok ? "success" : "error")) });
   };
 
-  const header = <PageHeader eyebrow="Follow-ups on autopilot" title="Autopilot" description="The CRM follows up with influencers who never answered — your own words, in their daytime, never past your midnight. The moment someone replies, anything waiting for them is cancelled." actions={<Link className="btn btn-secondary btn-md" to="/app/settings#follow-templates"><Layers size={15} /> Templates · {total}</Link>} />;
+  const header = <PageHeader eyebrow="Follow-ups on autopilot" title="Autopilot" description="The CRM follows up with people who never answered — influencers here, brands on their own tab (switched on by you) — your own words, in their daytime, never past your midnight. The moment someone replies, anything waiting for them is cancelled." actions={<Link className="btn btn-secondary btn-md" to="/app/settings#follow-templates"><Layers size={15} /> Templates · {total}</Link>} />;
 
   const brandDue = chase.due.filter((c) => c.type === "brand").length + chase.reply.filter((c) => c.type === "brand").length;
   const sideTabs = <div className="ap-side-tabs" role="tablist" aria-label="Who to follow up">
@@ -185,7 +186,8 @@ export default function AutopilotPage() {
   if (side === "brands") return <div className="ap">{header}{sideTabs}<BrandDesk /></div>;
   if (!gmail.connected) return <div className="ap">{header}{sideTabs}<section className="ap-setup"><Mail size={22} /><div><h2>Connect Gmail first</h2><p>Autopilot replies in your real Gmail threads, from the mailbox that wrote to them.</p></div><Link className="btn btn-primary btn-md" to="/app/settings#gmail">Connect Gmail <ArrowRight size={15} /></Link></section></div>;
 
-  const queue = [...auto.today].sort((a, b) => a.send_at.localeCompare(b.send_at));
+  // Brand rows live on the Brands tab.
+  const queue = auto.today.filter((i) => !i.brand_id).sort((a, b) => a.send_at.localeCompare(b.send_at));
   const upcoming = queue.filter((i) => i.status === "pending" || i.status === "sending");
   const sent = queue.filter((i) => i.status === "sent").reverse();
   const missed = queue.filter((i) => i.status === "cancelled" || i.status === "failed").reverse();

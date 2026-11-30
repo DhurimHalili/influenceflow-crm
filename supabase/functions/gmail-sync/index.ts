@@ -11,6 +11,7 @@ import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, r
 import { classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
 import { answerKind, pairFit, questionKind } from "../../../web/src/lib/followupPairing.ts";
 import { canFollow, cancelOnReply, doneWithToday, fillFor, flushOne, insertQueue, loadWorld, mailboxDays, planFor, poolOf, prepareOne, rowsOf, tick, type Kit, type PlanRow, type Row as AutoRow } from "./autopilot.ts";
+import { brandPoolOf, brandQueued, loadBrandWorld, splitLane } from "./brandAutopilot.ts";
 import { guardMailboxes } from "./guard.ts";
 import { awakeAt, planTimes } from "../../../web/src/lib/smartTime.ts";
 import { dayEndIn, dayKeyIn, validZone } from "../../../web/src/lib/zones.ts";
@@ -1992,6 +1993,7 @@ Deno.serve(async (req) => {
     else if (input.all === true) q = q.gte("day", (await todayOf()).day);
     else if (input.origin === "fill") q = q.eq("origin", "fill");
     else if (uuid(input.batch)) q = q.eq("batch_id", input.batch);
+    else if (input.brands === true) q = q.not("brand_id", "is", null); // brand sending switched off: only brand rows
     else return json({ error: "Pick what to cancel." }, 400);
     const { data: gone } = await q.select("id");
     return json({ ok: true, cancelled: (gone || []).length });
@@ -2054,13 +2056,27 @@ Deno.serve(async (req) => {
       return count || 0;
     };
 
+    // Brands (Autopilot → Brands): the same plan / start, for one person at a brand at a time — only when you
+    // switched brand sending on, with your brand templates. Ids are "<brand id>|<lane>" (lib/autopilot `laneId`).
+    const forBrands = input.kind === "brand";
+    const laneOk = (x: unknown) => { const l = typeof x === "string" && x.length <= 400 ? splitLane(x) : null; return !!l && uuid(l.brandId) && !!l.lane; };
+    const brandSide = async () => {
+      const w = await loadWorld(admin, userId, ["00000000-0000-0000-0000-000000000000"]);
+      const bw = await loadBrandWorld(admin, w);
+      w.brandWorld = bw;
+      const pool = brandPoolOf(w, bw, autoRows, await brandQueued(admin, userId, dayKeyIn(w.tz, now)), now);
+      return { w: { ...w, templates: bw.templates } as typeof w, pool, on: bw.on };
+    };
+
     if (action === "autopilot_plan") {
       // A preview: nothing is queued until you press Start.
       const count = Math.max(0, Math.min(300, Math.round(Number(input.count) || 0)));
-      const exclude = new Set((Array.isArray(input.exclude) ? input.exclude : []).filter(uuid));
-      const w = await loadWorld(admin, userId);
+      const exclude = new Set((Array.isArray(input.exclude) ? input.exclude : []).filter(forBrands ? laneOk : uuid));
+      const side = forBrands ? await brandSide() : null;
+      if (side && !side.on) return json({ error: "Turn on brand follow-ups first (Autopilot → Brands).", code: "brands_off" }, 409);
+      const w = side ? side.w : await loadWorld(admin, userId);
       const pending = await pendingNow();
-      const pool = poolOf(w, autoRows, new Set([...pending.map((p) => p.creator_id), ...(await doneWithToday(admin, userId, dayKeyIn(w.tz, now)))]), now);
+      const pool = side ? side.pool : poolOf(w, autoRows, new Set([...pending.map((p) => p.creator_id), ...(await doneWithToday(admin, userId, dayKeyIn(w.tz, now)))]), now);
       const ready = pool.ready.filter((r) => !exclude.has(r.id));
       // Each mailbox only up to its room for today; an exact number per mailbox when you picked one.
       const boxes = await mailboxDays(admin, w, autoRows, now);
@@ -2073,11 +2089,13 @@ Deno.serve(async (req) => {
     if (action === "autopilot_start") {
       // Your previewed plan, checked again item by item: still ready, a template of the right follow-up,
       // a time today inside their day and apart from your other sends. The words are filled here, never taken from the request.
-      const items = (Array.isArray(input.items) ? input.items : []).slice(0, 300).map((x) => (x && typeof x === "object" ? x as Record<string, unknown> : {})).filter((x) => uuid(x.creatorId) && typeof x.templateId === "string" && Number.isFinite(Number(x.at)));
+      const items = (Array.isArray(input.items) ? input.items : []).slice(0, 300).map((x) => (x && typeof x === "object" ? x as Record<string, unknown> : {})).filter((x) => (forBrands ? laneOk(x.creatorId) : uuid(x.creatorId)) && typeof x.templateId === "string" && Number.isFinite(Number(x.at)));
       if (!items.length) return json({ error: "Nothing to start." }, 400);
-      const w = await loadWorld(admin, userId, items.map((x) => String(x.creatorId)));
+      const side = forBrands ? await brandSide() : null;
+      if (side && !side.on) return json({ error: "Turn on brand follow-ups first (Autopilot → Brands).", code: "brands_off" }, 409);
+      const w = side ? side.w : await loadWorld(admin, userId, items.map((x) => String(x.creatorId)));
       const pending = await pendingNow();
-      const pool = poolOf(w, autoRows, new Set([...pending.map((p) => p.creator_id), ...(await doneWithToday(admin, userId, dayKeyIn(w.tz, now)))]), now);
+      const pool = side ? side.pool : poolOf(w, autoRows, new Set([...pending.map((p) => p.creator_id), ...(await doneWithToday(admin, userId, dayKeyIn(w.tz, now)))]), now);
       const ready = new Map(pool.ready.map((r) => [r.id, r]));
       const end = dayEndIn(w.tz, now) - 60_000;
       const room = Math.max(0, 300 - (await todayCount(w.tz)));
@@ -2101,7 +2119,8 @@ Deno.serve(async (req) => {
         const why = !r ? "not_ready" : !t ? "template" : prevSnip && !canFollow(prevSnip, t.text) ? "no_answer" : at < now + 15_000 || at > end ? "time" : r.zones.length && !awakeAt(r.zones, at) ? "their_night" : taken.some((o) => o.mailbox === r.mailbox && Math.abs(o.at - at) < 30_000) ? "too_close" : ok.length >= room ? "day_max" : (boxRoom.get(r.mailbox.toLowerCase()) ?? 0) <= ok.filter((o) => o.mailbox.toLowerCase() === r.mailbox.toLowerCase()).length ? "mailbox_full" : "";
         if (why) { rejected.push({ creatorId: String(x.creatorId), why }); continue; }
         const name = w.creators.find((c) => c.id === r!.id)?.name || r!.name;
-        ok.push({ creatorId: r!.id, name, round: r!.round, mailbox: r!.mailbox, threadId: r!.threadId, templateId: t!.id, templateName: t!.name, text: fillTemplate(t!.text, { name, my_name: w.name, agency: w.prefs.agency_name }), at, theirClock: "", zone: r!.zones[0] || "", zones: r!.zones, offBy: 0, fit: null, asked: "" });
+        const words = r!.brand ? { name: r!.brand.person, company: r!.brand.name } : { name };
+        ok.push({ creatorId: r!.id, ...(r!.brand ? { brand: r!.brand } : {}), name, round: r!.round, mailbox: r!.mailbox, threadId: r!.threadId, templateId: t!.id, templateName: t!.name, text: fillTemplate(t!.text, { ...words, my_name: w.name, agency: w.prefs.agency_name }), at, theirClock: "", zone: r!.zones[0] || "", zones: r!.zones, offBy: 0, fit: null, asked: "" });
         taken.push({ mailbox: r!.mailbox, at });
       }
       const batch = crypto.randomUUID();

@@ -347,6 +347,8 @@ function withAutopilot(sent, rows, events) {
 	for (const r of rows) {
 		const waiting = r.status === "pending" || r.status === "sending";
 		if (!waiting && (r.status !== "sent" || !r.gmail_id || tracked.has(r.gmail_id))) continue;
+		const brand = r.brand_id || "";
+		const id = brand || r.creator_id;
 		extra.push({
 			key: `autopilot:${r.id}`,
 			at: waiting ? r.send_at : r.sent_at || r.send_at,
@@ -355,10 +357,10 @@ function withAutopilot(sent, rows, events) {
 			scheduled: waiting,
 			autopilot: true,
 			round: r.round,
-			entityId: r.creator_id,
-			entityType: "creator",
-			segment: "creator",
-			recordId: r.creator_id,
+			entityId: id,
+			entityType: brand ? "brand" : "creator",
+			segment: brand ? "brand" : "creator",
+			recordId: id,
 			mailbox: (r.mailbox || "").toLowerCase(),
 			channel: "email",
 			threadId: r.thread_id || void 0

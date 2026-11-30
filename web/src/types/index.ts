@@ -75,6 +75,8 @@ export interface WorkspacePreferences {
   followup_rules: FollowupRules;
   /** Brands follow their own rules (Settings → Follow-up rules → Brands); absent = the same as influencers. */
   brand_followup_rules?: FollowupRules;
+  /** Autopilot's words for brand follow-ups (same shape as followup_templates; never mixed with the influencer ones). */
+  brand_followup_templates?: unknown;
   start_page: "dashboard" | "influencers" | "calendar";
   /** Daily outreach goal (emails + follow-ups) the coach tracks. */
   daily_email_goal: number;
