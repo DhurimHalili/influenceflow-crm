@@ -58,6 +58,13 @@ This product holds real relationships, negotiated money, contracts and personal 
 - Personal data stays behind RLS and least privilege. Never log emails, tokens, prices or contract text. Never widen access to make a screen easier.
 - A blocked sync is shown, not hidden. The user always knows if their last change is saved, syncing or failed.
 
+**Layout proof — NON-NEGOTIABLE (owner, Nov 30 2026: "make this a rule so I never tell you this again")**
+A day-count pill sat on top of a stage card on the live Reports page. That must never ship again. Before ANY UI change is pushed:
+- Run `web/scripts/uicheck.cjs` (fake backend, see its header) on every screen the change touches, at **390, 768, 820, 1024, 1280, 1440, 1540 and 1920 px**, in **all six themes** for new components. Every `CHECK` line must be `clean`: no overlapping text or icons, no word split across lines, no clipped text, nothing outside its card, no two buttons with the same words in one group. A hit that is on purpose (an avatar stack, an icon inside a field) must be shown to be on purpose, never ignored. When the checker misses a kind of bug, teach it that bug first.
+- Then LOOK at an element screenshot of each new component at phone, tablet, laptop and wide desktop (`el` targets), with edge data: 0, 1 and 4-digit counts, long names, long reasons, empty states. Ask: is anything cramped, orphaned (a lone tile on its own row), truncated with "…" where the words matter, or duplicated? Fix it before moving on.
+- Never place a label with `position: absolute` across a gap between cards; give it its own column or row. Layouts that depend on the width of their panel use container queries (`container-type: inline-size`), not just the window width.
+- Say what you checked (widths, themes, screens) in the pull request.
+
 **The finish check — all must be true before pushing**
 - Phone ≈390 px, tablet ≈820 px and desktop checked by hand: no horizontal scroll, no clipped controls, no hover-only actions.
 - All six themes checked (agency, light, dark, honey, ocean, sauce); contrast ≥ WCAG AA; visible focus; full keyboard path; labels on icon-only buttons.

@@ -2,7 +2,7 @@
 // stage moves, why deals die (in their words), what the won ones had in common, who at a brand answers,
 // and the deals going cold. Reports → Brands shows it all; the Dashboard shows the pulse.
 import { ArrowRight, CircleCheck, Clock3, Flame, HandCoins, Handshake, Inbox, Reply, Send, Sparkles, ThumbsDown, TrendingDown, Trophy, Users } from "lucide-react";
-import { useMemo, type CSSProperties } from "react";
+import { Fragment, useMemo, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { brandInsights, type BrandInsights, type Named, type ReasonLine, type Traits } from "../lib/brandInsights";
@@ -76,10 +76,20 @@ export function BrandDealsReport({ from, scoped }: { from: number; scoped?: bool
 
     <div className="dash-panel br-road-panel">
       <div className="panel-heading"><div><span>Brand road · this period</span><h2>How far they got, and how fast</h2></div></div>
-      <ol className="br-road">{road.map((s, i) => <li key={s.key}>
-        {i > 0 && <span className="br-gap" title="Median days for this step, over every brand that made it">{s.speed === null ? "—" : `~${days(s.speed)}`}</span>}
-        <div className={`br-stop stop-${s.key}`} title={names(s.list, 8)}><s.icon size={15} aria-hidden="true" /><b>{s.n}</b><small>{s.label}</small>{i > 0 && road[i - 1].n > 0 && s.n <= road[i - 1].n && <em>{pct(s.n, road[i - 1].n)}% of the step before</em>}</div>
-      </li>)}</ol>
+      <ol className="br-road">{road.map((s, i) => {
+        const prev = road[i - 1];
+        const share = prev && prev.n > 0 && s.n <= prev.n ? `${pct(s.n, prev.n)}% of ${prev.label.toLowerCase()}` : "";
+        const speed = s.speed === null ? "" : s.speed < 1 ? "same day" : `~${days(s.speed)}`;
+        return <Fragment key={s.key}>
+          {prev && <li className={`br-link${speed ? "" : " none"}`} aria-hidden="true" title={speed ? `Median time from ${prev.label} to ${s.label}, over every brand that made that step` : `Not enough brands made this step yet`}><span>{speed || "—"}</span><i /></li>}
+          <li className={`br-stop stop-${s.key}`} title={names(s.list, 8) || undefined}>
+            <span className="br-stop-top"><s.icon size={14} aria-hidden="true" /><small>{s.label}</small></span>
+            <b>{s.n}</b>
+            <em>{i === 0 ? "first emails in this period" : share || (prev && prev.n === 0 ? "none before it yet" : "reached in this period")}</em>
+            {prev && speed && <span className="sr-only">Typical time from {prev.label}: {speed}.</span>}
+          </li>
+        </Fragment>;
+      })}</ol>
       <p className="br-note">Counted by the day each brand reached the stage. The days between stages are the median over every brand that made that step.</p>
     </div>
 
@@ -132,6 +142,7 @@ export function BrandDealsReport({ from, scoped }: { from: number; scoped?: bool
 /** One line on what the won brands did differently — only when there's something to say. */
 function traitTip(t: { won: Traits; lost: Traits }) {
   if (!t.won.brands) return "Once a brand signs, this shows what the won ones had in common.";
+  if ([t.won.people, t.won.nudges, t.won.days].every((v) => v === null)) return "Not enough Gmail history on the won brands yet to compare them.";
   const bits: string[] = [];
   if (t.won.people !== null && t.lost.people !== null && t.won.people > t.lost.people) bits.push(`you wrote to more people there (${t.won.people} vs ${t.lost.people})`);
   if (t.won.nudges !== null && t.lost.nudges !== null && t.won.nudges !== t.lost.nudges) bits.push(t.won.nudges > t.lost.nudges ? `they needed more follow-ups (${t.won.nudges} vs ${t.lost.nudges}) — keep following up` : `they answered sooner (${t.won.nudges} vs ${t.lost.nudges} follow-ups)`);
@@ -155,7 +166,7 @@ export function BrandPulse() {
       <Link to={stageLink("negotiating")}><HandCoins size={15} aria-hidden="true" /><b>{r.now.negotiating}</b><span>negotiating now</span></Link>
       <Link to={stageLink("signed")}><Trophy size={15} aria-hidden="true" /><b>{r.period.signed.length}</b><span>{won ? `signed · ${money(won)}` : "signed"}</span></Link>
       <Link to={stageLink("stalled")} className={r.now.stalled.length ? "warn" : ""}><Clock3 size={15} aria-hidden="true" /><b>{r.now.stalled.length}</b><span>stalled 10+ days</span></Link>
-      <Link to={stageLink("denied")} className={closed ? "bad" : ""}><TrendingDown size={15} aria-hidden="true" /><b>{closed}</b><span>{topLost ? `closed · mostly “${topLost.label.toLowerCase()}”` : "closed"}</span></Link>
+      <Link to={stageLink("denied")} className={closed ? "bad" : ""}><TrendingDown size={15} aria-hidden="true" /><b>{closed}</b><span>{topLost && !["unknown", "said_no"].includes(topLost.key) ? `closed · mostly ${topLost.label.toLowerCase()}` : "closed"}</span></Link>
     </div>
   </section>;
 }

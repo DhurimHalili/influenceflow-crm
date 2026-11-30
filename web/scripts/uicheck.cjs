@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+// UI check (owner's rule, Nov 30 2026): renders the built app against a fake backend and, for every target,
+// reports overlapping text/icons, split words, clipped text, content outside its card and the same button twice.
+// Build first:  VITE_SUPABASE_URL=https://fake.local VITE_SUPABASE_ANON_KEY=sb_publishable_fake npx vite build --outDir <dist> --base /
+// Serve <dist> on :4199 (python3 -m http.server 4199), then:
+//   WIDTHS=390,768,820,1024,1280,1440,1540,1920 THEME=dark node scripts/uicheck.cjs <shots dir> '[{"name":"rep","path":"/#/app/reports","check":".brand-report","el":{"road":".br-road-panel"}}]'
+// Every CHECK line must read 'clean' (or the hit must be shown to be on purpose) before anything ships.
+// Fake Supabase for screenshots: serves fixtures for the app's REST reads; everything else answers empty.
+const { chromium } = require('playwright');
+const U = '11111111-1111-4111-8111-111111111111';
+const now = Date.now(); const day = 86400000;
+const iso = (ms) => new Date(ms).toISOString();
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const jwt = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: U, role: 'authenticated', exp: Math.floor(now / 1000) + 86400, email: 'demo@example.com', aud: 'authenticated' })}.sig`;
+const user = { id: U, aud: 'authenticated', role: 'authenticated', email: 'demo@example.com', app_metadata: {}, user_metadata: {}, created_at: iso(now - 90 * day) };
+const brand = (id, name, domain, extra = {}) => ({ id, user_id: U, name, domain, brand_type: 'Consumer tech', contact_email: '', contact_email_label: '', secondary_email: '', secondary_email_label: '', pipeline_status: 'contacted', date_contacted: iso(now - 10 * day).slice(0, 10), notes: '', personalization: '', archived_at: null, created_at: iso(now - 20 * day), updated_at: iso(now - day), next_action: '', priority: 'none', next_action_date: null, lost_reason: '', lost_at: null, draft_subject: '', draft_body: '', status_updated_at: iso(now - 9 * day), brief: { niches: ['Tech', 'Gaming'], platforms: ['YouTube'], markets: ['United States'], budget_min: 3000, budget_max: 12000, budget_period: 'campaign' }, socials: [], ...extra });
+const brands = [
+  brand('b1', 'Northstar Labs', 'northstarlabs.com', { contact_email: 'partnerships@northstarlabs.com', contact_email_label: 'Partnerships' }),
+  brand('b2', 'Kuchenwerk Haushaltsgeräte und Küchentechnik GmbH Deutschland', 'kuchenwerk.de', { contact_email: 'info@kuchenwerk.de', pipeline_status: 'new', date_contacted: null }),
+  brand('b3', 'Lumen Audio', 'lumenaudio.co.uk', { pipeline_status: 'contacted' }),
+  brand('b4', 'Vortex Peripherals', 'vortexgear.com', { pipeline_status: 'interested', status_updated_at: iso(now - 2 * day) }),
+  brand('b5', 'Helio Energy Drinks', 'helio.com', { pipeline_status: 'negotiating', status_updated_at: iso(now - 13 * day) }),
+  brand('b6', 'Pinecrest Outdoor', 'pinecrest.com', { pipeline_status: 'denied', lost_at: iso(now - 3 * day), lost_reason: 'budget' }),
+  brand('b7', 'Glimmer Cosmetics', 'glimmer.com', { pipeline_status: 'denied', lost_at: iso(now - 4 * day), lost_reason: 'Said no by email' }),
+  brand('b8', 'Atlas VPN', 'atlasvpn.com', { pipeline_status: 'signed' }),
+  brand('b9', 'Brightline Courses', 'brightline.io', { pipeline_status: 'replied' }),
+  brand('b10', 'Quietfox Keyboards', 'quietfox.com', { pipeline_status: 'no_reply' }),
+];
+const act = (id, eid, text, d) => ({ id, user_id: U, text, at: iso(now - d * day), entity_type: 'brand', entity_id: eid });
+const activities = [
+  act('a1', 'b1', 'Northstar Labs updated to contacted', 12), act('a2', 'b1', 'Gmail: Northstar Labs moved to Replied — they emailed', 8), act('a3', 'b1', 'Gmail: Northstar Labs moved to Interested — they asked for more', 7), act('a4', 'b1', 'Northstar Labs updated to pitched — 3 creators sent from Match', 5),
+  act('a5', 'b6', 'Pinecrest Outdoor updated to interested', 9), act('a6', 'b6', 'Pinecrest Outdoor updated to negotiating', 6), act('a7', 'b6', 'Pinecrest Outdoor updated to denied', 3),
+  act('a8', 'b7', 'Gmail: Glimmer Cosmetics moved to Replied — x', 6), act('a9', 'b7', 'Gmail: Glimmer Cosmetics moved to Denied — they said no', 4),
+  act('a12', 'b8', 'Atlas VPN updated to interested', 14), act('a13', 'b8', 'Atlas VPN updated to negotiating', 9), act('a14', 'b8', 'Atlas VPN updated to signed', 4), act('a10', 'b5', 'Helio Energy Drinks updated to interested', 20), act('a11', 'b5', 'Helio Energy Drinks updated to negotiating', 13),
+];
+brands[0].pipeline_status = 'replied'; brands[0].status_updated_at = iso(now - 5 * day);
+const contact = (id, brand_id, first, last, title, email, extra = {}) => ({ id, user_id: U, brand_id, first_name: first, last_name: last, title, email, linkedin_url: 'https://www.linkedin.com/in/example', pipeline_status: 'contacted', date_contacted: iso(now - 9 * day).slice(0, 10), notes: '', lost_reason: '', lost_at: null, created_at: iso(now - 12 * day), ...extra });
+const contacts = [
+  contact('p1', 'b1', 'Anna', 'Berg', 'Head of Influencer Marketing', 'anna@northstarlabs.com'),
+  contact('p2', 'b1', 'Ben', 'Okafor', 'CEO & Co-founder', 'ben@northstarlabs.com'),
+  contact('p3', 'b1', 'Carla', 'Mendes-Vasconcelos', 'Partnerships Manager', '', { pipeline_status: 'new', date_contacted: null }),
+  contact('p4', 'b3', 'Dev', 'Patel', 'Brand partnerships lead', 'dev@lumenaudio.co.uk'),
+];
+let n = 0;
+const ev = (dir, daysAgo, entity, who, thread, extra = {}) => ({ id: `e${++n}`, user_id: U, gmail_id: `g${n}`, thread_id: thread, direction: dir, entity_type: 'brand', entity_id: entity, counterpart: who, subject: dir === 'out' ? 'Creators for your Q1 launch' : 'Re: Creators for your Q1 launch', snippet: dir === 'in' ? 'Thanks — can you share rates for two integrations?' : 'Hi — we represent tech creators who fit your launch…', at: iso(now - daysAgo * day), created_at: iso(now - daysAgo * day), mailbox: 'dhurim@agency.com', message_key: '', scheduled: false, reply_kind: '', in_reply_to: '', gone: '', bounced_at: null, ...extra });
+const events = [
+  ev('out', 9, 'b1', 'anna@northstarlabs.com', 'ta'), ev('out', 7, 'b1', 'anna@northstarlabs.com', 'ta'),
+  ev('out', 9, 'b1', 'ben@northstarlabs.com', 'tb'), ev('in', 2, 'b1', 'ben@northstarlabs.com', 'tb', { reply_kind: 'no', intent: 'no_person', snippet: 'Not interested personally, thanks.' }), ev('in', 6, 'b1', 'anna@northstarlabs.com', 'ta', { reply_kind: 'auto', intent: 'away', intent_until: '2027-01-05', intent_to: 'riikka@northstarlabs.com', snippet: 'I am on leave until 5 January. Meanwhile please contact Riikka (riikka@northstarlabs.com).' }),
+  ev('out', 9, 'b1', 'partnerships@northstarlabs.com', 'tg'), ev('in', 3, 'b1', 'partnerships@northstarlabs.com', 'tg', { intent: 'redirect', intent_to: 'dana@northstarlabs.com', snippet: 'Thanks! Please reach out to Dana (dana@northstarlabs.com), she runs creator partnerships.' }),
+  ev('out', 8, 'b3', 'dev@lumenaudio.co.uk', 'td'), ev('out', 6, 'b3', 'dev@lumenaudio.co.uk', 'td'),
+];
+const profile = { id: U, display_name: 'Dhurim', access: 'approved', role: 'owner', theme: process.env.THEME || 'agency', preferences: { timezone: 'Europe/Belgrade', daily_email_goal: 40, followup_rules: {}, weekend: { saturday: 'normal', sunday: 'normal' }, notices: { 'sauce-drop': 9, 'keys-notice': 9 }, autopilot: { brands: !!process.env.APB }, brand_followup_templates: { 1: [{ id: 'bt-001', name: 'Nudge', text: 'Hi {first_name}, did this reach the right person at {company}?' }], 2: [], 3: [], 4: [] } }, onboarded: true, email_templates: [], rating_weights: null };
+if (process.env.BIG) { for (let i = 0; i < 530; i++) { brands.push(brand(`x${i}`, `Brand ${i}`, `brand${i}.com`, { contact_email: `hi@brand${i}.com` })); for (let k = 0; k < 2; k++) contacts.push(contact(`c${i}-${k}`, `x${i}`, 'P', `${i}-${k}`, 'Marketing', `p${k}@brand${i}.com`)); events.push(ev('out', 5, `x${i}`, `hi@brand${i}.com`, `t${i}`)); } }
+const tables = { profiles: [profile], brands, brand_contacts: contacts, email_events: events, creators: [], campaigns: [{ id: 'k1', user_id: U, brand_id: 'b8', name: 'Atlas Q1', status: 'active', agreed_payment: 12000, archived_at: null, created_at: iso(now - 5 * day), start_date: '', due_date: '', creator_ids: [] }], meetings: [], activities, followups: [] };
+
+(async () => {
+  const browser = await chromium.launch();
+  const out = process.argv[2];
+  const targets = JSON.parse(process.argv[3]);
+  const widths = (process.env.WIDTHS || '390,820,1440').split(',').map(Number);
+  for (const w of widths) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
+    await ctx.addInitScript(([tok, u]) => { localStorage.setItem('sb-fake-auth-token', JSON.stringify({ access_token: tok, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user: u })); }, [jwt, user]);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+    await page.route('https://fake.local/**', async (route) => {
+      const url = new URL(route.request().url());
+      const p = url.pathname;
+      const json = (body, status = 200, headers = {}) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'content-range': '0-0/0', ...headers }, body: JSON.stringify(body) });
+      if (route.request().method() === 'OPTIONS') return json({});
+      if (p.startsWith('/auth/v1/user')) return json(user);
+      if (p.startsWith('/auth/v1/')) return json({});
+      if (p.startsWith('/rest/v1/rpc/')) return json(p.endsWith('workspace_stamps') ? null : []);
+      if (p.startsWith('/rest/v1/')) {
+        const t = p.slice(9);
+        const rows = tables[t] || [];
+        const accept = route.request().headers()['accept'] || '';
+        if (accept.includes('vnd.pgrst.object')) return json(rows[0] || null);
+        if (route.request().method() !== 'GET') return json(route.request().method() === 'POST' ? [] : {});
+        const off = Number(url.searchParams.get('offset') || 0);
+        return json(rows.slice(off, off + 1000));
+      }
+      if (p.startsWith('/functions/v1/')) return json({ connected: false, mailboxes: [] });
+      return json({});
+    });
+    for (const t of targets) {
+      const t0 = Date.now();
+      await page.goto(`http://localhost:4199${t.path}`, { waitUntil: 'networkidle' }).catch(() => {});
+      if (t.wait) { await page.waitForFunction((n) => document.querySelectorAll('.data-table tbody tr').length >= n, t.wait, { timeout: 60000 }).catch(() => {}); console.log('rendered', t.name, w, Date.now() - t0, 'ms'); const lt = await page.evaluate(async () => { const box = document.querySelector('.entity-toolbar input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; const s = performance.now(); set.call(box, 'Brand 1'); box.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); const a = performance.now() - s; const s2 = performance.now(); set.call(box, ''); box.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); return [Math.round(a), Math.round(performance.now() - s2)]; }); console.log('search', w, JSON.stringify(lt)); if (process.env.PROF && w === 1440) { const cdp = await page.context().newCDPSession(page); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 200 }); await cdp.send('Profiler.start'); await page.evaluate(async () => { const box = document.querySelector('.entity-toolbar input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; for (const v of ['Brand 1', '']) { set.call(box, v); box.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 400)); } }); const { profile } = await cdp.send('Profiler.stop'); const self = new Map(); const dt = profile.timeDeltas; const byId = new Map(profile.nodes.map((n) => [n.id, n])); profile.samples.forEach((id, i) => { const n = byId.get(id); const k = n.callFrame.functionName + ' ' + n.callFrame.url.split('/').pop() + ':' + n.callFrame.lineNumber; self.set(k, (self.get(k) || 0) + (dt[i] || 0)); }); const parent = new Map(); for (const n of profile.nodes) for (const c of (n.children || [])) parent.set(c, n); const qs = new Map(); profile.samples.forEach((id, i) => { const n = byId.get(id); if (n.callFrame.functionName !== 'querySelector') return; let p = parent.get(n.id); const chain = []; while (p && chain.length < 4) { chain.push(p.callFrame.functionName + '@' + p.callFrame.url.split('/').pop() + ':' + p.callFrame.lineNumber + ':' + p.callFrame.columnNumber); p = parent.get(p.id); } const k = chain.join(' < '); qs.set(k, (qs.get(k) || 0) + (dt[i] || 0)); }); console.log('QS', [...qs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => Math.round(v / 1000) + 'ms ' + k).join('\n')); console.log([...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => Math.round(v / 1000) + 'ms ' + k).join('\n')); } }
+      await page.waitForTimeout(1500);
+      if (t.click) { await page.click(t.click).catch((e) => errors.push('click ' + e.message.slice(0, 80))); await page.waitForTimeout(500); }
+      if (t.scroll) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView(), t.scroll); await page.waitForTimeout(300); }
+      const over = await page.evaluate(() => { const W = document.documentElement.clientWidth; const bad = []; for (const el of document.querySelectorAll('body *')) { const r = el.getBoundingClientRect(); if (r.width && r.right > W + 1 && getComputedStyle(el).position !== 'fixed') { bad.push((el.className && el.className.baseVal === undefined ? el.className : el.tagName).toString().slice(0, 60)); if (bad.length > 5) break; } } return { scrollW: document.documentElement.scrollWidth, W, bad }; });
+      if (t.check) { const issues = await page.evaluate((sel) => {
+        const roots = [...document.querySelectorAll(sel)]; const found = [];
+        const fixedUp = (el) => { for (let e = el; e && e !== document.body; e = e.parentElement) { if (getComputedStyle(e).position === 'fixed') return true; } return false; };
+        const visible = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); const closedDetails = (() => { for (let e = el.parentElement; e; e = e.parentElement) { if (e.tagName === 'DETAILS' && !e.open && !el.closest('summary')) return true; } return false; })(); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.opacity !== '0' && !el.closest('.sr-only') && !closedDetails && !(el.tagName.toLowerCase() === 'svg' && cs.pointerEvents === 'none'); };
+        const label = (el) => (el.tagName + '.' + (typeof el.className === 'string' ? el.className.split(' ')[0] : '') + ' "' + (el.textContent || '').trim().slice(0, 24) + '"');
+        for (const root of roots) {
+          const leaves = [...root.querySelectorAll('*')].filter((el) => visible(el) && !fixedUp(el) && (el.matches('svg,img,input,select,button,a,b,strong,small,em,span,i,h1,h2,h3,p,th,td,label') ) && !el.closest('svg *'));
+          const textual = leaves.filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || el.matches('svg,img,input,select'));
+          for (let a = 0; a < textual.length; a++) for (let b = a + 1; b < textual.length; b++) {
+            const A = textual[a], B = textual[b]; if (A.contains(B) || B.contains(A)) continue; if (A.closest('.bpp-stack, .avatar-btn-badge') && B.closest('.bpp-stack, .avatar-btn-badge, .avatar')) continue; if (B.closest('.avatar-btn-badge') || A.closest('.avatar-btn-badge')) continue;
+            const r1 = A.getBoundingClientRect(), r2 = B.getBoundingClientRect();
+            const x = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left), y = Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top);
+            if (x > 2 && y > 2) found.push('overlap: ' + label(A) + ' × ' + label(B));
+          }
+          for (const el of textual) { for (const n of el.childNodes) { if (n.nodeType !== 3) continue; const txt = n.textContent; const re = /[A-Za-z\u00C0-\u024F]{4,}/g; let m; while ((m = re.exec(txt))) { const rg = document.createRange(); rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length); const rs = [...rg.getClientRects()].filter((r) => r.width > 0); if (rs.length > 1 && Math.abs(rs[0].top - rs[rs.length - 1].top) > 2) found.push('split word: ' + m[0] + ' in ' + label(el)); } } }
+          for (const el of textual) { const cs = getComputedStyle(el); if (el.scrollWidth > el.clientWidth + 1 && cs.overflow !== 'visible' && cs.textOverflow !== 'ellipsis' && el.clientWidth > 0) found.push('clipped: ' + label(el)); }
+          { const seen = new Map(); for (const btn of root.querySelectorAll('button, a.btn')) { if (!visible(btn) || fixedUp(btn)) continue; const k = (btn.textContent || '').trim().toLowerCase(); if (k.length < 2) continue; const box = btn.closest('.bj-actions, .bpl-actions, .bpp-decide-btns, .modal-actions, footer, .page-actions, article, li, .bpl-suggest, fieldset, [role="group"], [role="radiogroup"], [role="tablist"], .seg, .segmented') || root; const key = k + '@' + [...document.querySelectorAll('*')].indexOf(box); if (seen.has(key)) found.push('same button twice: ' + k); seen.set(key, 1); } }
+          const R = root.getBoundingClientRect(); for (const el of textual) { const r = el.getBoundingClientRect(); if (r.right > R.right + 1 || r.left < R.left - 1) { let sc = false; for (let e = el.parentElement; e; e = e === root ? null : e.parentElement) { const o = getComputedStyle(e).overflowX; if (o === 'auto' || o === 'scroll' || o === 'hidden') { sc = true; break; } } if (!sc) found.push('outside: ' + label(el)); } }
+        }
+        return [...new Set(found)].slice(0, 12);
+      }, t.check); console.log('CHECK', w, t.name, issues.length ? JSON.stringify(issues) : 'clean'); }
+      if (t.el) { for (const [k, sel] of Object.entries(t.el)) { const loc = page.locator(sel).first(); if (await loc.count()) { await page.evaluate(() => document.querySelectorAll('.coach-slide,.coach-pop,[class*="coach"]').forEach((e) => { if (getComputedStyle(e).position === 'fixed') e.style.display = 'none'; })); await loc.screenshot({ path: `${out}/${t.name}-${k}-${w}.png` }).catch((e) => console.log('shot fail', k, e.message.slice(0, 80))); } } } else
+      await page.screenshot({ path: `${out}/${t.name}-${w}.png`, fullPage: !!t.full });
+      console.log(w, t.name, JSON.stringify(over));
+    }
+    if (errors.length) console.log('errors', w, JSON.stringify([...new Set(errors)].slice(0, 6)));
+    await ctx.close();
+  }
+  await browser.close();
+})();
