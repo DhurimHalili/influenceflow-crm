@@ -253,17 +253,7 @@ export const isTodayDay = (value?: string | null) => {
   return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
 };
 
-export const LOSS_REASONS = [
-  { value: "pricing", label: "Pricing didn't work" },
-  { value: "rejected_creators", label: "Rejected the creators" },
-  { value: "no_match", label: "No matching creators" },
-  { value: "too_slow", label: "Too slow" },
-  { value: "low_pay", label: "Offer too low" },
-  { value: "competitor", label: "Chose someone else" },
-] as const;
-
-export const lossReasonLabel = (value: string) =>
-  LOSS_REASONS.find((r) => r.value === value)?.label || "No reason given";
+export { LOSS_REASONS, lossReasonLabel } from "./lossReasons.ts";
 
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 

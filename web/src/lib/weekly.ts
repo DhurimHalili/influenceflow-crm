@@ -2,6 +2,7 @@ import type { Activity, Brand, BrandContact, Campaign, Creator, EmailEvent, Foll
 import { mailboxesOf, makeStats } from "./dashboardStats.ts";
 import { chaseList } from "./followupEngine.ts";
 import { build, type Sent } from "./outreach.ts";
+import { brandInsights, type StallLine } from "./brandInsights.ts";
 
 // The weekly report: one week of your CRM, in your time zone, counted exactly
 // like the dashboard (same logs, same rules). Pure — the app renders it as a
@@ -36,6 +37,18 @@ export type MailboxLine = {
   negotiations: number; wins: number;
 };
 
+/** The brand side of the week (owner, Nov 30 2026): who got interested, signed, closed and why, and the deals going cold. */
+export type BrandWeek = {
+  contacted: number; replied: number;
+  interested: string[]; negotiating: string[];
+  signed: { name: string; value: number }[];
+  lost: { name: string; why: string }[]; notInterested: { name: string; why: string }[];
+  stalled: StallLine[];
+  dealValue: number; liveDeals: number;
+  answers: { interested: number; redirect: number; away: number; noBrand: number; noPerson: number; plain: number };
+  bestRole: string;
+};
+
 export type WeeklyReport = {
   name: string; timeZone: string; appUrl: string;
   title: string; range: string; startMs: number; endMs: number; partial: boolean;
@@ -49,6 +62,8 @@ export type WeeklyReport = {
   winNames: string[]; replyNames: string[]; lostNames: string[];
   /** Which mailbox did what (busiest first, colour = position, as in the app). Empty with no mailbox activity. */
   mailboxes: MailboxLine[];
+  /** null when the brand side had nothing this week and nothing open. */
+  brands: BrandWeek | null;
   /** One line on the mailboxes: who sent the most, who got the best reply rate. */
   mailboxNote: string;
   best: DayLine | null;
@@ -204,6 +219,7 @@ export function weeklyReport(input: WeeklyInput): WeeklyReport {
     segments: { creator: segCount("creator"), brand: segCount("brand") },
     winNames: names("wins"), replyNames: names("replies"), lostNames: names("lost"),
     mailboxes, mailboxNote,
+    brands: brandWeek(input, s, end),
     best,
     next: {
       due: chase.filter((c) => c.state.kind === "due" && !isThread(c)).length,
@@ -213,5 +229,26 @@ export function weeklyReport(input: WeeklyInput): WeeklyReport {
       scheduledNext: sent.filter((x) => x.scheduled && new Date(x.at).getTime() >= Math.max(e, now.getTime())).length,
     },
     verdict: { tone, emoji, headline, line, effortWord, resultWord },
+  };
+}
+
+function brandWeek(input: WeeklyInput, from: number, to: number): BrandWeek | null {
+  const r = brandInsights({ brands: input.brands, contacts: input.contacts, events: input.events, activities: input.activities, campaigns: input.campaigns, from, to, now: (input.now || new Date()).getTime() });
+  const p = r.period;
+  const answered = Object.values(r.answers).reduce((a, b) => a + b, 0);
+  const live = r.now.interested + r.now.negotiating;
+  if (!p.contacted.length && !answered && !live && !p.signed.length && !p.lost.length && !p.notInterested.length) return null;
+  const signedValue = new Map(r.wins.map((w) => [w.id, w.value]));
+  const whyOf = (lines: typeof r.lostWhy) => lines.flatMap((l) => l.brands.map((b) => ({ name: b.name, why: l.label })));
+  const best = r.whoAnswers.filter((w) => w.replies >= 2 && w.interested > 0).sort((a, b) => b.interested / b.replies - a.interested / a.replies)[0];
+  return {
+    contacted: p.contacted.length, replied: p.replied.length,
+    interested: p.interested.map((n) => n.name), negotiating: p.negotiating.map((n) => n.name),
+    signed: p.signed.map((n) => ({ name: n.name, value: signedValue.get(n.id) || 0 })),
+    lost: whyOf(r.lostWhy), notInterested: whyOf(r.notInterestedWhy),
+    stalled: r.now.stalled.slice(0, 5),
+    dealValue: r.now.dealValue, liveDeals: live,
+    answers: r.answers,
+    bestRole: best ? `${best.role} (${Math.round((best.interested / best.replies) * 100)}% interested)` : "",
   };
 }

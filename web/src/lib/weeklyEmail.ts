@@ -88,6 +88,26 @@ const goalBar = (value: number, goal: number, color: string, height = 12) => {
     ${cell(fill, color)}${cell(toGoal, "#e7e4f3")}<td width="3" style="width:3px;min-width:3px;height:${height + 6}px;background:#17142b;font-size:0;line-height:0;border-radius:2px">&nbsp;</td>${cell(over, "#16a34a")}${cell(rest, "#f1eff8")}</tr></table>`;
 };
 
+/** Brands this week: interested / signed / closed tiles, then who, why, and the deals going cold. */
+const brandsBlock = (b: NonNullable<WeeklyReport["brands"]>) => {
+  const list = (label: string, color: string, items: string[]) => (items.length ? `<tr><td style="padding:7px 0;border-top:1px solid #f0eef7;vertical-align:top;width:118px;font:700 12px/1.45 ${FONT};color:${color}">${label}</td><td style="padding:7px 0 7px 10px;border-top:1px solid #f0eef7;font:500 13px/1.45 ${FONT};color:#17142b">${items.join(" · ")}</td></tr>` : "");
+  const closed = b.lost.length + b.notInterested.length;
+  const won = b.signed.reduce((a, x) => a + x.value, 0);
+  const a = b.answers;
+  const heard = a.interested + a.redirect + a.away + a.noBrand + a.noPerson + a.plain;
+  return `<div style="font-size:0">${tile("Got interested", num(b.interested.length), b.liveDeals ? `${num(b.liveDeals)} in the deal zone now` : "brands that asked for more", "#b53f77")}${tile("Deals signed", num(b.signed.length), won ? `${num(won)} agreed` : "this week", "#16a34a")}${tile("Closed", num(closed), closed ? `${num(b.lost.length)} lost after interest` : "nobody said no", "#c27a3d")}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin-top:8px">
+    ${list("Interested", "#b53f77", b.interested.map(esc))}
+    ${list("Negotiating", "#a46b1f", b.negotiating.map(esc))}
+    ${list("Signed", "#15803d", b.signed.map((x) => `${esc(x.name)}${x.value ? ` <span style="color:#7c7891">(${num(x.value)})</span>` : ""}`))}
+    ${list("Lost", "#b0662f", b.lost.map((x) => `${esc(x.name)} <span style="color:#7c7891">— ${esc(x.why.toLowerCase())}</span>`))}
+    ${list("Said no", "#dc2626", b.notInterested.map((x) => `${esc(x.name)} <span style="color:#7c7891">— ${esc(x.why.toLowerCase())}</span>`))}
+    ${list("Going cold", "#b97a2f", b.stalled.map((x) => `${esc(x.name)} <span style="color:#7c7891">${x.status === "negotiating" ? "negotiating" : "interested"} for ${num(x.days)} days</span>`))}
+  </table>
+  ${heard ? `<div style="font:500 12px/1.55 ${FONT};color:#5b5770;margin-top:10px">${num(b.contacted)} brands contacted · ${num(b.replied)} answered · of ${num(heard)} answers: ${num(a.interested)} interested, ${num(a.redirect)} pointed you to someone else, ${num(a.away)} out of office, ${num(a.noBrand + a.noPerson)} said no${a.noPerson ? ` (${num(a.noPerson)} only for themselves)` : ""}.</div>` : ""}
+  ${b.bestRole ? `<div style="font:500 12px/1.55 ${FONT};color:#5b5770;margin-top:4px"><b style="color:#17142b">Who says yes most:</b> ${esc(b.bestRole)}.</div>` : ""}`;
+};
+
 /** The Excel file attached to this email (weekly backup: the whole CRM in one workbook). */
 export type BackupNote = { files: { name: string; summary: string; bytes: number }[] };
 
@@ -203,6 +223,7 @@ export function renderWeeklyEmail(r: WeeklyReport, opts: { backup?: BackupNote |
 
   ${section("What your emails were", `${mixBar}<div>${mixLegend}</div>${r.emails.otherFollowups ? `<div style="font:500 11px/1.5 ${FONT};color:#9a96ab;margin-top:6px">+ ${r.emails.otherFollowups} follow-up${r.emails.otherFollowups === 1 ? "" : "s"} on DMs, WhatsApp or calls.</div>` : ""}`, `Influencers ${num(r.segments.creator)} · Brands ${num(r.segments.brand)}`)}
 
+  ${r.brands ? section("Brands this week", brandsBlock(r.brands), "Who got interested, what signed, what closed and why.") : ""}
   ${r.mailboxes.length ? section(r.mailboxes.length > 1 ? "Which mailbox did what" : "Your mailbox", r.mailboxes.map((m) => mailboxCard(m, r.mailboxes.reduce((a, x) => a + x.emails.now, 0))).join("") + `<div style="font:500 11px/1.5 ${FONT};color:#9a96ab;margin-top:2px">Emails count for the mailbox that sent them, replies for the one they came into; negotiations and deals for the mailbox that first emailed that person or brand.</div>`, r.mailboxNote ? esc(r.mailboxNote) : "") : ""}
 
   ${section("Highlights", `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
@@ -233,6 +254,7 @@ export function renderWeeklyEmail(r: WeeklyReport, opts: { backup?: BackupNote |
     `Emails ${r.emails.total.now} · new conversations ${r.newConversations.now} · follow-ups ${r.followups.now}`,
     `Replied ${r.repliers.now} · reply rate ${replyRate} · negotiating ${r.negotiations.now} · wins ${r.wins.now}`,
     "", ...r.days.map((d) => `${d.label} ${d.date}: ${d.status === "future" ? "—" : d.sent} (${DAYC[d.status].word})`),
+    ...(r.brands ? ["", "Brands this week:", `${r.brands.interested.length} got interested${r.brands.interested.length ? ` (${r.brands.interested.join(", ")})` : ""} · ${r.brands.signed.length} signed · ${r.brands.lost.length + r.brands.notInterested.length} closed`, ...r.brands.lost.map((x) => `Lost: ${x.name} — ${x.why}`), ...r.brands.notInterested.map((x) => `Said no: ${x.name} — ${x.why}`), ...r.brands.stalled.map((x) => `Going cold: ${x.name} (${x.days} days)`)] : []),
     ...(r.mailboxes.length ? ["", "By mailbox:", ...r.mailboxes.map((m) => `${m.email}: ${m.emails.now} emails (${m.first} new, ${m.followups} follow-ups) · ${m.repliers} replied${m.replyRate.pct === null ? "" : ` (${m.replyRate.pct}%)`} · ${m.negotiations} negotiating · ${m.wins} won`)] : []),
     "", `Waiting: ${r.next.due} follow-ups due, ${r.next.newThreads} new threads, ${r.next.replyNeeded} replies owed`,
     ...(opts.backup?.files.length ? ["", "Your backup (attached):", ...opts.backup.files.map((f) => `${f.name} — ${f.summary}, ${size(f.bytes)}`), "Keep working in Excel: open the “Start here” tab.", "To restore: Influencers or Brands → Import → drop this file."] : []),

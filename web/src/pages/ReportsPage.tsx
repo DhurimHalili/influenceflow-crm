@@ -1,7 +1,8 @@
 import { BestTimeCard } from "../components/Insights";
 import { BarChart3, BellOff, Clock3, HandCoins, Inbox, Mail, MailPlus, Reply, Send, Smile, Sparkles, Target, ThumbsDown, TrendingDown, Trophy, Users } from "lucide-react";
-import { useMemo, type CSSProperties } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, type CSSProperties } from "react";
+import { BrandDealsReport } from "../components/BrandReport";
+import { Link, useSearchParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Metric, PageHeader, Tabs } from "../components/ui";
 import { WeeklyReportButton } from "../components/WeeklyReport";
@@ -52,6 +53,9 @@ export default function ReportsPage() {
   const gmail = useGmail();
   const [range, setRange] = useSessionState("reports.range", "90");
   const [who, setWho] = useSessionState("reports.who", "creator");
+  // ?who=brand (from the dashboard's brand card) opens the Brands view.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => { const w = params.get("who"); if (w === "brand" || w === "creator") { setWho(w); setParams((p) => { p.delete("who"); return p; }, { replace: true }); } }, [params, setParams, setWho]);
   const [boxPick, setBox] = useSessionState("reports.mailbox", "");
   const rules = data.profile.preferences?.followup_rules || DEFAULT_FOLLOWUP_RULES;
   const from = range === "all" ? 0 : Date.now() - Number(range) * 86400000;
@@ -269,6 +273,8 @@ export default function ReportsPage() {
       <p className="funnel-note">{report.contacted ? <>Out of every <b>10</b> {who === "creator" ? "influencers" : "brands"} you contact, about <b>{Math.round((report.repliedCount / report.contacted) * 10)}</b> reply and <b>{Math.round((report.wonCount / report.contacted) * 100) / 10}</b> {who === "creator" ? "join your roster" : "sign"}.{report.closedCount ? <> It takes about <b>{report.closeDays} day{report.closeDays === 1 ? "" : "s"}</b> from first contact to {wonWord}.</> : null}</> : "Your funnel appears as soon as your first outreach is logged or synced from Gmail."}</p>
     </section>
 
+    {who === "brand" && <BrandDealsReport from={from} scoped={!!box} />}
+
     <section className="metric-row report-metrics">
       <Metric label="Reply rate" value={report.allContacted ? `${report.replyRate}%` : "—"} detail={`${report.allContacted} reached out to`} icon={<Reply size={15} />} />
       <Metric label="Typical reply time" value={replied(report) ? `${report.medianReply} business day${report.medianReply === 1 ? "" : "s"}` : "—"} detail="median, first email → first reply" icon={<Clock3 size={15} />} />
@@ -294,8 +300,8 @@ export default function ReportsPage() {
 
       <div className="dash-panel side-stack">
         <div className="mini-stat"><span className="mini-icon inbound"><Inbox size={15} /></span><div><small>Came to you</small><strong>{report.inbound.count} inbound {who === "creator" ? "influencer" : "brand"}{report.inbound.count === 1 ? "" : "s"}</strong><p>{report.inbound.count ? `${pct(report.inbound.won, report.inbound.count)}% became ${wonWord}` : "None in this range"}</p></div></div>
-        <div className="mini-stat"><span className="mini-icon lost"><TrendingDown size={15} /></span><div><small>Where deals die</small><strong>{report.losses} lost after replying</strong><p>{report.losses ? report.lossReasons.slice(0, 3).map(([r, n]) => `${lossReasonLabel(r)} (${n})`).join(" · ") : "Nothing lost after a reply in this range"}</p></div></div>
-        {report.lossReasons.length > 0 && <div className="loss-bars">{report.lossReasons.slice(0, 4).map(([r, n]) => <div key={r}><span>{lossReasonLabel(r)}</span><i><em style={{ width: `${pct(n, report.losses)}%` }} /></i><b>{n}</b></div>)}</div>}
+        {who === "creator" && <><div className="mini-stat"><span className="mini-icon lost"><TrendingDown size={15} /></span><div><small>Where deals die</small><strong>{report.losses} lost after replying</strong><p>{report.losses ? report.lossReasons.slice(0, 3).map(([r, n]) => `${lossReasonLabel(r)} (${n})`).join(" · ") : "Nothing lost after a reply in this range"}</p></div></div>
+        {report.lossReasons.length > 0 && <div className="loss-bars">{report.lossReasons.slice(0, 4).map(([r, n]) => <div key={r}><span>{lossReasonLabel(r)}</span><i><em style={{ width: `${pct(n, report.losses)}%` }} /></i><b>{n}</b></div>)}</div>}</>}
       </div>
 
       {report.boxes.length > 0 && <div className="dash-panel report-table wide mailbox-report"><div className="panel-heading"><div><span>Gmail · {range === "all" ? "all time" : `last ${RANGES.find((r) => r.value === range)?.label.toLowerCase()}`}</span><h2>Your mailboxes</h2></div><Link to="/app/settings#gmail">Manage</Link></div><table><thead><tr><th>Mailbox</th><th title="Every email that went out from this mailbox in the range — first emails, follow-ups and answers, each message once">Emails sent</th><th>People reached</th><th>Reply rate</th><th>{who === "creator" ? "Roster" : "Signed"} from it</th></tr></thead><tbody>{report.boxes.map((b, i) => { const tone = mailboxTone(mailboxes.indexOf(b.mailbox)); const topSent = Math.max(1, ...report.boxes.map((x) => x.sent)); const peak = Math.max(1, ...b.daily); return <tr key={b.mailbox} className={`mbx-${tone}${box === b.mailbox ? " is-picked" : ""}`}><td><button type="button" className="mbx-cell" onClick={() => setBox(box === b.mailbox ? "" : b.mailbox)} title={box === b.mailbox ? "Show all mailboxes" : `Show only ${b.mailbox}`}><i className="mbx-dot" aria-hidden="true" /><MailboxName email={b.mailbox} />{i === 0 && b.sent > 0 && report.boxes.length > 1 && <Trophy size={12} className="mbx-top" />}</button></td><td><span className="mbx-sent"><b>{b.sent}</b><i aria-hidden="true"><em style={{ width: `${(b.sent / topSent) * 100}%` }} /></i><span className="mbx-spark" aria-hidden="true">{b.daily.slice(-14).map((n, k) => <i key={k} style={{ height: `${Math.max(8, (n / peak) * 100)}%`, opacity: n ? 1 : 0.25 }} />)}</span></span></td><td>{b.reached}</td><td><span className="rate-bar"><i style={{ width: `${b.replyRate}%` }} />{b.reached ? `${b.replyRate}%` : "—"}</span></td><td>{b.won}</td></tr>; })}</tbody></table></div>}

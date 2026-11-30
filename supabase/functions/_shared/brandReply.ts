@@ -150,3 +150,29 @@ export function brandClosedBy(intent: string, from: string, general: Set<string>
   const open = [...reach].filter((a) => !closed.has(a)).length;
   return { brand: open === 0, open, everyone: open === 0 };
 }
+
+/** Why a brand said no, in their own words → one of a few reasons (for reports). "" = they didn't say why. */
+export type NoReason = "budget" | "agency" | "in_house" | "no_influencers" | "timing" | "fit" | "policy" | "";
+const NO_REASONS: [NoReason, RegExp][] = [
+  ["budget", /\bbudget|\bno (?:spend|funds|money)\b|\bcan'?t afford|\btoo (?:expensive|pricey|costly)\b|\bcost(?:s)? (?:is|are) too\b|\bspend(?:ing)? (?:is|has been) (?:frozen|cut|paused)/i],
+  ["agency", /\b(?:an?|our|another|existing|current) (?:agency|agencies|partner|network)\b|\bagency (?:we|that) (?:work|handle)/i],
+  ["in_house", /\bin[- ]house\b|\bour own (?:team|creators|ambassadors|program)\b/i],
+  ["no_influencers", /\b(?:don't|do not|doesn't|does not|never|no longer|not) (?:work|partner|collaborate|do|run|use|invest in|doing|running|using)\b[^.!?]{0,30}\b(?:influencers?|creators?|youtubers?|sponsorships?|paid (?:partnerships?|promotions?))|\b(?:influencer|creator) (?:marketing|partnerships?) (?:is|are) not\b|\bnot (?:doing|running|investing in) (?:any )?(?:influencer|creator)/i],
+  ["policy", /\bpolic(?:y|ies)\b|\bunsolicited\b|\bcompliance\b|\blegal\b/i],
+  ["timing", /\b(?:right now|at the moment|this (?:year|quarter|month|season)|next (?:year|quarter)|currently|for now|at this time|timing|later|q[1-4])\b/i],
+  ["fit", /\b(?:fit|align|relevant|right match|our audience|our target|our market|our brand|our product)\b/i],
+];
+export function noReason(text: string): NoReason {
+  const body = stripQuoted(text || "");
+  for (const [reason, re] of NO_REASONS) if (re.test(body)) return reason;
+  return "";
+}
+export const NO_REASON_LABEL: Record<Exclude<NoReason, "">, string> = {
+  budget: "No budget",
+  agency: "Already has an agency",
+  in_house: "Does it in-house",
+  no_influencers: "Doesn't do influencer marketing",
+  policy: "Company policy",
+  timing: "Bad timing",
+  fit: "Not a fit",
+};

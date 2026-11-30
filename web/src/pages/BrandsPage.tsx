@@ -76,6 +76,8 @@ const [market, setMarket] = useSessionState("brands.market", "all"); const [sour
     const email = (params.get("email") || "").trim().toLowerCase();
     if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254) setDraft((current) => ({ ...current, contact_email: email, pipeline_status: current.pipeline_status === "new" ? "contacted" : current.pipeline_status, date_contacted: current.date_contacted || today() }));
     setOpen(true); }, [params]);
+  // ?stage=interested|negotiating|signed|stalled|lost|denied (from Reports / the dashboard): open the list on that stage.
+  useEffect(() => { const st = params.get("stage"); if (!st || !/^(?:new|inbound|contacted|no_reply|replied|interested|negotiating|signed|denied|stalled|lost|not_interested)$/.test(st)) return; setStatus(st); setParams((current) => { current.delete("stage"); return current; }, { replace: true }); }, [params]);
   const close = () => { setOpen(false); setDraft(blankBrand); setDuplicates([]); setParams((current) => { current.delete("new"); return current; }, { replace: true }); };
   const types = Array.from(new Set(data.brands.filter((item) => !item.archived_at).map((item) => item.brand_type).filter(Boolean))).sort();
   const wantedNiches = Array.from(new Map(data.brands.filter((item) => !item.archived_at).flatMap((item) => item.brief?.niches || []).map((n) => [n.toLowerCase(), n])).values()).sort();
