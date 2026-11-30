@@ -10,8 +10,6 @@ export type EntityStatus =
   | "replied"
   /** Brands only: they want to hear more — your turn to send creators. */
   | "interested"
-  /** Brands only: you sent them creators / media kits and wait for their pick. */
-  | "pitched"
   | "negotiating"
   | "roster"
   | "signed"
@@ -573,6 +571,12 @@ export interface EmailEvent {
   scheduled?: boolean;
   /** From their side: '' reply · 'no' they clearly passed · 'maybe_no' reads like a no, not certain · 'team' their manager/agency · 'auto' autoresponder · 'managed_no' management/auto declined. (A reply you confirmed was not a no loads as ''.) */
   reply_kind?: "" | "no" | "maybe_no" | "team" | "auto" | "managed_no" | "reaction";
+  /** A brand's reply, read person by person (gmail-sync `readBrandReply`): interested · redirect ("talk to Jane") · away (out of office) · no_brand (the brand said no) · no_person (only this person did). */
+  intent?: "" | "interested" | "redirect" | "away" | "no_brand" | "no_person";
+  /** The address they pointed you to (redirect / away). */
+  intent_to?: string;
+  /** Back on (away), yyyy-mm-dd. */
+  intent_until?: string | null;
   /** This email's Message-ID and the one it answers (lowercase, no <>). */
   message_key?: string;
   in_reply_to?: string;
@@ -627,10 +631,10 @@ export const ENTITY_STATUSES: EntityStatus[] = [
 
 /**
  * A brand's road (owner's rule, Nov 30 2026): no roster for brands. New → Contacted (No reply) → Replied →
- * Interested → Creators sent → Negotiating → Deal signed; Denied = "Not interested" (before any interest)
+ * Interested → Negotiating → Deal signed (no "Creators sent": the first email already names the creators); Denied = "Not interested" (before any interest)
  * or "Lost" (after it). Inbound = they came to you.
  */
-export const BRAND_STATUSES: EntityStatus[] = ["new", "inbound", "contacted", "no_reply", "replied", "interested", "pitched", "negotiating", "signed", "denied"];
+export const BRAND_STATUSES: EntityStatus[] = ["new", "inbound", "contacted", "no_reply", "replied", "interested", "negotiating", "signed", "denied"];
 export const statusesFor = (kind: "creator" | "brand") => (kind === "brand" ? BRAND_STATUSES : ENTITY_STATUSES);
 
 export const CAMPAIGN_STATUSES: CampaignStatus[] = ["negotiating", "active", "completed", "cancelled"];
@@ -642,7 +646,6 @@ export const STATUS_LABELS: Record<EntityStatus | CampaignStatus, string> = {
   contacted: "Contacted",
   replied: "Replied",
   interested: "Interested",
-  pitched: "Creators sent",
   negotiating: "Negotiating",
   roster: "Roster",
   signed: "Signed",

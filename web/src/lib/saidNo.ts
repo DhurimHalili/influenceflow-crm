@@ -32,6 +32,9 @@ export function latestReplies(events: EmailEvent[]) {
 
 export function noVerdict(record: Rec, last: EmailEvent | undefined): NoVerdict | null {
   if (!last || (last.reply_kind !== "no" && last.reply_kind !== "maybe_no")) return null;
+  // A brand's reply read person by person: "talk to Jane" / interest is no no at all, and one person's no
+  // only closes the brand once the brand is Denied (until then the brand page asks you).
+  if (last.entity_type === "brand" && (last.intent === "redirect" || last.intent === "interested" || (last.intent === "no_person" && record.pipeline_status !== "denied"))) return null;
   const level: NoLevel = last.reply_kind === "no" ? "no" : "maybe";
   const handSetAfter = record.status_source !== "gmail" && !!record.status_updated_at && new Date(record.status_updated_at).getTime() > new Date(last.at).getTime();
   return { level, event: last, settled: handSetAfter };

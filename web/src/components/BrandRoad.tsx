@@ -7,7 +7,6 @@ import { ArrowRight, CircleDashed, Clock3, HandCoins, Handshake, Inbox, Mail, Ma
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
-import { useMatch } from "../contexts/MatchContext";
 import { useToast } from "../contexts/ToastContext";
 import { BRAND_ROAD, BRAND_STAGE, brandRank, closedLabel, daysBetween, inDeal, journeys, stalled, type BrandJourney } from "../lib/brandStages";
 import { shared } from "../lib/shared";
@@ -21,8 +20,8 @@ export function useBrandJourneys() {
   return journeysOf(data.brands, data.activities);
 }
 
-const ICON: Record<string, LucideIcon> = { new: CircleDashed, contacted: Send, replied: Reply, interested: Sparkles, pitched: Users, negotiating: HandCoins, signed: Handshake };
-const SHORT: Record<string, string> = { new: "New", contacted: "Contacted", replied: "Replied", interested: "Interested", pitched: "Creators sent", negotiating: "Negotiating", signed: "Deal signed" };
+const ICON: Record<string, LucideIcon> = { new: CircleDashed, contacted: Send, replied: Reply, interested: Sparkles, negotiating: HandCoins, signed: Handshake };
+const SHORT: Record<string, string> = { new: "New", contacted: "Contacted", replied: "Replied", interested: "Interested", negotiating: "Negotiating", signed: "Deal signed" };
 
 /** The status filter values the strip sets beyond plain statuses. */
 export type RoadPick = EntityStatus | "all" | "lost" | "not_interested" | "stalled";
@@ -79,7 +78,6 @@ const spot = (s: EntityStatus) => (s === "inbound" || s === "no_reply" ? "contac
 export function BrandJourney({ brand }: { brand: Brand }) {
   const data = useData();
   const { toast } = useToast();
-  const match = useMatch();
   const j = useBrandJourneys().get(brand.id);
   if (!j) return null;
   const now = Date.now();
@@ -89,8 +87,6 @@ export function BrandJourney({ brand }: { brand: Brand }) {
   const hereRank = brandRank(here);
   const days = daysBetween(j.since, now);
   const late = stalled(status, j.since, now);
-  const pitched = match.pitches.filter((p) => p.brand_id === brand.id);
-  const pitchedNames = pitched.map((p) => data.creators.find((c) => c.id === p.creator_id)?.name).filter(Boolean) as string[];
   const campaign = data.campaigns.find((c) => c.brand_id === brand.id && !c.archived_at);
   const move = (to: EntityStatus, how = "") => {
     if (to === status) return;
@@ -108,9 +104,8 @@ export function BrandJourney({ brand }: { brand: Brand }) {
       case "new": return btn(<><Mail size={14} /> Write the first email</>, () => goTo("people"));
       case "inbound": return btn(<><Reply size={14} /> Answer them</>, () => goTo("people"));
       case "contacted": case "no_reply": return <>{btn(<><Send size={14} /> See who to follow up</>, () => goTo("people"))}{btn(<>They replied</>, () => move("replied", "they replied"), true)}</>;
-      case "replied": return <>{btn(<><Sparkles size={14} /> They're interested</>, () => move("interested", "interested — send them creators"))}{btn(<>Not interested</>, () => move("denied"), true)}</>;
-      case "interested": return <>{btn(<><Users size={14} /> Pick creators to send</>, () => goTo("match"))}{btn(<>I sent creators</>, () => move("pitched", "creators sent"), true)}</>;
-      case "pitched": return <>{btn(<><HandCoins size={14} /> They're talking price</>, () => move("negotiating", "talking price"))}{btn(<>Send more creators</>, () => goTo("match"), true)}</>;
+      case "replied": return <>{btn(<><Sparkles size={14} /> They're interested</>, () => move("interested", "interested"))}{btn(<>Not interested</>, () => move("denied"), true)}</>;
+      case "interested": return <>{btn(<><HandCoins size={14} /> They're talking price</>, () => move("negotiating", "talking price"))}{btn(<><Users size={14} /> Pick creators to show</>, () => goTo("match"), true)}</>;
       case "negotiating": return <>{btn(<><Handshake size={14} /> Deal signed</>, () => move("signed", "deal signed"))}<Link className="btn btn-sm btn-ghost" to={`/app/campaigns?new=1&brand=${brand.id}`}>Draft the campaign</Link></>;
       case "signed": return campaign ? <Link className="btn btn-sm btn-primary" to={`/app/campaigns?id=${campaign.id}`}><ArrowRight size={14} /> Open the campaign</Link> : <Link className="btn btn-sm btn-primary" to={`/app/campaigns?new=1&brand=${brand.id}`}><ArrowRight size={14} /> Start the campaign</Link>;
       case "denied": return <>{btn(<><RotateCcw size={14} /> Reopen{j.closed?.after && j.closed.after !== "new" ? ` at ${BRAND_LABELS[j.closed.after]}` : ""}</>, () => move(j.closed?.after && j.closed.after !== "new" ? j.closed.after : "contacted", "reopened"))}{brand.lost_at && btn(<>{brand.lost_reason ? `Why: ${lossReasonLabel(brand.lost_reason)}` : "Add why"}</>, () => data.reviewLoss("brand", brand.id), true)}</>;
@@ -139,7 +134,7 @@ export function BrandJourney({ brand }: { brand: Brand }) {
       })}
     </ol>
     <div className="bj-foot">
-      <div className="bj-next"><span>{closed ? "Ended" : "Next move"}</span><strong>{closed ? (j.closed?.kind === "lost" ? "A deal that fell through — worth another try later" : "They passed — the reach-back reminder brings them back") : BRAND_STAGE[status]?.next}</strong>{status === "pitched" && pitchedNames.length > 0 && <small className="bj-sent">Sent: {pitchedNames.slice(0, 4).join(", ")}{pitchedNames.length > 4 ? ` +${pitchedNames.length - 4}` : ""}</small>}</div>
+      <div className="bj-next"><span>{closed ? "Ended" : "Next move"}</span><strong>{closed ? (j.closed?.kind === "lost" ? "A deal that fell through — worth another try later" : "They passed — the reach-back reminder brings them back") : BRAND_STAGE[status]?.next}</strong></div>
       <div className="bj-actions">{next}{!closed && status !== "new" && <button type="button" className="bj-exit" onClick={() => move("denied", inDeal(status) ? "lost" : "not interested")}><ThumbsDown size={13} /> {inDeal(status) ? "Lost it" : "Not interested"}</button>}</div>
     </div>
   </section>;

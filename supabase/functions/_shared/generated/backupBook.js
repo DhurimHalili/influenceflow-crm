@@ -5,7 +5,6 @@ var STATUS_LABELS = {
 	contacted: "Contacted",
 	replied: "Replied",
 	interested: "Interested",
-	pitched: "Creators sent",
 	negotiating: "Negotiating",
 	roster: "Roster",
 	signed: "Signed",
@@ -376,7 +375,8 @@ function withAutopilot(sent, rows, events) {
 var STATUS_WORD = /(?:updated to|moved to) ([A-Za-z_ ]+?)(?:\s+—|$)/;
 /** The status an activity line records a move to ("X updated to negotiating", "Gmail: X moved to Negotiating — …"). */
 var STATUS_ALIAS = {
-	creators_sent: "pitched",
+	creators_sent: "interested",
+	pitched: "interested",
 	deal_signed: "signed",
 	not_interested: "denied",
 	lost: "denied"
@@ -1221,7 +1221,6 @@ var ENTITY = [
 	"No reply",
 	"Replied",
 	"Interested",
-	"Creators sent",
 	"Negotiating",
 	"Roster",
 	"Signed",
@@ -1499,7 +1498,7 @@ function crmWorkbookSheets(input) {
 			"StatusList",
 			"Statuses",
 			ENTITY,
-			11
+			10
 		],
 		[
 			"DealStatusList",
@@ -1938,7 +1937,7 @@ function crmWorkbookSheets(input) {
 				},
 				{
 					sqref: `${L("status")}2:${L("status")}${last}`,
-					formula: `OR(${S2}="Replied",${S2}="Interested",${S2}="Creators sent",${S2}="Negotiating")`,
+					formula: `OR(${S2}="Replied",${S2}="Interested",${S2}="Negotiating")`,
 					dxf: D.green
 				},
 				{
@@ -3394,7 +3393,7 @@ function crmWorkbookSheets(input) {
 			v: "Status",
 			s: S.label
 		}, {
-			v: "Roster / Signed dark green · Replied / Interested / Creators sent / Negotiating green · Contacted / No reply blue · Inbound purple · Denied red",
+			v: "Roster / Signed dark green · Replied / Interested / Negotiating green · Contacted / No reply blue · Inbound purple · Denied red",
 			s: S.wrap
 		}],
 		[],

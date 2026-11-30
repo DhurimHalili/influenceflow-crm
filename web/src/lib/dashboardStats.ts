@@ -110,7 +110,7 @@ const matches = (view: View, seg: Segment) => view === "all" || view === seg;
 
 const STATUS_WORD = /(?:updated to|moved to) ([A-Za-z_ ]+?)(?:\s+—|$)/;
 /** The status an activity line records a move to ("X updated to negotiating", "Gmail: X moved to Negotiating — …"). */
-const STATUS_ALIAS: Record<string, string> = { creators_sent: "pitched", deal_signed: "signed", not_interested: "denied", lost: "denied" };
+const STATUS_ALIAS: Record<string, string> = { creators_sent: "interested", pitched: "interested", deal_signed: "signed", not_interested: "denied", lost: "denied" };
 export const statusOfActivity = (text: string) => {
   const m = STATUS_WORD.exec(text);
   const s = m ? m[1].trim().toLowerCase().replace(/\s+/g, "_") : "";

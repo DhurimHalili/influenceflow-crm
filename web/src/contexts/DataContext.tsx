@@ -29,7 +29,7 @@ type DuplicateMatch = { type: "name" | "link" | "domain"; id: string; label: str
 // untouched lead (new/contacted) or a cold thread (no_reply) is NOT a loss —
 // only replied-or-beyond moving to denied counts. Campaigns count when
 // cancelled out of negotiating/active.
-const DEAL_STAGES = ["inbound", "replied", "interested", "pitched", "negotiating", "roster", "signed"];
+const DEAL_STAGES = ["inbound", "replied", "interested", "negotiating", "roster", "signed"];
 
 export interface LossItem {
   kind: "creator" | "brand" | "contact" | "campaign";

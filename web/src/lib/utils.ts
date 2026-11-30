@@ -284,7 +284,7 @@ export const mailtoUrl = (to: string, subject: string, body: string, cc = "") =>
 
 // Any status past "new" means first contact already happened — including
 // "inbound", where they reached out to you.
-export const OUTREACH_STAGES = ["inbound", "contacted", "replied", "interested", "pitched", "negotiating", "roster", "signed", "no_reply"];
+export const OUTREACH_STAGES = ["inbound", "contacted", "replied", "interested", "negotiating", "roster", "signed", "no_reply"];
 
 // Overall score for a record: weighted from the four ratings, falling back to
 // a legacy whole-star rating for rows imported before the breakdown existed.
@@ -312,7 +312,7 @@ export const unguard = (cell: string) => (/^'[=+\-@\t\r]/.test(cell) ? cell.slic
 const STATUS_WORDS: Record<string, string> = {
   new: "new", inbound: "inbound", incoming: "inbound", "inbound lead": "inbound", contacted: "contacted", "reach back": "contacted", reach_back: "contacted", replied: "replied",
   negotiating: "negotiating", roster: "roster", signed: "signed", denied: "denied", "no reply": "no_reply", no_reply: "no_reply",
-  interested: "interested", pitched: "pitched", "creators sent": "pitched", "deal signed": "signed", "not interested": "denied", lost: "denied",
+  interested: "interested", pitched: "interested", "creators sent": "interested", "deal signed": "signed", "not interested": "denied", lost: "denied",
   active: "active", completed: "completed", cancelled: "cancelled", canceled: "cancelled",
 };
 export const parseStatusCell = (value: string) => (value.trim() ? STATUS_WORDS[value.trim().toLowerCase()] || value.trim().toLowerCase() : "");

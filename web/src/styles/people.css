@@ -215,6 +215,7 @@
 .bpl.tone-due { --edge: var(--warning); }
 .bpl.tone-covered { --edge: var(--success); }
 .bpl.tone-new { --edge: color-mix(in srgb, var(--muted) 45%, transparent); }
+.bpl.tone-no { --edge: color-mix(in srgb, var(--danger) 70%, transparent); }
 .bpl.is-lead { border-color: color-mix(in srgb, var(--edge) 55%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--edge) 12%, transparent); }
 .bpl.kind-general, .bpl.kind-second { background: linear-gradient(180deg, var(--bg-soft), var(--surface-solid) 70%); }
 .bpl.kind-other { border-style: dashed; }
@@ -244,6 +245,24 @@
 .bpl-line { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.4; }
 .bpl-line i { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 999px; background: var(--edge); }
 .bpl-line.tone-covered, .bpl-line.tone-calm, .bpl-line.tone-new { color: var(--text-soft); font-weight: 550; }
+.bpl-line.tone-no { color: var(--text-soft); font-weight: 550; }
+.bpl-line.tone-no i { background: var(--danger); }
+/* Someone they pointed you to / their out-of-office stand-in, not saved yet. */
+.bpl-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--surface-solid)); }
+.bpl-suggest > svg { flex: none; color: var(--accent); }
+.bpl-suggest > span { display: grid; min-width: 0; flex: 1 1 200px; }
+.bpl-suggest .bpl-btn { margin-left: auto; }
+.bpl-suggest b { font-size: 12px; font-weight: 750; color: var(--text-soft); }
+.bpl-suggest small { font-size: 13px; color: var(--text); font-weight: 650; overflow-wrap: anywhere; }
+/* One person said no, others are open: you decide if the brand closes. */
+.bpp-decide { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line)); background: color-mix(in srgb, var(--danger) 6%, var(--surface-solid)); }
+.bpp-decide > svg { flex: none; color: var(--danger); }
+.bpp-decide > div { display: grid; gap: 2px; flex: 1 1 260px; min-width: 0; }
+.bpp-decide strong { font-size: 14px; }
+.bpp-decide small { color: var(--text-soft); font-size: 12.5px; line-height: 1.4; }
+.bpp-decide-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.bpl-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
+.bpl-btn.danger:hover { background: color-mix(in srgb, var(--danger) 8%, var(--surface-solid)); }
 
 .bpl-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--muted); }
 .bpl-stats b { color: var(--text); font-variant-numeric: tabular-nums; }

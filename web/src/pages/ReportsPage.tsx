@@ -40,8 +40,8 @@ const median = (values: number[]) => {
 };
 
 // How far a record got: 1 reached out · 2 replied · 3 negotiating · 4 won (roster / signed).
-// Brands have a step between Replied and Negotiating: Interested (and Creators sent) = 2.5.
-const RANK: Partial<Record<EntityStatus, number>> = { contacted: 1, no_reply: 1, inbound: 1, replied: 2, interested: 2.5, pitched: 2.5, negotiating: 3, roster: 4, signed: 4 };
+// Brands have a step between Replied and Negotiating: Interested = 2.5.
+const RANK: Partial<Record<EntityStatus, number>> = { contacted: 1, no_reply: 1, inbound: 1, replied: 2, interested: 2.5, negotiating: 3, roster: 4, signed: 4 };
 const rankFromText = (text: string) => {
   const m = text.match(/(?:updated to|moved to) (\w+)/i);
   return m ? RANK[m[1].toLowerCase() as EntityStatus] || 0 : 0;
@@ -137,7 +137,7 @@ export default function ReportsPage() {
     const funnel = [
       { key: "reached", label: "Reached out", value: cohort.length, icon: Send, now: "" },
       { key: "replied", label: "Replied", value: stage(2), icon: Reply, now: "" },
-      ...(who === "brand" ? [{ key: "interested", label: "Got interested", value: stage(2.5), icon: Sparkles, now: `${cohort.filter((p) => p.record.pipeline_status === "interested" || p.record.pipeline_status === "pitched").length} interested now` }] : []),
+      ...(who === "brand" ? [{ key: "interested", label: "Got interested", value: stage(2.5), icon: Sparkles, now: `${cohort.filter((p) => p.record.pipeline_status === "interested").length} interested now` }] : []),
       { key: "negotiating", label: "Got to negotiating", value: stage(3), icon: HandCoins, now: `${cohort.filter((p) => p.record.pipeline_status === "negotiating").length} negotiating now` },
       { key: "won", label: who === "creator" ? "Joined roster" : "Deal signed", value: joined.length, icon: Trophy, now: leftLater > 0 ? `${joined.length - leftLater} ${who === "creator" ? "on roster" : "signed"} now · ${leftLater} left later` : "" },
     ];

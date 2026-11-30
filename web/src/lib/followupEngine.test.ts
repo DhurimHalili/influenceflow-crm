@@ -315,6 +315,16 @@ console.log(fail ? `${fail} failed` : "all passed");
   // Brand rules are their own.
   const slow = rulesFrom({ gaps: [5, 5, 5] });
   check("brand rules: brands wait their own gaps", chaseList([], [brand], [], mail, rules, now, slow, [anna])[0].state.kind, "waiting");
+  // Ben says no for himself: only Ben is closed, Anna and the inbox are still chased (not "covered").
+  const benNo = brandLanes(brand, [anna, ben], [...mail, be("in", "2026-11-03T09:00:00", "ben@acme.com", "tb", { reply_kind: "no", intent: "no_person" })], [], rules, now);
+  check("person no: the inbox is still chased too", benNo[2].state.kind, "due");
+  check("person no: Ben is not chased", ["due", "waiting", "reply-needed"].includes(benNo[1].state.kind), false);
+  check("person no: Anna still due", benNo[0].state.kind, "due");
+  // Anna is away until January with a stand-in: no follow-up into her empty inbox.
+  const away = brandLanes(brand, [anna, ben], [...mail, be("in", "2026-11-02T10:01:00", "anna@acme.com", "ta", { reply_kind: "auto", intent: "away", intent_until: "2027-01-05", intent_to: "riikka@acme.com" })], [], rules, now);
+  const as = away[0].state as { kind: string; reason?: string; until?: string; by?: string };
+  check("away: Anna waits until she's back, with her stand-in", [as.kind, as.reason, as.until, as.by], ["idle", "away", "2027-01-05", "riikka@acme.com"]);
+  check("away: an out-of-office covers nobody", away[1].state.kind, "due");
 }
 
 if (fail) throw new Error(`${fail} failed`);
