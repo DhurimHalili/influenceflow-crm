@@ -1,6 +1,6 @@
 import { BestTimeCard } from "../components/Insights";
-import { BarChart3, BellOff, Clock3, HandCoins, Inbox, Mail, MailPlus, Reply, Send, Smile, Target, ThumbsDown, TrendingDown, Trophy, Users } from "lucide-react";
-import { useMemo } from "react";
+import { BarChart3, BellOff, Clock3, HandCoins, Inbox, Mail, MailPlus, Reply, Send, Smile, Sparkles, Target, ThumbsDown, TrendingDown, Trophy, Users } from "lucide-react";
+import { useMemo, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Metric, PageHeader, Tabs } from "../components/ui";
@@ -40,7 +40,8 @@ const median = (values: number[]) => {
 };
 
 // How far a record got: 1 reached out · 2 replied · 3 negotiating · 4 won (roster / signed).
-const RANK: Partial<Record<EntityStatus, number>> = { contacted: 1, no_reply: 1, inbound: 1, replied: 2, negotiating: 3, roster: 4, signed: 4 };
+// Brands have a step between Replied and Negotiating: Interested (and Creators sent) = 2.5.
+const RANK: Partial<Record<EntityStatus, number>> = { contacted: 1, no_reply: 1, inbound: 1, replied: 2, interested: 2.5, pitched: 2.5, negotiating: 3, roster: 4, signed: 4 };
 const rankFromText = (text: string) => {
   const m = text.match(/(?:updated to|moved to) (\w+)/i);
   return m ? RANK[m[1].toLowerCase() as EntityStatus] || 0 : 0;
@@ -106,7 +107,7 @@ export default function ReportsPage() {
       // A record you moved on by hand (they answered on WhatsApp, a call…) has
       // no logged reply to read: its stage says how it went.
       const lostNow = !!item.record.lost_at && item.record.pipeline_status === "denied";
-      const tone: "yes" | "no" | "neutral" | null = firstIn ? (firstIn.kind === "no" || declined(firstIn.detail) ? "no" : rank >= 3 || replyTone(firstIn.detail) === "yes" ? "yes" : "neutral") : rank >= 2 ? (lostNow ? "no" : rank >= 3 ? "yes" : "neutral") : null;
+      const tone: "yes" | "no" | "neutral" | null = firstIn ? (firstIn.kind === "no" || declined(firstIn.detail) ? "no" : rank >= 2.5 || replyTone(firstIn.detail) === "yes" ? "yes" : "neutral") : rank >= 2 ? (lostNow ? "no" : rank >= 2.5 ? "yes" : "neutral") : null;
       const threadsStarted = Array.from(new Set(touches.filter((t) => t.dir === "out" && t.source === "gmail" && t.threadId).map((t) => t.threadId!)));
       const replyThread = firstIn?.threadId || "";
       const replyInNewThread = !!replyThread && threadsStarted.length > 1 && replyThread !== threadsStarted[0];
@@ -136,8 +137,9 @@ export default function ReportsPage() {
     const funnel = [
       { key: "reached", label: "Reached out", value: cohort.length, icon: Send, now: "" },
       { key: "replied", label: "Replied", value: stage(2), icon: Reply, now: "" },
+      ...(who === "brand" ? [{ key: "interested", label: "Got interested", value: stage(2.5), icon: Sparkles, now: `${cohort.filter((p) => p.record.pipeline_status === "interested" || p.record.pipeline_status === "pitched").length} interested now` }] : []),
       { key: "negotiating", label: "Got to negotiating", value: stage(3), icon: HandCoins, now: `${cohort.filter((p) => p.record.pipeline_status === "negotiating").length} negotiating now` },
-      { key: "won", label: who === "creator" ? "Joined roster" : "Signed", value: joined.length, icon: Trophy, now: leftLater > 0 ? `${joined.length - leftLater} ${who === "creator" ? "on roster" : "signed"} now · ${leftLater} left later` : "" },
+      { key: "won", label: who === "creator" ? "Joined roster" : "Deal signed", value: joined.length, icon: Trophy, now: leftLater > 0 ? `${joined.length - leftLater} ${who === "creator" ? "on roster" : "signed"} now · ${leftLater} left later` : "" },
     ];
     const inboundSide = side(inbound);
     // How long the deals closed in this range took, from first contact.
@@ -260,9 +262,9 @@ export default function ReportsPage() {
         <div className="funnel-headline"><span className="funnel-big">{report.contacted ? `${conversion}%` : "—"}</span><div><strong>of the {who === "creator" ? "influencers" : "brands"} you reached out to {who === "creator" ? "made it to your roster" : "signed"}</strong><small>{report.contacted ? `${report.wonCount} of ${report.contacted} · first contact in this range` : "Reach out to someone and this fills in"}</small></div></div>
         <Tabs active={who} onChange={(v) => setWho(v as Who)} tabs={[{ value: "creator", label: "Influencers" }, { value: "brand", label: "Brands" }]} />
       </div>
-      <ol className="funnel-steps">{report.funnel.map((step, i) => { const prev = i ? report.funnel[i - 1].value : 0; return <li key={step.key} className={`fs-${step.key}`}>
+      <ol className="funnel-steps" style={{ "--steps": report.funnel.length } as CSSProperties}>{report.funnel.map((step, i) => { const prev = i ? report.funnel[i - 1].value : 0; return <li key={step.key} className={`fs-${step.key}`}>
         {i > 0 && <span className="fs-conv" aria-hidden="true">→</span>}
-        <div className="fs-card"><span className="fs-icon"><step.icon size={15} /></span><b>{step.value}</b><small>{step.label}</small>{i === 0 && <span className="fs-step">first contact in this range</span>}{i > 0 && step.key !== "won" && <span className="fs-step" title={`${step.value} of the ${prev} who ${report.funnel[i - 1].label.toLowerCase()}`}>{pct(step.value, prev)}% of {i === 1 ? "those reached" : "those who replied"}</span>}{step.key === "won" && <span className="fs-step">{who === "creator" ? "joined" : "signed"} in this range</span>}{step.now && step.value !== Number.parseInt(step.now, 10) && <em className="fs-now" title="Counts everyone who reached this stage, including those who went on or ended later">{step.now}</em>}<i className="fs-bar"><em style={{ width: `${top ? Math.min(100, Math.max(step.value ? 4 : 0, (step.value / top) * 100)) : 0}%` }} /></i></div>
+        <div className="fs-card"><span className="fs-icon"><step.icon size={15} /></span><b>{step.value}</b><small>{step.label}</small>{i === 0 && <span className="fs-step">first contact in this range</span>}{i > 0 && step.key !== "won" && <span className="fs-step" title={`${step.value} of the ${prev} who ${report.funnel[i - 1].label.toLowerCase()}`}>{pct(step.value, prev)}% of {({ reached: "those reached", replied: "those who replied", interested: "those interested" } as Record<string, string>)[report.funnel[i - 1].key] || "the step before"}</span>}{step.key === "won" && <span className="fs-step">{who === "creator" ? "joined" : "signed"} in this range</span>}{step.now && step.value !== Number.parseInt(step.now, 10) && <em className="fs-now" title="Counts everyone who reached this stage, including those who went on or ended later">{step.now}</em>}<i className="fs-bar"><em style={{ width: `${top ? Math.min(100, Math.max(step.value ? 4 : 0, (step.value / top) * 100)) : 0}%` }} /></i></div>
       </li>; })}</ol>
       <p className="funnel-note">{report.contacted ? <>Out of every <b>10</b> {who === "creator" ? "influencers" : "brands"} you contact, about <b>{Math.round((report.repliedCount / report.contacted) * 10)}</b> reply and <b>{Math.round((report.wonCount / report.contacted) * 100) / 10}</b> {who === "creator" ? "join your roster" : "sign"}.{report.closedCount ? <> It takes about <b>{report.closeDays} day{report.closeDays === 1 ? "" : "s"}</b> from first contact to {wonWord}.</> : null}</> : "Your funnel appears as soon as your first outreach is logged or synced from Gmail."}</p>
     </section>

@@ -41,7 +41,7 @@ export type WorkbookInput = {
   now?: Date;
 };
 
-const ENTITY = ["New", "Inbound", "Contacted", "No reply", "Replied", "Negotiating", "Roster", "Signed", "Denied"];
+const ENTITY = ["New", "Inbound", "Contacted", "No reply", "Replied", "Interested", "Creators sent", "Negotiating", "Roster", "Signed", "Denied"];
 const DEAL = ["Negotiating", "Active", "Completed", "Cancelled"];
 const PAY = ["Unpaid", "Invoiced", "Paid"];
 const PRIORITY = ["Urgent", "Follow up soon"];
@@ -167,7 +167,7 @@ export function crmWorkbookSheets(input: WorkbookInput): { sheets: XSheet[]; nam
   ];
   [["Goal", 4], ["WaitFirst", 5], ["WaitSecond", 6], ["WaitThird", 7], ["WaitLater", 8], ["ThreadCap", 9], ["ThreadWait", 10], ["WaitCount", 11], ["ThreadCount", 12]].forEach(([n, r]) => names.push({ name: n as string, ref: `Settings!$B$${r}` }));
   const lists: [string, string, string[], number][] = [
-    ["StatusList", "Statuses", ENTITY, 9], ["DealStatusList", "Deal statuses", DEAL, 4], ["PayList", "Payment", PAY, 3], ["PriorityList", "Priority", PRIORITY, 2],
+    ["StatusList", "Statuses", ENTITY, 11], ["DealStatusList", "Deal statuses", DEAL, 4], ["PayList", "Payment", PAY, 3], ["PriorityList", "Priority", PRIORITY, 2],
     ["DirList", "Direction", DIR, 2], ["KindList", "Kind", KIND, 6], ["ChannelList", "Channel", [...CHANNELS], 12], ["TypeList", "Type", TYPES, 2],
     ["MailboxList", "Mailboxes", mailboxes, Math.max(12, mailboxes.length + 6)], ["PlatformList", "Platforms", PLATFORMS, 16], ["WaitList", "Waiting", ["Scheduled"], 1], ["UnitList", "Days count as", ["Business days", "Every day"], 2],
   ];
@@ -273,7 +273,7 @@ export function crmWorkbookSheets(input: WorkbookInput): { sheets: XSheet[]; nam
         { sqref: `${L("step")}2:${L("step")}${last}`, formula: `${STEP}="Scheduled"`, dxf: D.blue },
         { sqref: `${L("step")}2:${L("step")}${last}`, formula: `${STEP}="Write first email"`, dxf: D.gray },
         { sqref: `${L("status")}2:${L("status")}${last}`, formula: `OR(${S2}="Roster",${S2}="Signed")`, dxf: D.strong },
-        { sqref: `${L("status")}2:${L("status")}${last}`, formula: `OR(${S2}="Replied",${S2}="Negotiating")`, dxf: D.green },
+        { sqref: `${L("status")}2:${L("status")}${last}`, formula: `OR(${S2}="Replied",${S2}="Interested",${S2}="Creators sent",${S2}="Negotiating")`, dxf: D.green },
         { sqref: `${L("status")}2:${L("status")}${last}`, formula: `${S2}="Denied"`, dxf: D.red },
         { sqref: `${L("status")}2:${L("status")}${last}`, formula: `OR(${S2}="Contacted",${S2}="No reply")`, dxf: D.blue },
         { sqref: `${L("status")}2:${L("status")}${last}`, formula: `${S2}="Inbound"`, dxf: D.purple },
@@ -537,7 +537,7 @@ export function crmWorkbookSheets(input: WorkbookInput): { sheets: XSheet[]; nam
     [],
     [{ v: "Colours", s: S.section }, { v: "", s: S.section }],
     [{ v: "Follow up now", s: S.label }, { v: "amber · Reply needed red · Start new thread purple · Scheduled blue · Write first email gray", s: S.wrap }],
-    [{ v: "Status", s: S.label }, { v: "Roster / Signed dark green · Replied / Negotiating green · Contacted / No reply blue · Inbound purple · Denied red", s: S.wrap }],
+    [{ v: "Status", s: S.label }, { v: "Roster / Signed dark green · Replied / Interested / Creators sent / Negotiating green · Contacted / No reply blue · Inbound purple · Denied red", s: S.wrap }],
     [],
     [{ v: "Works in Excel (2019 / 2021 / 365, Windows, Mac, web), Google Sheets and LibreOffice. In Google Sheets: File → Import → Upload, or open it from Drive.", s: S.note }],
   ];

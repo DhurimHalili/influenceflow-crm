@@ -1,6 +1,6 @@
 import { Check, Plus, Search, X } from "lucide-react";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { STATUS_LABELS, type Brand } from "../types";
+import { labelOf, type Brand } from "../types";
 import { Avatar } from "./ui";
 
 // Type-ahead brand field for long brand lists: typing filters by name or website (the
@@ -97,7 +97,7 @@ export function BrandPicker({ brands, value, onChange, taken, suggested, onCreat
 
   if (chosen && !open) return <div className="bp-chosen">
     <Avatar name={chosen.name} path={chosen.avatar_path} size="sm" />
-    <span><strong>{chosen.name}</strong><small>{[site(chosen), STATUS_LABELS[chosen.pipeline_status]].filter(Boolean).join(" · ")}</small></span>
+    <span><strong>{chosen.name}</strong><small>{[site(chosen), labelOf(chosen.pipeline_status, noun === "brand" ? "brand" : "creator")].filter(Boolean).join(" · ")}</small></span>
     <button type="button" className="link-btn" onClick={() => { onChange(""); setOpen(true); window.setTimeout(() => inputRef.current?.focus(), 0); }}>Change</button>
   </div>;
 
@@ -136,7 +136,7 @@ export function BrandPicker({ brands, value, onChange, taken, suggested, onCreat
             className={`${i === active ? "active" : ""}${isTaken ? " taken" : ""}`}
             onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => !isTaken && setActive(i)} onClick={() => choose(i)}>
             <Avatar name={b.name} path={b.avatar_path} size="sm" />
-            <span className="bp-name"><strong>{mark(b.name)}</strong><small>{[site(b), STATUS_LABELS[b.pipeline_status]].filter(Boolean).join(" · ")}</small></span>
+            <span className="bp-name"><strong>{mark(b.name)}</strong><small>{[site(b), labelOf(b.pipeline_status, noun === "brand" ? "brand" : "creator")].filter(Boolean).join(" · ")}</small></span>
             {isTaken ? <span className="bp-taken"><Check size={12} /> Linked</span> : i === active && query ? <kbd>Enter</kbd> : null}
           </li>
         </Fragment>;

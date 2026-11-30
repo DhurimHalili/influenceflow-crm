@@ -4,7 +4,7 @@ import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttribut
 import { cn } from "../utils/cn";
 import { initials } from "../lib/utils";
 import { useAvatarUrl } from "../lib/avatars";
-import { STATUS_LABELS, type CampaignStatus, type EntityStatus } from "../types";
+import { BRAND_LABELS, STATUS_LABELS, type CampaignStatus, type EntityStatus } from "../types";
 import { LOGO } from "../lib/logoArt";
 
 // The InfluenceFlow mark: a forward-leaning "F" whose top arm is a wave (the
@@ -131,8 +131,10 @@ export function Modal({ open, onClose, title, description, children, wide = fals
   );
 }
 
-export function StatusBadge({ status }: { status: EntityStatus | CampaignStatus }) {
-  return <span className={cn("status-badge", `status-${status}`)}><i />{STATUS_LABELS[status]}</span>;
+/** `kind="brand"` speaks a brand's words ("Deal signed", "Not interested"); `lost` = closed after they were interested. */
+export function StatusBadge({ status, kind, lost }: { status: EntityStatus | CampaignStatus; kind?: "creator" | "brand"; lost?: boolean }) {
+  const label = kind === "brand" && status in BRAND_LABELS ? (status === "denied" && lost ? "Lost" : BRAND_LABELS[status as EntityStatus]) : STATUS_LABELS[status];
+  return <span className={cn("status-badge", `status-${status}`, lost && "status-lost")}><i />{label}</span>;
 }
 
 export function Avatar({ name, size = "md", path }: { name: string; size?: "sm" | "md" | "lg" | "xl"; path?: string }) {

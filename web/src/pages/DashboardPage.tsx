@@ -48,7 +48,7 @@ function FirstWins() {
   });
   const creators = data.creators.filter((c) => !c.archived_at);
   const reached = [...creators, ...data.brands.filter((b) => !b.archived_at)].filter((r) => r.date_contacted || !["new"].includes(r.pipeline_status)).length;
-  const replied = [...creators, ...data.brands].some((r) => ["replied", "negotiating", "roster", "signed"].includes(r.pipeline_status) || !!r.lost_at);
+  const replied = [...creators, ...data.brands].some((r) => ["replied", "interested", "pitched", "negotiating", "roster", "signed"].includes(r.pipeline_status) || !!r.lost_at);
   const steps = [
     { done: creators.length > 0, label: "Add your first influencer", hint: "Paste a channel link — or import a CSV", to: "/app/influencers?new=1" },
     { done: gmail.connected, label: "Connect Gmail", hint: "Statuses and follow-ups update by themselves", to: "/app/settings#gmail" },

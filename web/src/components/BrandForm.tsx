@@ -4,7 +4,7 @@ import { useData } from "../contexts/DataContext";
 import { AGES, budgetLabel, BUDGET_PRESETS, emptyBrief, EXCLUSIVITY, FORMATS, GENDERS, GOALS, normalizeBrief, PAYMENT_TERMS, PERIODS, TIERS, USAGE_RIGHTS } from "../lib/brandBrief";
 import { extractFromText, SOCIAL_META, SOCIAL_ORDER } from "../lib/socials";
 import { cleanWebsite, currencySymbol, dueLabel, isValidEmail, isValidUrl, OUTREACH_STAGES, today } from "../lib/utils";
-import { ENTITY_STATUSES, STATUS_LABELS, type Brand, type BrandBrief, type BudgetPeriod, type CreatorTier, type EntityStatus, type Priority, type SocialPlatform } from "../types";
+import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandBrief, type BudgetPeriod, type CreatorTier, type EntityStatus, type Priority, type SocialPlatform } from "../types";
 import { appendSocials, ChipGroup, Fold, rowsToSocials, SecondaryEmailField, secondaryEmailError, socialRowError, SocialsEditor, socialsToRows, TagInput, useFolds, type SocialDraft } from "./FormKit";
 import { SocialGlyph } from "./SocialIcon";
 import { Input, Select, Textarea } from "./ui";
@@ -125,7 +125,7 @@ export function BrandFields({ draft, setDraft, mode, focus }: Props) {
   const lookingBits = [listSummary(brief.niches, 2), brief.platforms.length ? listSummary(brief.platforms.map((p) => SOCIAL_META[p].label), 2) : "", tierLabels.length ? tierLabels.join("/") : "", brief.formats.length ? `${brief.formats.length} format${brief.formats.length === 1 ? "" : "s"}` : ""].filter(Boolean);
   const budgetBits = [budgetLabel(brief), brief.payment_terms, brief.usage_rights, brief.exclusivity && brief.exclusivity !== "None" ? `Exclusive ${brief.exclusivity}` : "", brief.gifting ? "Gifting OK" : ""].filter(Boolean);
   const audienceBits = [listSummary(brief.goals, 2), listSummary(brief.markets, 2), brief.ages.length ? brief.ages.join(", ") : "", brief.gender && brief.gender !== "any" ? GENDERS.find((g) => g.value === brief.gender)?.label || "" : ""].filter(Boolean);
-  const pipeBits = [STATUS_LABELS[draft.pipeline_status], draft.priority !== "none" ? (draft.priority === "urgent" ? "Urgent" : "Follow up soon") : "", draft.next_action, draft.next_action_date ? dueLabel(draft.next_action_date) : ""].filter(Boolean);
+  const pipeBits = [BRAND_LABELS[draft.pipeline_status], draft.priority !== "none" ? (draft.priority === "urgent" ? "Urgent" : "Follow up soon") : "", draft.next_action, draft.next_action_date ? dueLabel(draft.next_action_date) : ""].filter(Boolean);
   const budgetError = brief.budget_min > 0 && brief.budget_max > 0 && brief.budget_min > brief.budget_max;
   const activePreset = BUDGET_PRESETS.find((p) => p.min === brief.budget_min && p.max === brief.budget_max)?.label;
 
@@ -200,7 +200,7 @@ export function BrandFields({ draft, setDraft, mode, focus }: Props) {
 
     <Fold id="pipeline" icon={<Megaphone size={14} />} title="Pipeline & next step" open={open.includes("pipeline")} onToggle={toggle} filled={draft.pipeline_status !== "new" || draft.priority !== "none" || !!draft.next_action || !!draft.next_action_date} summary={pipeBits.join(" · ")}>
       <div className="form-grid">
-        <Select label="Pipeline status" value={draft.pipeline_status} onChange={(event) => setDraft(withStatus(draft, event.target.value as EntityStatus))}>{ENTITY_STATUSES.map((item) => <option key={item} value={item}>{STATUS_LABELS[item]}</option>)}</Select>
+        <Select label="Pipeline status" value={draft.pipeline_status} onChange={(event) => setDraft(withStatus(draft, event.target.value as EntityStatus))}>{BRAND_STATUSES.map((item) => <option key={item} value={item}>{BRAND_LABELS[item]}</option>)}</Select>
         {OUTREACH_STAGES.includes(draft.pipeline_status) ? <Input label={draft.pipeline_status === "inbound" ? "They reached out on" : "Date contacted"} type="date" value={draft.date_contacted} max={today()} onChange={(event) => setDraft({ ...draft, date_contacted: event.target.value })} hint={draft.pipeline_status === "inbound" ? "The day their message came in — defaults to today." : "Defaults to today — change it if you reached out earlier."} /> : <div className="field-wrap contact-date-note"><span className="field-label">Date contacted</span><p>Set automatically the moment you move them to Contacted.</p></div>}
         <Select label="Priority" value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value as Priority })}><option value="none">No priority</option><option value="soon">Follow up soon</option><option value="urgent">Urgent</option></Select>
         <Input label="Action due" type="date" value={draft.next_action_date} onChange={(event) => setDraft({ ...draft, next_action_date: event.target.value })} />

@@ -8,7 +8,7 @@ import { decodeEntities, isWarmup } from "../_shared/leadScanner.ts";
 import { bounceOf } from "../_shared/bounce.ts";
 import { fillReply, templateFor } from "../../../web/src/lib/replyTemplate.ts";
 import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, replyRaw, replyRecipients, replySubject, threadUrl, type Msg, type SendAs } from "../_shared/replyDraft.ts";
-import { classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
+import { brandInterest, classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
 import { answerKind, pairFit, questionKind } from "../../../web/src/lib/followupPairing.ts";
 import { canFollow, cancelOnReply, doneWithToday, fillFor, flushOne, insertQueue, loadWorld, mailboxDays, planFor, poolOf, prepareOne, rowsOf, tick, type Kit, type PlanRow, type Row as AutoRow } from "./autopilot.ts";
 import { brandPoolOf, brandQueued, loadBrandWorld, splitLane } from "./brandAutopilot.ts";
@@ -291,7 +291,7 @@ function eventsFor(meta: Meta, userId: string, book: Map<string, Entity[]>, own:
   const push = (entity: Entity, email: string, fromOther: boolean) => {
     if (seen.has(entity.id)) return;
     seen.add(entity.id);
-    const reply_kind: IncomingKind = out ? "" : classifyIncoming({ headers: headersOf(meta), subject, text: snippet, fromOther, from: email });
+    const reply_kind: IncomingKind = out ? "" : classifyIncoming({ headers: headersOf(meta), subject, text: snippet, fromOther, from: email, brand: entity.type === "brand" });
     rows.push({ user_id: userId, gmail_id: meta.id, thread_id: meta.threadId || "", direction: out ? "out" : "in", entity_type: entity.type, entity_id: entity.id, counterpart: email, subject, snippet, at, mailbox, message_key: messageKey(meta), scheduled, reply_kind, in_reply_to: replyToKey(meta), kind_v: READER_VERSION });
   };
   for (const email of counterparts) for (const entity of narrow(book.get(email) || [], meta, threads)) push(entity, email, false);
@@ -453,9 +453,16 @@ const NEXT: Record<string, { out?: string; in?: string }> = {
   no_reply: { in: "replied" },
   inbound: { out: "replied" },
 };
-const LABEL: Record<string, string> = { contacted: "Contacted", inbound: "Inbound", replied: "Replied", denied: "Denied" };
+const LABEL: Record<string, string> = { contacted: "Contacted", inbound: "Inbound", replied: "Replied", interested: "Interested", denied: "Denied" };
 /** Stages a clear "no" from them closes. Negotiating / Roster / Signed are yours to decide. */
 const DENIABLE = new Set(["contacted", "no_reply", "replied", "inbound"]);
+/**
+ * Brands (owner, Nov 30 2026): a clear no also closes a brand that was Interested or had creators sent —
+ * that's a deal lost. A brand reply that asks for more (`brandInterest`) moves an early brand to Interested.
+ */
+const BRAND_DENIABLE = new Set([...DENIABLE, "interested", "pitched"]);
+const BRAND_EARLY = new Set(["contacted", "no_reply", "replied", "inbound"]);
+const deniable = (kind: "creator" | "brand", status: string) => (kind === "brand" ? BRAND_DENIABLE : DENIABLE).has(status);
 /** A new email this long after you marked them Denied reopens the conversation. */
 const REOPEN_AFTER_MS = 14 * 86400000;
 
@@ -501,9 +508,12 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
         const reopen = status === "denied" && ev.direction === "out" && !ev.scheduled && t - sinceT >= REOPEN_AFTER_MS ? "contacted" : "";
         // They clearly said no → Denied. A Denied that Gmail set from their "no"
         // goes back to Replied when they write again without saying no.
-        const saidNo = ev.direction === "in" && ev.reply_kind === "no" && DENIABLE.has(status) ? "denied" : "";
-        const unsaid = !saidNo && status === "denied" && (byGmail || at) && ev.direction === "in" && ev.reply_kind !== "no" && ev.reply_kind !== "maybe_no" ? "replied" : "";
-        const next = reopen || saidNo || unsaid || NEXT[status]?.[ev.direction as "out" | "in"];
+        const saidNo = ev.direction === "in" && ev.reply_kind === "no" && deniable(record.kind, status) ? "denied" : "";
+        // A brand asking for more ("send over some creators", "let's set up a call") is Interested.
+        const keen = record.kind === "brand" && ev.direction === "in" && !ev.reply_kind && brandInterest(`${ev.snippet || ""}`);
+        const unsaid = !saidNo && status === "denied" && (byGmail || at) && ev.direction === "in" && ev.reply_kind !== "no" && ev.reply_kind !== "maybe_no" ? (keen ? "interested" : "replied") : "";
+        const interest = !saidNo && !unsaid && keen && BRAND_EARLY.has(status) ? "interested" : "";
+        const next = reopen || saidNo || unsaid || interest || NEXT[status]?.[ev.direction as "out" | "in"];
         if (next && next !== status) {
           status = next;
           sinceT = t;
@@ -511,7 +521,7 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
           at = ev.at > nowIso ? nowIso : ev.at;
           const via = ev.mailbox ? ` (${ev.mailbox})` : "";
           const subj = `“${ev.subject || "(no subject)"}”${via}`;
-          why = reopen ? `you emailed again after they passed — ${subj}` : saidNo ? `they said no in ${subj}` : unsaid ? `they wrote again — ${subj}` : ev.direction === "out" ? `you emailed ${subj}` : `they emailed ${subj}`;
+          why = reopen ? `you emailed again after they passed — ${subj}` : saidNo ? `they said no in ${subj}` : interest ? `they asked for more in ${subj}` : unsaid ? `they wrote again — ${subj}` : ev.direction === "out" ? `you emailed ${subj}` : `they emailed ${subj}`;
         }
       }
       if (!at || status === record.pipeline_status) continue;
@@ -539,7 +549,7 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
 type KindChange = { entityId: string; at: string; from: string; to: string };
 
 async function rereadReplies(admin: Admin, userId: string) {
-  const { data, error } = await admin.from("email_events").select("id, entity_id, counterpart, subject, snippet, reply_kind, at, reply_ai_at").eq("user_id", userId).eq("direction", "in").lt("kind_v", READER_VERSION).limit(400);
+  const { data, error } = await admin.from("email_events").select("id, entity_id, entity_type, counterpart, subject, snippet, reply_kind, at, reply_ai_at").eq("user_id", userId).eq("direction", "in").lt("kind_v", READER_VERSION).limit(400);
   if (error || !data?.length) return 0;
   const groups = new Map<string, string[]>();
   const changes: KindChange[] = [];
@@ -548,8 +558,10 @@ async function rereadReplies(admin: Admin, userId: string) {
     // An emoji reaction is never a reply, whatever it was read as before.
     if (kind !== "reaction" && isReaction(r.snippet || "")) { changes.push({ entityId: r.entity_id, at: r.at, from: kind, to: "reaction" }); kind = "reaction"; }
     // Header-based 'auto', management declines, your 'ok' and an AI verdict stay as they are.
-    else if (["", "no", "maybe_no", "team"].includes(kind) && !r.reply_ai_at) {
-      const next = classifyIncoming({ subject: r.subject || "", text: r.snippet || "", fromOther: kind === "team", from: r.counterpart || "" });
+    // A brand's team ("team" / "managed_no") is the brand itself: read those again as the brand's own words.
+    else if ((["", "no", "maybe_no", "team"].includes(kind) || (r.entity_type === "brand" && kind === "managed_no")) && !r.reply_ai_at) {
+      const brand = r.entity_type === "brand";
+      const next = classifyIncoming({ subject: r.subject || "", text: r.snippet || "", fromOther: !brand && kind === "team", from: r.counterpart || "", brand });
       if (next !== kind) { changes.push({ entityId: r.entity_id, at: r.at, from: kind, to: next }); kind = next; }
     }
     groups.set(kind, [...(groups.get(kind) || []), r.id]);
@@ -581,7 +593,7 @@ async function aiReadReplies(admin: Admin, userId: string, token: string, mailbo
     admin.from("creators").select("id, name, pipeline_status, status_source, lost_reason").eq("user_id", userId).in("id", ids),
     admin.from("brands").select("id, name, pipeline_status, status_source, lost_reason").eq("user_id", userId).in("id", ids),
   ]);
-  const recs = new Map([...(creators || []), ...(brands || [])].map((r) => [r.id, r]));
+  const recs = new Map([...(creators || []).map((r) => ({ ...r, kind: "creator" as const })), ...(brands || []).map((r) => ({ ...r, kind: "brand" as const }))].map((r) => [r.id, r]));
   const now = new Date().toISOString();
   const seen = new Set<string>();
   const skip: string[] = [];
@@ -589,7 +601,7 @@ async function aiReadReplies(admin: Admin, userId: string, token: string, mailbo
   for (const ev of data) {
     const rec = recs.get(ev.entity_id);
     // Only the latest reply per person, and only where the answer can move or undo something.
-    const live = rec && (DENIABLE.has(rec.pipeline_status) || (rec.pipeline_status === "denied" && rec.status_source === "gmail" && rec.lost_reason === SAID_NO));
+    const live = rec && (deniable(rec.kind, rec.pipeline_status) || (rec.pipeline_status === "denied" && rec.status_source === "gmail" && rec.lost_reason === SAID_NO));
     if (!live || seen.has(ev.entity_id)) { skip.push(ev.id); continue; }
     seen.add(ev.entity_id);
     if (budget.ai <= 0 || Date.now() > deadline - 6_000) break;
@@ -605,7 +617,9 @@ async function aiReadReplies(admin: Admin, userId: string, token: string, mailbo
     }
     budget.ai--;
     const rule = String(ev.reply_kind || "") as IncomingKind;
-    const next = mergeReading(rule, reading);
+    const merged = mergeReading(rule, reading);
+    // A brand has no "team" apart from itself: its colleague's words are the brand's (an autoresponder's stay managed).
+    const next: IncomingKind = rec!.kind !== "brand" ? merged : merged === "team" ? "" : merged === "managed_no" && reading?.writer !== "automatic" ? "no" : merged;
     await admin.from("email_events").update({ reply_kind: next, reply_ai_at: now }).eq("user_id", userId).eq("id", ev.id).lt("kind_v", 32767);
     if (next !== rule) changes.push({ entityId: ev.entity_id, at: ev.at, from: rule, to: next });
   }
@@ -639,7 +653,7 @@ async function afterKindChange(admin: Admin, userId: string, changes: KindChange
     const lastIn = events.filter((e) => e.direction === "in" && !notAReply(e.reply_kind)).sort((a, b) => b.at.localeCompare(a.at))[0];
     const newNo = mine.filter((c) => c.to === "no" && c.from !== "no").sort((a, b) => b.at.localeCompare(a.at))[0];
     const gone = mine.filter((c) => c.from === "no" && c.to !== "no").sort((a, b) => a.at.localeCompare(b.at))[0];
-    if (newNo && lastIn && lastIn.at === newNo.at && DENIABLE.has(rec.pipeline_status)) {
+    if (newNo && lastIn && lastIn.at === newNo.at && deniable(rec.kind, rec.pipeline_status)) {
       since.set(rec.id, new Date(newNo.at).getTime() - 1);
     } else if (gone && rec.pipeline_status === "denied" && rec.status_source === "gmail" && rec.lost_reason === SAID_NO && !events.some((e) => e.direction === "in" && e.reply_kind === "no")) {
       const at = new Date(new Date(gone.at).getTime() - 1).toISOString();

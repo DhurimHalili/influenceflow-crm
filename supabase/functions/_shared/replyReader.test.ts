@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/replyReader.test.ts
-import { classifyIncoming, declineLevel, isAck, isReaction, mergeReading, myReplyIntent, notAReply, quotedOwnDate, referralOf, replyTone, stripQuoted } from "./replyReader.ts";
+import { brandInterest, classifyIncoming, declineLevel, isAck, isReaction, mergeReading, myReplyIntent, notAReply, quotedOwnDate, referralOf, replyTone, stripQuoted } from "./replyReader.ts";
 
 let fail = 0;
 const check = (name: string, got: unknown, want: unknown) => {
@@ -126,6 +126,21 @@ check("not an ack: news", isAck("Thanks, I'll send the draft on Friday."), false
 check("not an ack: real: agreement with a question", isAck("Hi Dhurim, I think $3500 is a reasonable offer for our first collaboration, so I'm open to moving forward at that rate. Could you let me know which brand this campaign is for"), false);
 check("not an ack: no ack words", isAck("Deniel"), false);
 check("not an ack: empty", isAck(""), false);
+
+// Brands (owner, Nov 30 2026): their partnerships@ inbox and colleagues ARE the brand.
+check("brand partnerships@ no = a real no", classifyIncoming({ brand: true, from: "partnerships@acme.com", text: "Thanks for reaching out, but we're not interested at this time." }), "no");
+check("brand colleague in thread = a normal reply", classifyIncoming({ brand: true, fromOther: true, from: "anna@acme.com", text: "Hi, looping in, happy to chat." }), "");
+check("same partnerships@ no for a creator stays managed", classifyIncoming({ from: "partnerships@creator.com", text: "Thanks for reaching out, but we're not interested at this time." }), "managed_no");
+check("interest: send options", brandInterest("Hi! This sounds interesting. Could you send over some options for creators in gaming?"), true);
+check("interest: which creators?", brandInterest("Which creators do you have in the DACH region?"), true);
+check("interest: rates", brandInterest("What are their rates for a 60s integration?"), true);
+check("interest: call", brandInterest("Happy to hop on. Let's set up a call next week."), true);
+check("interest: we'd be interested", brandInterest("We'd be interested in a test campaign in Q1."), true);
+check("not interest: no", brandInterest("We're not interested, thanks."), false);
+check("not interest: maybe later", brandInterest("Maybe later, we're fully booked this quarter."), false);
+check("not interest: on file", brandInterest("Thanks, we'll keep you on file and reach out if something comes up."), false);
+check("not interest: thanks only", brandInterest("Thanks, got it!"), false);
+check("not interest: if we", brandInterest("If we are interested we will let you know."), false);
 
 console.log(fail ? `${fail} failed` : "all passed");
 if (typeof process !== "undefined") process.exit(fail ? 1 : 0);
