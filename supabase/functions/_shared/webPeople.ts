@@ -11,7 +11,7 @@
 // A person is kept only when the result says they work at THIS company now.
 
 import { cred } from "./keyring.ts";
-import { geminiModelFor, noteSpend, spendGate } from "./aiSpend.ts";
+import { braveOk, geminiModelFor, noteBrave, noteSpend, spendGate } from "./aiSpend.ts";
 
 export type WebPerson = { name: string; title: string; location: string; linkedin: string; via: "brave" | "gemini"; evidence: string };
 export type WebAnswer = { ok: true; list: WebPerson[]; queries: number } | { ok: false; why: "no_key" | "quota" | "bad_key" | "none" | "error" | "budget" };
@@ -74,6 +74,9 @@ export async function bravePeople(company: string, domain: string, titles: strin
   const out = new Map<string, WebPerson>();
   let asked = 0;
   for (const q of queries) {
+    // Never past the free monthly credit: nothing is ever billed.
+    if (!(await braveOk(1))) return out.size ? { ok: true, list: [...out.values()], queries: asked } : { ok: false, why: "quota" };
+    await noteBrave(1);
     const res = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=20&safesearch=moderate`, { headers: { Accept: "application/json", "X-Subscription-Token": key }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
     if (!res) return out.size ? { ok: true, list: [...out.values()], queries: asked } : { ok: false, why: "error" };
     asked++;
@@ -112,7 +115,7 @@ async function realUrls(uris: string[]): Promise<Set<string>> {
 export async function geminiPeople(company: string, domain: string, titles: string[]): Promise<WebAnswer> {
   const keys = geminiKeys();
   if (!keys.length) return { ok: false, why: "no_key" };
-  if (!(await spendGate("people")).ok) return { ok: false, why: "budget" };
+  if (!(await spendGate("people", { search: true })).ok) return { ok: false, why: "budget" };
   const model = geminiModelFor("people");
   const prompt = `Search Google for people who CURRENTLY work at the company "${clip(company, 80)}" (website ${domain}) in roles like: ${titles.slice(0, 8).map((t) => clip(t, 60)).join(", ")} — or close to them (e.g. "Marketing" includes Head of Marketing, CMO, Brand Marketing Manager).
 Search public LinkedIn profiles, e.g.: site:linkedin.com/in "${clip(company, 80)}" "head of marketing". Prefer decision makers (heads, directors, VPs, managers of influencer / partnership / brand / marketing work).
@@ -155,4 +158,25 @@ Answer ONLY with JSON: {"people":[{"name":"","title":"","location":"","linkedin_
     return out.size ? { ok: true, list: [...out.values()], queries } : { ok: false, why: "none" };
   }
   return { ok: false, why: "quota" };
+}
+
+const NOT_A_SITE = /(^|\.)(wikipedia\.org|amazon\.[a-z.]+|ebay\.[a-z.]+|youtube\.com|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com|linkedin\.com|reddit\.com|crunchbase\.com|bloomberg\.com|trustpilot\.com|google\.[a-z.]+|apple\.com|play\.google\.com|pinterest\.com|medium\.com)$/i;
+/**
+ * A brand's own website from one Brave search ("<name> official site"), free inside the monthly credit. Only
+ * candidate domains come back (no store, wiki or social page) — the caller still checks the domain fits the
+ * name and the page calls itself that, exactly like any other search.
+ */
+export async function braveSite(name: string, key = cred("BRAVE_API_KEY")): Promise<string[]> {
+  if (!key || !(await braveOk(1))) return [];
+  await noteBrave(1);
+  const q = `"${name.replace(/"/g, "").slice(0, 80)}" official site`;
+  const res = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=8&safesearch=moderate`, { headers: { Accept: "application/json", "X-Subscription-Token": key }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  if (!res?.ok) return [];
+  const body = await res.json().catch(() => null) as { web?: { results?: { url?: string }[] } } | null;
+  const out: string[] = [];
+  for (const r of body?.web?.results || []) {
+    const host = String(r.url || "").replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0].toLowerCase();
+    if (host && /\.[a-z]{2,}$/.test(host) && !NOT_A_SITE.test(host) && !out.includes(host)) out.push(host);
+  }
+  return out.slice(0, 4);
 }

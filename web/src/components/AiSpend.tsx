@@ -14,7 +14,7 @@ import { Button } from "./ui";
 
 type TaskRow = { month: number; today: number; calls: number };
 type Report = {
-  cfg: { paid: boolean; monthly: number }; month: number; today: number; searches: number; freeSearches: number;
+  cfg: { paid: boolean; monthly: number }; month: number; today: number; searches: number; freeSearches: number; searchStop?: number; brave?: number; braveCap?: number;
   ceiling: number; days: number; elapsed: number; projected: number; byDay: Record<string, number>;
   tasks: Record<string, TaskRow>;
   models: Record<string, { model: string; label: string; priority: "high" | "low"; price: { in: number; out: number } }>;
@@ -97,7 +97,8 @@ export function AiSpendSettings() {
               </div>
               <ul className="aisp-facts">
                 {cfg.paid && <li><span>Today's ceiling</span><b>{usd(report.ceiling)}</b><small>what's left ÷ days left × 2</small></li>}
-                <li><Search size={12} aria-hidden="true" /><span>Google searches</span><b>{report.searches.toLocaleString("en-US")}</b><small>of {report.freeSearches.toLocaleString("en-US")} free this month</small></li>
+                <li><Search size={12} aria-hidden="true" /><span>Google searches</span><b>{report.searches.toLocaleString("en-US")}</b><small>stops at {(report.searchStop ?? report.freeSearches).toLocaleString("en-US")} — the free {report.freeSearches.toLocaleString("en-US")} are never passed</small></li>
+                {report.braveCap ? <li><Search size={12} aria-hidden="true" /><span>Brave searches</span><b>{(report.brave || 0).toLocaleString("en-US")}</b><small>stops at {report.braveCap.toLocaleString("en-US")} — inside Brave's free monthly credit</small></li> : null}
                 <li><span>Status</span><b>{!cfg.paid ? "Free tier" : report.blocked.high ? "Paused till tomorrow" : report.blocked.low ? "Background paused" : "Running"}</b><small>{!cfg.paid ? "Google's own daily limits apply" : report.blocked.high ? "the free AIs take over meanwhile" : report.blocked.low ? "what you do by hand still runs" : "inside today's ceiling"}</small></li>
               </ul>
             </div>
@@ -111,7 +112,7 @@ export function AiSpendSettings() {
                 <span role="cell" className="aisp-num"><b>{usd(t.month)}</b>{t.today > 0 && <small>{usd(t.today)} today</small>}</span>
               </div>)}
             </div>
-            <p className="aisp-note">Money and files (prices in an email, media kits) use the smarter Flash model; sorting and short checks use Flash-Lite, the cheapest. Background work — listening to sponsor clips, researching what brands sell, checking found brands — stops at half of today's ceiling and at 80% of the month, so what you do by hand always has room. Past the cap, Groq, Cloudflare and OpenRouter (free) take over, or the work waits and nothing is lost.</p>
+            <p className="aisp-note">Money and files (prices in an email, media kits) use the smarter Flash model; sorting and short checks use Flash-Lite, the cheapest. Background work — listening to sponsor clips, researching what brands sell, checking found brands — stops at half of today's ceiling and at 80% of the month, so what you do by hand always has room. Past the cap, Groq, Cloudflare and OpenRouter (free) take over, or the work waits and nothing is lost. Searches never cost extra: Google Search through Gemini stops before the free 5,000 a month, Brave before its free credit. Sponsor clips are read from captions first (the free helper, transcript services) — Gemini only listens to videos with no captions, 20 a day.</p>
             <button type="button" className="text-link aisp-reload" onClick={() => void load()} disabled={busy}><RefreshCw size={12} aria-hidden="true" /> {busy ? "Refreshing…" : "Refresh"}</button>
           </>}
     </>}
