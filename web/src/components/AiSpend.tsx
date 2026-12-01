@@ -1,23 +1,24 @@
-import { CircleAlert, Gauge, RefreshCw, Search, Sparkles, Wallet } from "lucide-react";
+import { ArrowRight, CircleAlert, Gauge, KeyRound, RefreshCw, Search, ShieldCheck, Sparkles, Wallet } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
 import { keysCall } from "../lib/apiKeys";
 import { readAiSpend } from "../lib/prefs";
 import { hasSupabase } from "../lib/supabase";
-import { Button } from "./ui";
+import { Button, Modal } from "./ui";
 
 // Settings → AI spending. Gemini on a paid plan bills per use, so the CRM keeps the bill inside a monthly cap
 // you choose (owner, Nov 30 2026: "it has to last a month"). The server enforces it (_shared/aiSpend.ts): every
 // Gemini answer's real cost is recorded from Google's own token counts, today's ceiling is what's left ÷ days
 // left × 2, background work stops at half of it, and past the cap the free AIs take over or the work waits.
 
-type TaskRow = { month: number; today: number; calls: number };
+type TaskRow = { month: number; today: number; calls: number; free?: number; freeCalls?: number };
 type Report = {
-  cfg: { paid: boolean; monthly: number }; month: number; today: number; searches: number; freeSearches: number; searchStop?: number; brave?: number; braveCap?: number;
+  cfg: { paid: boolean; monthly: number }; month: number; today: number; freeWorth?: number; keys?: { free: number; paid: boolean }; searches: number; freeSearches: number; searchStop?: number; brave?: number; braveCap?: number;
   ceiling: number; days: number; elapsed: number; projected: number; byDay: Record<string, number>;
   tasks: Record<string, TaskRow>;
-  models: Record<string, { model: string; label: string; priority: "high" | "low"; price: { in: number; out: number } }>;
+  models: Record<string, { model: string; ladder?: string[]; label: string; priority: "high" | "low"; price: { in: number; out: number } }>;
   blocked: { high: boolean; low: boolean };
 };
 
@@ -35,6 +36,9 @@ export function AiSpendSettings() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [cap, setCap] = useState(String(saved.monthly));
+  // Turning on pay-as-you-go always asks first (owner, Dec 1 2026: "not a scary warning, an are-you-sure").
+  const [asking, setAsking] = useState(false);
+  const [askCap, setAskCap] = useState(saved.monthly);
   useEffect(() => setCap(String(saved.monthly)), [saved.monthly]);
 
   const load = async () => {
@@ -57,11 +61,13 @@ export function AiSpendSettings() {
 
   const tasks = useMemo(() => {
     if (!report) return [];
-    return Object.entries(report.models).map(([key, m]) => ({ key, ...m, ...(report.tasks[key] || { month: 0, today: 0, calls: 0 }) }))
-      .sort((a, b) => b.month - a.month || a.label.localeCompare(b.label));
+    const paidPlan = !!report.cfg.paid;
+    // On "Pay as you go" the money is what the paid key spent; on the free tier, what the free key's work would cost.
+    return Object.entries(report.models).map(([key, m]) => { const t = report.tasks[key] || { month: 0, today: 0, calls: 0, free: 0, freeCalls: 0 }; return { key, ...m, ...t, shown: paidPlan ? t.month : t.free || 0, shownCalls: paidPlan ? t.calls : t.freeCalls || 0 }; })
+      .sort((a, b) => b.shown - a.shown || a.label.localeCompare(b.label));
   }, [report]);
   const cfg = report?.cfg || saved;
-  const month = report?.month || 0;
+  const month = cfg.paid ? report?.month || 0 : report?.freeWorth ?? report?.month ?? 0;
   const pct = cfg.monthly ? Math.min(100, (month / cfg.monthly) * 100) : 0;
 
   return <section id="ai-spend" className="settings-section"><div className="settings-heading"><span><Wallet /></span><div><h2>AI spending</h2><p>What Gemini costs, task by task — and a monthly cap so a paid plan lasts the whole month. Rules still read first; the AI only looks when they can't.</p></div></div><div className="settings-body aisp">
@@ -70,10 +76,12 @@ export function AiSpendSettings() {
         <button type="button" role="radio" aria-checked={!saved.paid} className={!saved.paid ? "on" : ""} onClick={() => saved.paid && save({ ...saved, paid: false }, "Free tier — nothing is capped by the CRM")}>
           <b>Free tier</b><small>Google limits how much you can use each day. Nothing costs money; the numbers below show what it would cost with billing on.</small>
         </button>
-        <button type="button" role="radio" aria-checked={saved.paid} className={saved.paid ? "on" : ""} onClick={() => !saved.paid && save({ ...saved, paid: true }, `Pay as you go — capped at ${usd(saved.monthly)} a month`)}>
-          <b>Pay as you go</b><small>Billing is on for your Gemini API key in Google AI Studio (not the Gemini app subscription — that has no API use). The CRM stops at your monthly cap.</small>
+        <button type="button" role="radio" aria-checked={saved.paid} className={saved.paid ? "on" : ""} onClick={() => { if (!saved.paid) { setAskCap(saved.monthly); setAsking(true); } }}>
+          <b>Pay as you go</b><small>Your free key works first. When it's used up, your pay-as-you-go key (a Google project with billing) steps in — never past your monthly cap. The Gemini app subscription has no API use.</small>
         </button>
       </div>
+
+      <KeyFlow report={report} paid={saved.paid} />
 
       {saved.paid && <form className="aisp-cap" onSubmit={(e) => { e.preventDefault(); if (capOk && typedCap !== saved.monthly) save({ paid: true, monthly: typedCap }, `Monthly cap set to ${usd(typedCap)}`); }}>
         <label htmlFor="aisp-cap-input">Monthly cap</label>
@@ -90,10 +98,10 @@ export function AiSpendSettings() {
               <div className="aisp-big">
                 <span className="aisp-kicker"><Gauge size={13} aria-hidden="true" /> This month{cfg.paid ? "" : " · would cost"}</span>
                 <b>{usd(month)}{cfg.paid && <small> of {usd(cfg.monthly)}</small>}</b>
-                <em>{report.elapsed ? `${usd(report.today)} today · on pace for ${usd(report.projected)} by month end` : "Nothing yet this month"}</em>
+                <em>{cfg.paid ? (report.elapsed ? `${usd(report.today)} today · on pace for ${usd(report.projected)} by month end${report.freeWorth ? ` · your free key did ${usd(report.freeWorth)} of work` : ""}` : "Nothing yet this month") : "Your free key's work this month, priced as if billed — nothing is charged"}</em>
               </div>
               <div className="aisp-bar" role="img" aria-label={cfg.paid ? `${Math.round(pct)}% of the monthly cap used` : `${usd(month)} this month`}>
-                {tasks.filter((t) => t.month > 0).map((t) => <i key={t.key} className={TONE[t.key] || "c5"} style={{ width: `${cfg.paid ? (t.month / Math.max(cfg.monthly, month)) * 100 : month ? (t.month / month) * 100 : 0}%` }} title={`${t.label} · ${usd(t.month)}`} />)}
+                {tasks.filter((t) => t.shown > 0).map((t) => <i key={t.key} className={TONE[t.key] || "c5"} style={{ width: `${cfg.paid ? (t.shown / Math.max(cfg.monthly, month)) * 100 : month ? (t.shown / month) * 100 : 0}%` }} title={`${t.label} · ${usd(t.shown)}`} />)}
               </div>
               <ul className="aisp-facts">
                 {cfg.paid && <li><span>Today's ceiling</span><b>{usd(report.ceiling)}</b><small>what's left ÷ days left × 2</small></li>}
@@ -107,14 +115,48 @@ export function AiSpendSettings() {
               <div className="aisp-row head" role="row"><span role="columnheader">Task</span><span role="columnheader">Model</span><span role="columnheader">Calls</span><span role="columnheader">This month</span></div>
               {tasks.map((t) => <div key={t.key} className="aisp-row" role="row">
                 <span role="cell" className="aisp-task"><i className={TONE[t.key] || "c5"} aria-hidden="true" /><b>{t.label}</b>{t.priority === "low" && <em title="Stops first when the budget runs low">background</em>}</span>
-                <span role="cell" className="aisp-model"><Sparkles size={11} aria-hidden="true" /> {t.model.replace(/^gemini-/, "")}<small>${t.price.in.toFixed(2)} / ${t.price.out.toFixed(2)} per 1M</small></span>
-                <span role="cell" className="aisp-num">{t.calls.toLocaleString("en-US")}</span>
-                <span role="cell" className="aisp-num"><b>{usd(t.month)}</b>{t.today > 0 && <small>{usd(t.today)} today</small>}</span>
+                <span role="cell" className="aisp-model"><Sparkles size={11} aria-hidden="true" /> {t.model.replace(/^gemini-/, "")}<small>${t.price.in.toFixed(2)} / ${t.price.out.toFixed(2)} per 1M{t.ladder && t.ladder.length > 1 ? ` · then ${t.ladder.slice(1).map((m) => m.replace(/^gemini-/, "")).join(", ")}` : ""}</small></span>
+                <span role="cell" className="aisp-num">{t.shownCalls.toLocaleString("en-US")}</span>
+                <span role="cell" className="aisp-num"><b>{usd(t.shown)}</b>{cfg.paid && t.today > 0 && <small>{usd(t.today)} today</small>}{cfg.paid && (t.free || 0) > 0 && <small>+ {usd(t.free || 0)} free</small>}</span>
               </div>)}
             </div>
-            <p className="aisp-note">Money and files (prices in an email, media kits) use the smarter Flash model; sorting and short checks use Flash-Lite, the cheapest. Background work — listening to sponsor clips, researching what brands sell, checking found brands — stops at half of today's ceiling and at 80% of the month, so what you do by hand always has room. Past the cap, Groq, Cloudflare and OpenRouter (free) take over, or the work waits and nothing is lost. Searches never cost extra: Google Search through Gemini stops before the free 5,000 a month, Brave before its free credit. Sponsor clips are read from captions first (the free helper, transcript services) — Gemini only listens to videos with no captions, 20 a day. Quick yes / no checks use Gemini's decision model only with billing on — Google may use free-tier data to train, the paid tier it doesn't — and stop at $3 a month; otherwise Cloudflare's free decision model answers them.</p>
+            <p className="aisp-note">Money and files use 3.8 Flash; when its daily allowance runs out, 3.7 then 3.6 Flash answer (each model has its own). Sorting uses Flash-Lite. Background work stops at half of today's ceiling, so what you do by hand always has room. Searches never cost extra. Sponsor clips are read from captions first — Gemini only listens to videos with none. Quick yes / no checks use Google's decision model only on your pay-as-you-go key (Google trains on free-tier data) and stop at $3 a month; otherwise Cloudflare's free decision model answers.</p>
             <button type="button" className="text-link aisp-reload" onClick={() => void load()} disabled={busy}><RefreshCw size={12} aria-hidden="true" /> {busy ? "Refreshing…" : "Refresh"}</button>
           </>}
+      <Modal open={asking} onClose={() => setAsking(false)} title="Turn on pay as you go?" description="Google will bill your card for what your pay-as-you-go key uses. The CRM keeps it small and inside your cap.">
+        <div className="aisp-ask">
+          <ul className="aisp-ask-list">
+            <li><ShieldCheck size={15} aria-hidden="true" /><span><b>Your free key always goes first.</b> The paid key only answers when the free one is out for the day — and for Google's decision model, which never runs on free-tier data.</span></li>
+            <li><Wallet size={15} aria-hidden="true" /><span><b>Hard stop at your monthly cap.</b> Today's share is what's left ÷ days left × 2; background work stops at half of that. Past the cap, the free AIs take over or the work waits — nothing is lost.</span></li>
+            <li><Search size={15} aria-hidden="true" /><span><b>Searches stay free.</b> Google Search through Gemini stops before the free 5,000 a month.</span></li>
+            <li><KeyRound size={15} aria-hidden="true" /><span><b>Also set a cap at Google</b> — AI Studio → your billing project → Spend → <b>Edit spend cap</b>. Two locks are safer than one.</span></li>
+          </ul>
+          <div className="aisp-ask-cap" role="radiogroup" aria-label="Monthly cap">
+            <span>Monthly cap</span>
+            {PRESETS.map((p) => <button key={p} type="button" role="radio" aria-checked={askCap === p} className={askCap === p ? "on" : ""} onClick={() => setAskCap(p)}>${p}</button>)}
+          </div>
+          {report?.keys && !report.keys.paid && <p className="aisp-ask-warn"><CircleAlert size={14} aria-hidden="true" /><span>You haven't added a pay-as-you-go key yet — until you do, nothing is billed. <Link to="/app/settings#keys" onClick={() => setAsking(false)}>Add it in Your API keys</Link></span></p>}
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={() => setAsking(false)} autoFocus>Keep the free tier</Button>
+            <Button onClick={() => { setAsking(false); save({ paid: true, monthly: askCap }, `Pay as you go — capped at ${usd(askCap)} a month`); }}>Turn on · cap {usd(askCap)}/month</Button>
+          </div>
+        </div>
+      </Modal>
     </>}
   </div></section>;
+}
+
+/** How a piece of AI work picks its key: free key model by model → paid key (Pay as you go only) → free AIs. */
+function KeyFlow({ report, paid }: { report: Report | null; paid: boolean }) {
+  const ladder = report?.models?.prices?.ladder || ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"];
+  const free = report?.keys?.free ?? null;
+  const hasPaid = !!report?.keys?.paid;
+  const short = (m: string) => m.replace(/^gemini-/, "").replace(/-flash/, " Flash").replace(/-lite/, " Lite");
+  return <ol className="aisp-flow" aria-label="Which key answers, in order">
+    <li className={free === 0 ? "off" : ""}><span className="aisp-flow-n">1</span><div><b>Free key</b><small>{free === null ? "…" : free ? `${ladder.map(short).join(" → ")} · each model has its own daily allowance` : "No free key yet"}</small></div></li>
+    <ArrowRight className="aisp-flow-arrow" size={14} aria-hidden="true" />
+    <li className={!paid || !hasPaid ? "off" : "paid"}><span className="aisp-flow-n">2</span><div><b>Pay-as-you-go key</b><small>{!paid ? "Off — Free tier plan" : hasPaid ? "Only when the free key is out · inside your cap" : "Not added yet — nothing billed"}</small></div></li>
+    <ArrowRight className="aisp-flow-arrow" size={14} aria-hidden="true" />
+    <li><span className="aisp-flow-n">3</span><div><b>Free AIs</b><small>Groq · Cloudflare · OpenRouter — or the work waits</small></div></li>
+  </ol>;
 }

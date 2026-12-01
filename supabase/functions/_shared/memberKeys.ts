@@ -10,13 +10,13 @@
 // Whose key a lookup uses: the member's own key always; else, for the owner only, the workspace key set
 // as a Supabase secret (APOLLO_API_KEY / HUNTER_API_KEY / CLAY_API_KEY). Members never spend the owner's credits.
 
-export type Service = "youtube" | "gemini" | "groq" | "cloudflare" | "openrouter" | "apollo" | "hunter" | "clay" | "brave";
-export const SERVICES: Service[] = ["youtube", "gemini", "groq", "cloudflare", "openrouter", "apollo", "hunter", "clay", "brave"];
+export type Service = "youtube" | "gemini" | "gemini_paid" | "groq" | "cloudflare" | "openrouter" | "apollo" | "hunter" | "clay" | "brave";
+export const SERVICES: Service[] = ["youtube", "gemini", "gemini_paid", "groq", "cloudflare", "openrouter", "apollo", "hunter", "clay", "brave"];
 /** The services that find people / company facts (a key per member, budgets per key). */
 export type Lookup = "apollo" | "hunter" | "clay";
 /** How many keys a member may keep per service. Only YouTube allows more than one (each from a project with its own approved quota). */
-export const SLOTS: Record<Service, number> = { youtube: 3, gemini: 1, groq: 1, cloudflare: 1, openrouter: 1, apollo: 1, hunter: 1, clay: 1, brave: 1 };
-export const SERVICE_NAME: Record<Service, string> = { youtube: "YouTube", gemini: "Gemini", groq: "Groq", cloudflare: "Cloudflare", openrouter: "OpenRouter", apollo: "Apollo", hunter: "Hunter", clay: "Clay", brave: "Brave Search" };
+export const SLOTS: Record<Service, number> = { youtube: 3, gemini: 1, gemini_paid: 1, groq: 1, cloudflare: 1, openrouter: 1, apollo: 1, hunter: 1, clay: 1, brave: 1 };
+export const SERVICE_NAME: Record<Service, string> = { youtube: "YouTube", gemini: "Gemini", gemini_paid: "Gemini · pay as you go", groq: "Groq", cloudflare: "Cloudflare", openrouter: "OpenRouter", apollo: "Apollo", hunter: "Hunter", clay: "Clay", brave: "Brave Search" };
 
 // deno-lint-ignore no-explicit-any
 type Admin = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: any; error: any }>; from: (t: string) => any };
@@ -73,7 +73,7 @@ export function cleanKey(service: Service, raw: unknown): string {
   if (service === "apollo" && !/^[A-Za-z0-9_-]+$/.test(s)) return "";
   if (service === "brave" && !/^[A-Za-z0-9_-]{20,80}$/.test(s)) return "";
   // Google keys (YouTube, Gemini): "AIza…" (39) or the newer "AQ.…" form.
-  if ((service === "youtube" || service === "gemini") && !/^(?:AIza[\w-]{30,40}|AQ\.[\w.-]{20,300})$/.test(s)) return "";
+  if ((service === "youtube" || service === "gemini" || service === "gemini_paid") && !/^(?:AIza[\w-]{30,40}|AQ\.[\w.-]{20,300})$/.test(s)) return "";
   if ((service === "groq" || service === "openrouter") && !/^[\w-]{20,200}$/.test(s)) return "";
   if (service === "cloudflare" && !/^[\w.-]{20,300}$/.test(s)) return "";
   return s;
@@ -110,10 +110,10 @@ export async function checkKey(service: Service, key: string, get: Fetcher = def
     if (/accessNotConfigured|SERVICE_DISABLED|has not been used in project|is disabled/i.test(b)) return { ok: false, why: "not_enabled" };
     return { ok: false, why: "refused" };
   }
-  if (service === "gemini") {
+  if (service === "gemini" || service === "gemini_paid") {
     const r = await get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", { "x-goog-api-key": key });
     if (!r || r.status >= 500) return { ok: false, why: "unreachable" };
-    if (r.status === 200) return { ok: true, label: "Google AI Studio", left: null, total: null, resets: null };
+    if (r.status === 200) return { ok: true, label: service === "gemini_paid" ? "Google AI Studio · billing project" : "Google AI Studio", left: null, total: null, resets: null };
     if (r.status === 429) return { ok: false, why: "quota" };
     if (/SERVICE_DISABLED|has not been used in project|is disabled/i.test(text(r.body))) return { ok: false, why: "not_enabled" };
     return { ok: false, why: "refused" };

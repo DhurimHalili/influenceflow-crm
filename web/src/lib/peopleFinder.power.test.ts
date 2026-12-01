@@ -106,6 +106,11 @@ eq("social media marketing manager decides", powerOf("Social Media Marketing Man
 eq("marketing director holds the budget", powerOf("Marketing Director", "EaseUS").power, "budget");
 eq("Apollo header row is not a person", parsePasted("Name\tJob title\tCompany\nJulie Zhu\tGrowth & Marketing Manager\tEaseUS\tChengdu, China").map((p) => p.name), ["Julie Zhu"]);
 
+eq("a partnerships desk with no rank decides", powerOf("Global Business Development & Partnerships", "EaseUS").power, "decides");
+eq("an influencer specialist runs it day to day", powerOf("Influencer Marketing Specialist", "EaseUS").power, "hands_on");
+const apollo = parsePasted(["Dolly W------", "Marketing Director", "EaseUS Software", "Access email", "Click to run", "Excellent", "56", "Los Angeles, California", "88", "Information Technology & Services", "Computer Software", "+37", "Easeus Software", "Affiliate Marketing Manager", "EaseUS Software", "Fair", "37", "China", "Judy Luo", "Global Business Development & Partnerships", "EaseUS Software", "Good", "43", "Chengdu, China", "Jane Doe, MBA", "Head of Brand", "Berlin, Germany"].join("\n"), "EaseUS Software");
+eq("a copied Apollo page: people only, with places", apollo.map((p) => `${p.name}|${p.location}`), ["Dolly W------|Los Angeles, California", "Judy Luo|Chengdu, China", "Jane Doe|Berlin, Germany"]);
+
 // The web's word (mergeVet): guarded so the AI can't invent a decision maker
 const ev = "Julie Zhu - Head of Growth Marketing - EaseUS Software | LinkedIn · Chengdu";
 eq("profile title wins over the stale one", mergeVet({ title: "Growth & Marketing Manager" }, "EaseUS", { title: "Head of Growth Marketing", evidence: ev }).power, "budget");

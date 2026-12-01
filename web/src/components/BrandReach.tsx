@@ -5,6 +5,7 @@ import { useMatch } from "../contexts/MatchContext";
 import { useToast } from "../contexts/ToastContext";
 import { brandDomain } from "../lib/match";
 import type { Brand, BrandContact, SocialLink } from "../types";
+import { TierPanel } from "./BrandTiers";
 import { PeopleFinder } from "./PeopleFinder";
 import { CompanyCard } from "./CompanyLens";
 import { companyView } from "../lib/companyFacts";
@@ -107,9 +108,10 @@ export function BrandReach({ brand, contacts }: { brand: Brand; contacts: BrandC
       </div>
     </div>
 
+    <TierPanel brand={brand} view={view} />
     <CompanyCard view={view} found={found} brand={brand} linkedin={page} checked={!!co?.wdf_at || !domain} paidNote={canFacts ? `“Company facts” asks ${services.join(", then ")} for an estimate${apollo?.configured ? " (1 Apollo credit)" : ""}.` : undefined} />
 
-    <PeopleFinder brand={brand} contacts={contacts} />
+    <PeopleFinder key={brand.id} brand={brand} contacts={contacts} />
 
     <div className="reach-find">
       <small><Search size={12} aria-hidden="true" /> Or search LinkedIn yourself{page ? ` — inside ${brand.name}'s page` : ""}</small>

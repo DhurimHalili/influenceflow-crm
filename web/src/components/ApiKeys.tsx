@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, CircleAlert, Cloud, Crosshair, ExternalLink, Eye, EyeOff, Globe, KeyRound, Layers, LockKeyhole, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, Waypoints, Youtube, Zap } from "lucide-react";
+import { Wallet, AlertTriangle, Check, CircleAlert, Cloud, Crosshair, ExternalLink, Eye, EyeOff, Globe, KeyRound, Layers, LockKeyhole, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, Waypoints, Youtube, Zap } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -19,6 +19,7 @@ type Info = { name: string; icon: typeof Layers; gives: string; free: string; ke
 const INFO: Record<Service, Info> = {
   youtube: { name: "YouTube", icon: Youtube, gives: "Channel stats, video reading in Match, sponsors found in videos", free: "Free: 10,000 units a day per project — enough for ~500 creators with the smart refresh", keyUrl: "https://console.cloud.google.com/apis/library/youtube.googleapis.com", where: <>Google Cloud → new project → enable <b>YouTube Data API v3</b> → Credentials → <b>Create API key</b></>, placeholder: "AIza…" },
   gemini: { name: "Gemini", icon: Sparkles, gives: "Reads prices, media kits and replies · researches brands", free: "Free tier in Google AI Studio", keyUrl: "https://aistudio.google.com/apikey", where: <>Google AI Studio → <b>Get API key</b> → Create</>, placeholder: "AIza…" },
+  gemini_paid: { name: "Gemini · pay as you go", icon: Wallet, gives: "Steps in only when your free Gemini key is used up, and for Google's decision model — never on the Free tier plan, never past your monthly cap (Settings → AI spending)", free: "Paid per use · a key from a Google project WITH billing (keep your free key in a project without)", keyUrl: "https://aistudio.google.com/apikey", where: <>AI Studio → <b>Create API key</b> in your billing project → set a <b>Monthly spend cap</b> on its Spend page</>, placeholder: "AIza…" },
   groq: { name: "Groq", icon: Zap, gives: "Fast backup reader for emails and images", free: "Free tier", keyUrl: "https://console.groq.com/keys", where: <>GroqCloud → <b>API Keys</b> → Create</>, placeholder: "gsk_…" },
   cloudflare: { name: "Cloudflare", icon: Cloud, gives: "Small decisions (topics, deals) · backup reader", free: "Free: 10,000 neurons a day", keyUrl: "https://dash.cloudflare.com/profile/api-tokens", where: <>My Profile → API Tokens → <b>Create Token</b> with the “Workers AI” template · Account ID is on the Workers AI page</>, placeholder: "Token" },
   openrouter: { name: "OpenRouter", icon: Waypoints, gives: "Backup reader · reads PDFs", free: "Free models available", keyUrl: "https://openrouter.ai/settings/keys", where: <>OpenRouter → Settings → <b>Keys</b> → Create</>, placeholder: "sk-or-…" },
@@ -61,6 +62,7 @@ export function ApiKeysSettings() {
             </Group>
             <Group title="AI reading" note="Any one is enough — Gemini is free. Add more and the CRM moves to the next when one is busy. Without any: rules still read prices, but media kits and unclear replies wait.">
               <div className="lk-grid">{(["gemini", "groq", "cloudflare", "openrouter"] as Service[]).map((s) => <ServiceCard key={s} row={row(s)!} owner={status.owner} onChanged={reload} backup={s !== "gemini"} />)}</div>
+              {row("gemini_paid") && <ServiceCard row={row("gemini_paid")!} owner={status.owner} onChanged={reload} wide />}
             </Group>
             <Group title="Finding people" note="Apollo finds everyone at a brand by the titles you rank (Settings → Finding people) and unlocks their email; Hunter steps in when Apollo has no email and checks likely addresses; Brave Search finds public LinkedIn profiles (Gemini's Google Search does it when there's no Brave key). With no keys at all: paste the people you copy from LinkedIn or Apollo on a brand — they're ranked the same way.">
               <ServiceCard row={row("apollo")!} owner={status.owner} onChanged={reload} wide />

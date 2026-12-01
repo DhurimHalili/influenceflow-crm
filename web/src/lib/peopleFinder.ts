@@ -197,6 +197,9 @@ export function powerOf(title: string, company = ""): { power: Power; why: strin
   if (level >= 3 && area) return { power: "budget", why: `${LEVELS[level]} of ${deals ? "creator / partnership" : "marketing"} work — sets the budget` };
   if (level === 2 && area) return { power: "decides", why: deals ? "Runs creator or partnership deals" : "Manages marketing — often picks creators" };
   if (level >= 3) return { power: "other", why: "Senior, but outside marketing" };
+  // "Partnerships", "Global Business Development & Partnerships": the desk itself, no rank word — the right
+  // person for a deal (owner's EaseUS check, Dec 1 2026). A specialist / executive there still runs it day to day.
+  if (deals && !/\b(specialist|executive|associate|analyst|assistant|coordinator|intern|trainee|junior|jr)\b/.test(t)) return { power: "decides", why: "Runs partnerships / creator deals — the right desk for a deal" };
   if (area) return { power: "hands_on", why: deals ? "Works on creator deals day to day" : "Works in marketing day to day" };
   return { power: "other", why: "A role outside marketing" };
 }
@@ -317,8 +320,17 @@ export function shortlist<T extends { title: string; rank: number; clout: Power;
 
 // ---- people pasted from LinkedIn / Apollo (works with no keys at all) -----------------------------------------
 export type Pasted = { name: string; title: string; location: string };
-const JUNK = /^(job title|name|company|emails?|phone numbers?|actions|links|location|people auto-score|qualify contact|add column|default view|show filters|search people|results updated|research with ai|save as new view|view options|access email|access mobile|click to run|excellent|good|fair|not a fit|connect|message|follow|following|pending|view profile|send inmail|save|more|see all|show more|linkedin member|·|•|\d+(st|nd|rd|th)\+?|1st|2nd|3rd\+?|degree connection|\d+ mutual connections?|.*mutual connection.*|.*followers?$|status is .*|open to work|hiring|premium|access email|save contact|add to sequence|request phone( number)?|.*connections?$)$/i;
-const looksName = (s: string) => { const w = s.split(/\s+/); return w.length >= 2 && w.length <= 5 && /^[\p{Lu}][\p{L}'’.-]*(\s+[\p{L}'’.(),-]+){1,4}$/u.test(s) && !/\d|@|https?:|\b(at|of|and|the|for|&|manager|director|head|marketing|lead|ceo|vp|inc|ltd|gmbh|area|region|metropolitan|greater|county|city)\b/i.test(s); };
+const JUNK = /^(\+?\d+%?|[-–—•·|]+|job title|name|company|emails?|phone numbers?|actions|links|location|people auto-score|qualify contact|add column|default view|show filters|search people|results updated|research with ai|save as new view|view options|access email|access mobile|click to run|excellent|good|fair|not a fit|connect|message|follow|following|pending|view profile|send inmail|save|more|see all|show more|linkedin member|·|•|\d+(st|nd|rd|th)\+?|1st|2nd|3rd\+?|degree connection|\d+ mutual connections?|.*mutual connection.*|.*followers?$|status is .*|open to work|hiring|premium|access email|save contact|add to sequence|request phone( number)?|.*connections?$)$/i;
+// Industry / page words that come with a copied Apollo or LinkedIn page and are never a person's name.
+const NOT_A_NAME = /\d|@|https?:|\b(at|of|and|the|for|&|manager|director|head|marketing|lead|ceo|vp|inc|ltd|llc|gmbh|corp|co|area|region|metropolitan|greater|county|city|software|services?|technolog(y|ies)|solutions?|information|computer|internet|products?|consulting|media|entertainment|electronics|retail|games?|gaming|industr(y|ies)|systems?|networks?|security|recovery|editing|backup|data|digital|global|group|holdings?|company|apps?|cloud|online|e-?commerce)\b/i;
+// "Jane Doe, MBA" is a name; "Los Angeles, California" is a place.
+const CREDENTIAL = /^(mba|phd|cpa|pmp|cfa|msc|bsc|ma|ba|md|jd|cmo|ceo|cmp|shrm-cp|she\/her|he\/him|they\/them)$/i;
+const looksName = (s: string) => {
+  const [head, ...rest] = s.split(/,\s*/);
+  if (rest.length && !rest.every((r) => CREDENTIAL.test(r.trim()))) return false;
+  const w = head.split(/\s+/);
+  return w.length >= 2 && w.length <= 5 && /^[\p{Lu}][\p{L}'’.-]*(\s+[\p{L}'’.()-]+){1,4}$/u.test(head) && !NOT_A_NAME.test(head);
+};
 const looksTitle = (s: string) => /\b(manager|director|head|lead|chief|officer|vp|vice president|president|founder|owner|ceo|cmo|coo|specialist|executive|coordinator|assistant|intern|strategist|partner|marketing|brand|social|influencer|creator|partnership|communications?|pr\b|growth|sales|engineer|designer|developer|analyst|consultant|associate|producer|editor|content|community|e-?commerce|account|business)\b/i.test(s);
 const looksPlace = (s: string) => s.split(/,\s*/).some((p) => !!p && /^[\p{L} .'-]{2,40}$/u.test(p)) && /,|\b(area|region|metropolitan|greater)\b/i.test(s) && !looksTitle(s);
 
@@ -355,15 +367,19 @@ export function parsePasted(text: string, company = ""): Pasted[] {
     }
     return out.slice(0, 400);
   }
+  // The company's own name (and its "EaseUS Software" spelling) is never a person — Apollo repeats it on every row.
+  const firm = company.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const isFirm = (l: string) => { const f = l.toLowerCase().replace(/[^a-z0-9]+/g, ""); return !!firm && f.length >= 3 && (f === firm || f.startsWith(firm) || firm.startsWith(f)); };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].replace(/^(view|see)\s+/i, "").replace(/['’]s profile$/i, "");
-    if (JUNK.test(line) || !looksName(line)) continue;
-    // The next real lines: a title, then maybe a place (LinkedIn repeats the name once — skip the repeat).
+    if (JUNK.test(line) || isFirm(line) || !looksName(line) || looksTitle(line)) continue;
+    // The next real lines: a title, then maybe a place (LinkedIn repeats the name once — skip the repeat; Apollo puts
+    // the company, buttons and scores between the title and the place).
     let title = "", place = "";
-    for (let j = i + 1; j < Math.min(lines.length, i + 7); j++) {
+    for (let j = i + 1; j < Math.min(lines.length, i + 14); j++) {
       const l = lines[j];
-      if (JUNK.test(l) || l.toLowerCase() === line.toLowerCase()) continue;
-      if (title && !place && looksPlace(l)) { place = l; break; }
+      if (JUNK.test(l) || isFirm(l) || l.toLowerCase() === line.toLowerCase()) continue;
+      if (!place && looksPlace(l)) { place = l; if (title) break; continue; }
       if (looksName(l) && !looksTitle(l)) break;
       if (!title && looksTitle(l)) { title = l; continue; }
       if (title) break;

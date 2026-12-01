@@ -1439,10 +1439,15 @@ async function trackMailbox(admin: Admin, row: TokenRow, own: Set<string>, book:
   const seen = (id: string) => known.has(id) || tried.has(id);
   const finished = later.filter((g) => g.ids.every(seen)).flatMap((g) => g.marker);
   const now = new Date().toISOString();
-  const patch: Record<string, unknown> = { last_sync_at: now, updated_at: now, sync_error: "", backfilled: Array.from(new Set([...done, ...finished, ...bounceMetas.map((m) => `bounce:${m.id}`)])).slice(-5000) };
+  const patch: Record<string, unknown> = { last_sync_at: now, updated_at: now, sync_error: "" };
+  // Disk IO (Dec 1 2026): the ~5 KB backfill list and the coverage check are only rewritten when they changed —
+  // every sync used to rewrite both, thousands of times a day.
+  const backfilled = Array.from(new Set([...done, ...finished, ...bounceMetas.map((m) => `bounce:${m.id}`)])).slice(-5000);
+  const had = row.backfilled || [];
+  if (backfilled.length !== had.length || backfilled.some((x, i) => x !== had[i])) patch.backfilled = backfilled;
   if (sweep) {
     const coverage = await measureCoverage(admin, row.user_id, sweep, metas, prevCoverage, own, book).catch(() => null);
-    if (coverage) patch.coverage = coverage;
+    if (coverage && !sameCoverage(coverage, row.coverage)) patch.coverage = coverage;
   }
   if (complete || !row.history_id) {
     const profile = await gmail<{ historyId?: string }>(token, "/profile");
@@ -1459,6 +1464,12 @@ async function trackMailbox(admin: Admin, row: TokenRow, own: Set<string>, book:
   await admin.from("gmail_tokens").update(patch).eq("id", row.id);
   Object.assign(row, patch);
   return { mailbox, messages: metas.length, events: rows.length, linked, statusChanges: changed, scheduledChanges: scheduled.sent + scheduled.cancelled, complete, pending: todoAll.length - tried.size };
+}
+
+/** Same coverage apart from when it was measured (`at`) — nothing worth a rewrite. */
+function sameCoverage(a: unknown, b: unknown): boolean {
+  const strip = (v: unknown) => { if (!v || typeof v !== "object") return JSON.stringify(v ?? null); const { at: _at, ...rest } = v as Record<string, unknown>; return JSON.stringify(rest); };
+  return strip(a) === strip(b);
 }
 
 async function readMailbox(admin: Admin, row: TokenRow, own: Set<string>, book: Map<string, Entity[]>, deadline: number) {

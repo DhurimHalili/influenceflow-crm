@@ -2,7 +2,7 @@ import Anthropic from "npm:@anthropic-ai/sdk";
 import { RATE_KEYS, type RateKey } from "./negotiation.ts";
 import { decide } from "./clef.ts";
 import { cred } from "./keyring.ts";
-import { geminiModelFor, noteSpend, spendGate, type SpendTask } from "./aiSpend.ts";
+import { geminiFreeKeys, geminiPaidKey, geminiTries, noteSpend, SPEND_TASKS, type SpendTask } from "./aiSpend.ts";
 
 // AI reads what rules can't: what a media kit, rate card or stats screenshot
 // shows, what a creator's email says about prices / audience / an agreed price,
@@ -50,7 +50,7 @@ const keysOf = (...names: string[]) => Array.from(new Set(names.map(cred).join("
 export type AiProvider = "claude" | "gemini" | "groq" | "cloudflare" | "openrouter";
 type Need = "text" | "image" | "pdf";
 type Format = "schema" | "cf-schema" | "object";
-type Route = { provider: AiProvider; model: string; key: string; url: string; can: Need[]; format: Format };
+type Route = { provider: AiProvider; model: string; key: string; url: string; can: Need[]; format: Format; paid?: boolean };
 
 const DEFAULTS = {
   gemini: "gemini-3.8-flash",
@@ -72,7 +72,12 @@ function routes(): Route[] {
   const out: Route[] = [];
   for (const p of order()) {
     if (p === "claude" && cred("ANTHROPIC_API_KEY")) out.push({ provider: p, model: CLAUDE_MODEL, key: cred("ANTHROPIC_API_KEY"), url: "", can: ["text", "image", "pdf"], format: "schema" });
-    if (p === "gemini") for (const key of keysOf("GEMINI_API_KEYS", "GEMINI_API_KEY")) out.push({ provider: p, model: modelEnv("GEMINI_MODEL", DEFAULTS.gemini), key, url: "", can: ["text", "image", "pdf"], format: "schema" });
+    // Free keys here; the pay-as-you-go key is placed per task in ask() (smart work right after the free Gemini keys,
+    // sorting after every free provider) and only on "Pay as you go" inside the cap.
+    if (p === "gemini") {
+      for (const key of geminiFreeKeys()) out.push({ provider: p, model: modelEnv("GEMINI_MODEL", DEFAULTS.gemini), key, url: "", can: ["text", "image", "pdf"], format: "schema" });
+      if (geminiPaidKey()) out.push({ provider: p, model: modelEnv("GEMINI_MODEL", DEFAULTS.gemini), key: geminiPaidKey(), url: "", can: ["text", "image", "pdf"], format: "schema", paid: true });
+    }
     if (p === "groq") {
       const url = "https://api.groq.com/openai/v1/chat/completions";
       const text = modelEnv("GROQ_MODEL", DEFAULTS.groq);
@@ -236,7 +241,7 @@ async function callGemini(r: Route, content: Block[], schema: Json, maxTokens: n
   if (!res.ok) return { ok: false, why: "bad", note: `${res.status}` }; // e.g. unreadable file: another provider may read it
   const body = await res.json().catch(() => null) as { candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[]; promptFeedback?: { blockReason?: string }; usageMetadata?: Record<string, unknown> } | null;
   // What it really cost (tokens incl. thinking), whatever the answer turns out to be.
-  await noteSpend(task, r.model, body as Parameters<typeof noteSpend>[2]).catch(() => 0);
+  await noteSpend(task, r.model, body as Parameters<typeof noteSpend>[2], !!r.paid).catch(() => 0);
   const cand = body?.candidates?.[0];
   if (!cand || body?.promptFeedback?.blockReason || (cand.finishReason && cand.finishReason !== "STOP")) return { ok: false, why: "bad", note: cand?.finishReason || "blocked" };
   const value = parseJson((cand.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join(""));
@@ -324,21 +329,30 @@ export const lastUsed: { provider: AiProvider | null; model: string } = { provid
  */
 async function ask(content: Block[], schema: Json, maxTokens = 2000, thinking: "low" | "medium" | "high" = "low", only?: AiProvider, task: SpendTask = "test"): Promise<Json | null> {
   const need: Need = content.some((b) => b.type === "document") ? "pdf" : content.some((b) => b.type === "image") ? "image" : "text";
-  const list = routes().filter((r) => r.can.includes(need) && (!only || r.provider === only));
+  const base = routes().filter((r) => r.can.includes(need) && (!only || r.provider === only));
+  if (!base.length) return null;
+  // Gemini: each free key model by model (each model has its own daily quota), then — only on "Pay as you go" and
+  // inside the cap — the paid key. Smart work (prices, kits, PDFs) puts the paid key right after the free Gemini keys;
+  // everything else tries every free provider first.
+  const hasGemini = base.some((r) => r.provider === "gemini");
+  const tries = hasGemini ? await geminiTries(task) : [];
+  const template = base.find((r) => r.provider === "gemini");
+  const asRoute = (g: { key: string; model: string; paid: boolean }): Route => ({ ...(template as Route), key: g.key, model: g.model, paid: g.paid });
+  const freeG = tries.filter((g) => !g.paid).map(asRoute), paidG = tries.filter((g) => g.paid).map(asRoute);
+  const others = base.filter((r) => r.provider !== "gemini");
+  const smart = SPEND_TASKS[task].tier === "smart" || need !== "text";
+  // Providers ordered before Gemini (AI_ORDER, or Claude with its own key) keep their place.
+  const gAt = base.findIndex((r) => r.provider === "gemini");
+  const before = gAt < 0 ? others : others.filter((r) => base.indexOf(r) < gAt);
+  const after = others.filter((r) => !before.includes(r));
+  const list: Route[] = smart ? [...before, ...freeG, ...paidG, ...after] : [...before, ...freeG, ...after, ...paidG];
   if (!list.length) return null;
   const cd = await loadCooldowns();
   let soonest = Infinity;
   let answered = false;
-  for (const base of list) {
-    // Gemini runs the model chosen for this task (lite for sorting, smart for money and files), inside the spend guard.
-    const r = base.provider === "gemini" ? { ...base, model: geminiModelFor(task) } : base;
+  for (const r of list) {
     const until = cd.get(await routeId(r)) || 0;
     if (until > Date.now()) { soonest = Math.min(soonest, until); continue; }
-    if (r.provider === "gemini") {
-      const gate = await spendGate(task).catch(() => ({ ok: true as const }));
-      // Over this month's / today's Gemini budget: the free providers further down the chain take it, or it waits.
-      if (!gate.ok) { soonest = Math.min(soonest, gate.until); continue; }
-    }
     let out: Outcome;
     try {
       if (r.provider === "claude") out = await callClaude(content, schema, maxTokens);

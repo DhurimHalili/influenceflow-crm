@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useMatch } from "../contexts/MatchContext";
+import { useSessionState } from "../hooks/useSessionState";
 import { useToast } from "../contexts/ToastContext";
 import { keysCall } from "../lib/apiKeys";
 import { brandDomain } from "../lib/match";
@@ -193,8 +194,9 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
   const view = companies.get(brand.id);
   const employees = view?.employees?.v ?? view?.estimate?.v ?? null;
   const short = useMemo(() => shortlist(groupPeople(rows || [], titles, brand.name).flatMap((l) => l.people), employees), [rows, titles, employees, brand.name]);
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteText, setPasteText] = useState("");
+  // What you pasted but haven't saved yet survives a reload / app update (sessionStorage, this tab only).
+  const [pasteOpen, setPasteOpen] = useSessionState(`people-paste-open.${brand.id}`, false);
+  const [pasteText, setPasteText] = useSessionState(`people-paste.${brand.id}`, "");
   const [pasting, setPasting] = useState(false);
   const parsed = useMemo(() => parsePasted(pasteText, brand.name), [pasteText, brand.name]);
   const savePaste = async () => {

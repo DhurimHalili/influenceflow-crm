@@ -14,7 +14,7 @@
 // an email, a media kit, ranking people you asked for) always has room. When Gemini may not spend, the AI
 // chain moves on to the free providers (Groq, Cloudflare, OpenRouter) or the work waits — never lost.
 
-import { currentRing, scoped } from "./keyring.ts";
+import { cred, currentRing, scoped } from "./keyring.ts";
 
 export type SpendTask = "prices" | "kits" | "replies" | "followups" | "import" | "brand_research" | "site_find" | "listen" | "verify" | "people" | "family" | "decide" | "test";
 
@@ -184,12 +184,55 @@ export async function spendState(scope = scopeId()): Promise<SpendState> {
   return state;
 }
 
-/** May this task use Gemini right now (for the key owner of the work running now)? */
-export async function spendGate(task: SpendTask, opts: { search?: boolean } = {}): Promise<Verdict> {
+/**
+ * May this task use Gemini right now (for the key owner of the work running now)? `billed` = on the pay-as-you-go
+ * key: the monthly cap and today's ceiling apply. A free key only ever checks the search stop (Google limits it).
+ */
+export async function spendGate(task: SpendTask, opts: { search?: boolean; billed?: boolean } = {}): Promise<Verdict> {
   const scope = scopeId();
   const cfg = await configFor(scope).catch(() => DEFAULT_SPEND);
-  if (!cfg.paid && !opts.search) return { ok: true };
-  return spendVerdict(cfg, await spendState(scope).catch(() => ({ month: 0, today: 0, searches: 0 })), task, new Date(), !!opts.search);
+  if (!opts.billed && !opts.search) return { ok: true };
+  // A free key never counts against the money cap; the paid key never runs off a plan that says "Free tier".
+  const asFree = { ...cfg, paid: false };
+  if (opts.billed && !cfg.paid) return { ok: false, why: "month", until: nextUtcMonth(new Date()) };
+  return spendVerdict(opts.billed ? cfg : asFree, await spendState(scope).catch(() => ({ month: 0, today: 0, searches: 0 })), task, new Date(), !!opts.search);
+}
+
+// ---- which Gemini key and model, in order (owner, Dec 1 2026: "free first, the paid key only when free is drained") --
+const keyList = (v: string) => Array.from(new Set(String(v || "").split(/[\s,;]+/).map((k) => k.trim().replace(/^["']+|["']+$/g, "")).filter((k) => /^[\w.-]{20,300}$/.test(k))));
+/** The pay-as-you-go key (a key from a Google Cloud project WITH billing): member key "gemini_paid" / GEMINI_PAID_API_KEY. */
+export const geminiPaidKey = () => keyList(cred("GEMINI_PAID_API_KEY"))[0] || "";
+/** Free keys (projects with NO billing). The paid key is never treated as free, even if it was pasted in both places. */
+export const geminiFreeKeys = () => { const paid = geminiPaidKey(); return keyList(`${cred("GEMINI_API_KEYS")} ${cred("GEMINI_API_KEY")}`).filter((k) => k !== paid); };
+export const geminiConfigured = () => geminiFreeKeys().length > 0 || !!geminiPaidKey();
+/**
+ * Each model has its OWN daily quota per project, so when the best one is used up the next one still answers:
+ * smart 3.8 → 3.7 → 3.6 Flash, lite 3.5 → 3.1 Flash-Lite, listening 3.8 → the proven 3.5 alias. Decisions: one model.
+ */
+export function modelLadder(task: SpendTask): string[] {
+  const first = geminiModelFor(task);
+  if (task === "decide") return [first];
+  const rest = task === "listen" ? ["gemini-3.5-flash"] : SPEND_TASKS[task].tier === "smart" ? ["gemini-3.7-flash", "gemini-3.6-flash"] : ["gemini-3.1-flash-lite"];
+  return Array.from(new Set([first, ...rest]));
+}
+export type GeminiTry = { key: string; model: string; paid: boolean };
+/**
+ * The attempts for one piece of work, in order: every free key × the model ladder, then — only on "Pay as you go",
+ * only when the spend store is wired (so every cent is counted) and only inside the monthly cap / today's ceiling —
+ * the paid key × the ladder. `paidOnly`: the free tier may not be used (decisions: Google trains on free-tier data).
+ * Pure ordering + gates; the callers make the requests and record the spend with `noteSpend(..., paid)`.
+ */
+export async function geminiTries(task: SpendTask, opts: { search?: boolean; paidOnly?: boolean } = {}): Promise<GeminiTry[]> {
+  const ladder = modelLadder(task);
+  const out: GeminiTry[] = [];
+  if (!opts.paidOnly && (!opts.search || (await spendGate(task, { search: true })).ok)) {
+    for (const key of geminiFreeKeys()) for (const model of ladder) out.push({ key, model, paid: false });
+  }
+  const paid = geminiPaidKey();
+  if (paid && admin && (await spendGate(task, { search: opts.search, billed: true })).ok) {
+    for (const model of ladder) out.push({ key: paid, model, paid: true });
+  }
+  return out;
 }
 
 // ---- Brave Search (a member's own free key: $5 of searches a month ≈ 1,000) ----------------------------------
@@ -208,14 +251,16 @@ export const BRAVE_CAP = braveCap;
 
 type GeminiBody = { usageMetadata?: Usage; candidates?: { groundingMetadata?: { webSearchQueries?: string[] } }[] } | null;
 /** Record what an answer cost (always — on the free tier it shows what the work would cost on a paid plan). */
-export async function noteSpend(task: SpendTask, model: string, body: GeminiBody): Promise<number> {
+export async function noteSpend(task: SpendTask, model: string, body: GeminiBody, paid = false): Promise<number> {
   const scope = scopeId();
   const queries = (body?.candidates?.[0]?.groundingMetadata?.webSearchQueries || []).length;
   const s = await spendState(scope).catch(() => ({ month: 0, today: 0, searches: 0 }));
   const usd = costOf(model, body?.usageMetadata, queries, s.searches);
-  s.month += usd; s.today += usd; s.searches += queries;
+  // Only what the pay-as-you-go key spent is money ("usd-"); a free key's use is what it WOULD cost ("free-").
+  if (paid) { s.month += usd; s.today += usd; }
+  s.searches += queries;
   if (admin) {
-    await Promise.resolve(admin.rpc("ai_budget_use", { p_route: scoped(`usd-${task}`), p_units: usd })).catch(() => null);
+    await Promise.resolve(admin.rpc("ai_budget_use", { p_route: scoped(`${paid ? "usd" : "free"}-${task}`), p_units: usd })).catch(() => null);
     if (queries) await Promise.resolve(admin.rpc("ai_budget_use", { p_route: scoped("gsearch"), p_units: queries })).catch(() => null);
   }
   return usd;
@@ -227,36 +272,41 @@ export async function spendReport(cfgValue: unknown) {
   const cfg = readSpendConfig(cfgValue);
   const now = new Date();
   const day = utcDay(now);
-  const tasks: Record<string, { month: number; today: number; calls: number }> = {};
+  // month / today = money (the pay-as-you-go key); free / freeCalls = what free keys did (what it WOULD cost).
+  const tasks: Record<string, { month: number; today: number; calls: number; free: number; freeCalls: number }> = {};
   const byDay: Record<string, number> = {};
   let searches = 0;
   if (admin) {
-    const { data } = await admin.from("ai_budget").select("route, day, units, calls").gte("day", monthStart(now)).or("route.like.usd-*,route.like.gsearch*").limit(3000);
+    const { data } = await admin.from("ai_budget").select("route, day, units, calls").gte("day", monthStart(now)).or("route.like.usd-*,route.like.free-*,route.like.gsearch*").limit(3000);
     for (const r of (data || []) as { route: string; day: string; units: number; calls: number }[]) {
       const at = r.route.indexOf("@");
       if ((at < 0 ? "" : r.route.slice(at + 1)) !== scope) continue;
       const units = Number(r.units) || 0;
       if (r.route.startsWith("gsearch")) { searches += units; continue; }
-      const task = (at < 0 ? r.route : r.route.slice(0, at)).slice(4);
-      const t = (tasks[task] ||= { month: 0, today: 0, calls: 0 });
-      t.month += units; t.calls += Number(r.calls) || 0;
-      if (r.day === day) t.today += units;
-      byDay[r.day] = (byDay[r.day] || 0) + units;
+      const billed = r.route.startsWith("usd-");
+      const task = (at < 0 ? r.route : r.route.slice(0, at)).slice(billed ? 4 : 5);
+      const t = (tasks[task] ||= { month: 0, today: 0, calls: 0, free: 0, freeCalls: 0 });
+      if (billed) {
+        t.month += units; t.calls += Number(r.calls) || 0;
+        if (r.day === day) t.today += units;
+        byDay[r.day] = (byDay[r.day] || 0) + units;
+      } else { t.free += units; t.freeCalls += Number(r.calls) || 0; }
     }
   }
   const month = Object.values(tasks).reduce((s, t) => s + t.month, 0);
   const today = Object.values(tasks).reduce((s, t) => s + t.today, 0);
+  const freeWorth = Object.values(tasks).reduce((s, t) => s + t.free, 0);
   const state = { month, today, searches };
   const days = daysIn(now);
   const elapsed = now.getUTCDate();
   const brave = await braveUsed().catch(() => 0);
   return {
-    cfg, month, today, searches, freeSearches: FREE_SEARCHES, searchStop: SEARCH_STOP, brave, braveCap: braveCap(),
+    cfg, month, today, freeWorth, keys: { free: geminiFreeKeys().length, paid: !!geminiPaidKey() }, searches, freeSearches: FREE_SEARCHES, searchStop: SEARCH_STOP, brave, braveCap: braveCap(),
     ceiling: dailyCeiling(cfg, state, now), days, elapsed,
     // Straight-line estimate for the whole month from the days so far.
     projected: elapsed ? Math.round((month / elapsed) * days * 100) / 100 : 0,
     byDay, tasks,
-    models: Object.fromEntries((Object.keys(SPEND_TASKS) as SpendTask[]).filter((t) => t !== "test").map((t) => [t, { model: geminiModelFor(t), label: SPEND_TASKS[t].label, priority: SPEND_TASKS[t].priority, price: priceOf(geminiModelFor(t), now.toISOString()) }])),
+    models: Object.fromEntries((Object.keys(SPEND_TASKS) as SpendTask[]).filter((t) => t !== "test").map((t) => [t, { model: geminiModelFor(t), ladder: modelLadder(t), label: SPEND_TASKS[t].label, priority: SPEND_TASKS[t].priority, price: priceOf(geminiModelFor(t), now.toISOString()) }])),
     blocked: { high: !spendVerdict(cfg, state, "prices", now).ok, low: !spendVerdict(cfg, state, "listen", now).ok },
   };
 }

@@ -25,7 +25,7 @@ const env = (name: string) => (typeof Deno !== "undefined" ? Deno.env.get(name) 
 /** Every credential name a member's own key replaces (all of them are "" for a member without that key). */
 export const CRED_NAMES = [
   "YOUTUBE_API_KEYS", "YOUTUBE_API_KEY",
-  "GEMINI_API_KEYS", "GEMINI_API_KEY", "GROQ_API_KEYS", "GROQ_API_KEY", "OPENROUTER_API_KEYS", "OPENROUTER_API_KEY",
+  "GEMINI_API_KEYS", "GEMINI_API_KEY", "GEMINI_PAID_API_KEY", "GROQ_API_KEYS", "GROQ_API_KEY", "OPENROUTER_API_KEYS", "OPENROUTER_API_KEY",
   "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_AI_TOKENS", "CLOUDFLARE_AI_TOKEN", "ANTHROPIC_API_KEY",
   "HUNTER_API_KEY", "CLAY_API_KEY", "BRAVE_API_KEY",
   "YTAI_API_KEY", "SUPADATA_API_KEY", "TUBEALFRED_API_KEY", "TRANSCRIPTAPI_API_KEY",
@@ -58,6 +58,7 @@ export function credsFrom(keys: Partial<Record<Service, string[]>>): Record<stri
   const list = (s: Service) => (keys[s] || []).filter(Boolean);
   if (list("youtube").length) { out.YOUTUBE_API_KEYS = list("youtube").join(","); out.YOUTUBE_API_KEY = ""; }
   if (list("gemini").length) { out.GEMINI_API_KEYS = list("gemini").join(","); out.GEMINI_API_KEY = ""; }
+  if (list("gemini_paid").length) out.GEMINI_PAID_API_KEY = list("gemini_paid")[0];
   if (list("groq").length) { out.GROQ_API_KEYS = list("groq").join(","); out.GROQ_API_KEY = ""; }
   if (list("openrouter").length) { out.OPENROUTER_API_KEYS = list("openrouter").join(","); out.OPENROUTER_API_KEY = ""; }
   if (list("cloudflare").length) {
