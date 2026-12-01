@@ -16,7 +16,7 @@
 
 import { cred, currentRing, scoped } from "./keyring.ts";
 
-export type SpendTask = "prices" | "kits" | "replies" | "followups" | "import" | "brand_research" | "site_find" | "listen" | "verify" | "people" | "family" | "decide" | "test";
+export type SpendTask = "prices" | "kits" | "replies" | "followups" | "import" | "brand_research" | "site_find" | "listen" | "verify" | "people" | "family" | "decide" | "inbound" | "test";
 
 /** Which model family each task uses, and whether it may run on the last part of the budget. */
 export const SPEND_TASKS: Record<SpendTask, { label: string; tier: "lite" | "smart"; priority: "high" | "low" }> = {
@@ -32,6 +32,7 @@ export const SPEND_TASKS: Record<SpendTask, { label: string; tier: "lite" | "sma
   site_find: { label: "Finding official websites", tier: "lite", priority: "low" },
   listen: { label: "Listening to sponsor clips", tier: "smart", priority: "low" },
   decide: { label: "Quick yes / no checks", tier: "lite", priority: "low" },
+  inbound: { label: "Inbound: who wants to work with you", tier: "lite", priority: "high" },
   test: { label: "Provider tests", tier: "lite", priority: "high" },
 };
 

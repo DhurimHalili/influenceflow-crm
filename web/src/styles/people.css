@@ -434,3 +434,18 @@ fieldset.rules-grid:disabled .rules-steps { opacity: .6; }
   .pf-sl-row > .avatar, .pf-sl-row > [class*="avatar"] { display: none; }
   .pf-sl-row > .pf-acts { grid-column: 1 / -1; justify-self: end; }
 }
+
+/* Country missing on a brand person (Autopilot needs it for their working hours) — the hazard-tape yellow */
+.bpl-tag.missing { cursor: pointer; font: inherit; font-size: 10.5px; font-weight: 800; color: color-mix(in srgb, var(--warning) 70%, var(--text)); border: 1px dashed color-mix(in srgb, var(--warning) 65%, var(--line)); background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--warning) 16%, var(--surface-solid)) 0 6px, color-mix(in srgb, var(--warning) 6%, var(--surface-solid)) 6px 12px); }
+.bpl-tag.missing:hover { border-style: solid; }
+.bpl-tag.missing:focus-visible { outline: 2px solid var(--warning); outline-offset: 2px; }
+.bpp-missing { container-type: inline-size; position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: start; padding: 13px 14px 13px 18px; border-radius: 14px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line)); background: linear-gradient(100deg, color-mix(in srgb, var(--warning) 13%, var(--surface-solid)), var(--surface-solid) 75%); }
+.bpp-missing::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background: repeating-linear-gradient(-45deg, var(--warning) 0 6px, color-mix(in srgb, var(--warning) 30%, var(--text)) 6px 12px); }
+.bpp-missing-ico { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: color-mix(in srgb, var(--warning) 22%, var(--surface-solid)); color: color-mix(in srgb, var(--warning) 75%, var(--text)); }
+.bpp-missing strong { display: block; font-size: 13.5px; color: var(--text); }
+.bpp-missing small { display: block; font-size: 12px; color: var(--text-soft); line-height: 1.45; margin-top: 2px; }
+.bpp-missing-list { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.bpp-missing-list .bpl-btn { max-width: 100%; }
+@container (max-width: 420px) { .bpp-missing-list { grid-column: 1 / -1; } }
+@media (prefers-reduced-motion: no-preference) { .bpp-missing-ico svg { animation: bpp-nudge 2.4s ease-out 1; } }
+@keyframes bpp-nudge { 0%, 70%, 100% { transform: none; } 78% { transform: rotate(-8deg); } 86% { transform: rotate(8deg); } 94% { transform: rotate(-4deg); } }

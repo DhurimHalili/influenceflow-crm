@@ -25,6 +25,8 @@ import type { Creator, EmailEvent, Followup } from "../types";
 export type { Creator, EmailEvent, Followup, FollowupRules } from "../types";
 import type { FollowupState, Lane } from "./followupEngine.ts";
 import { zonesOf } from "./zones.ts";
+import { tldCountry } from "./geo.ts";
+import type { Hours } from "./smartTime.ts";
 import { answerKind, clashWhy, lastQuestion, pairFit, questionKind, type QuestionKind } from "./followupPairing.ts";
 
 export const ROUNDS = [1, 2, 3, 4] as const;
@@ -73,15 +75,24 @@ export function fillTemplate(text: string, vars: { name?: string; my_name?: stri
 
 /** fill: top up your daily goal with follow-ups from `start` to midnight. cap: most follow-ups the CRM sends a day (0 = as many as the goal needs). */
 /** brands: Autopilot may also send brand follow-ups (off until you turn it on — Autopilot → Brands). */
-export type AutopilotPrefs = { fill: boolean; start: string; cap: number; brands: boolean };
-export const DEFAULT_AUTOPILOT: AutopilotPrefs = { fill: false, start: "21:00", cap: 0, brands: false };
+/** Brand people get follow-ups only inside these hours of their own day ("08:00"–"17:00", Monday–Friday by default). */
+export type BrandHoursPref = { from: string; to: string; workdays: boolean };
+export type AutopilotPrefs = { fill: boolean; start: string; cap: number; brands: boolean; brand_hours: BrandHoursPref };
+export const DEFAULT_BRAND_HOURS: BrandHoursPref = { from: "08:00", to: "17:00", workdays: true };
+export const DEFAULT_AUTOPILOT: AutopilotPrefs = { fill: false, start: "21:00", cap: 0, brands: false, brand_hours: DEFAULT_BRAND_HOURS };
 
 export function readAutopilot(value: unknown): AutopilotPrefs {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const start = typeof v.start === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.start) ? v.start : DEFAULT_AUTOPILOT.start;
   const cap = Number.isFinite(Number(v.cap)) ? Math.max(0, Math.min(500, Math.round(Number(v.cap)))) : 0;
-  return { fill: v.fill === true, start, cap, brands: v.brands === true };
+  const h = (v.brand_hours && typeof v.brand_hours === "object" ? v.brand_hours : {}) as Record<string, unknown>;
+  const hm = (x: unknown, d: string) => typeof x === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(x) ? x : d;
+  let from = hm(h.from, DEFAULT_BRAND_HOURS.from), to = hm(h.to, DEFAULT_BRAND_HOURS.to);
+  if (minutesOf(to) - minutesOf(from) < 60) { from = DEFAULT_BRAND_HOURS.from; to = DEFAULT_BRAND_HOURS.to; }
+  return { fill: v.fill === true, start, cap, brands: v.brands === true, brand_hours: { from, to, workdays: h.workdays !== false } };
 }
+/** The planner's form of your brand working hours. */
+export const brandHoursOf = (p: AutopilotPrefs): Hours => ({ from: minutesOf(p.brand_hours.from), to: minutesOf(p.brand_hours.to), workdays: p.brand_hours.workdays });
 
 /** "21:00" → minutes after midnight. */
 export const minutesOf = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
@@ -116,6 +127,10 @@ export type Ready = {
   id: string; name: string; round: Round; threadId: string; mailbox: string; subject: string;
   /** Your email in that thread they'd be answering: the latest one (theirs never exists). */
   lastGmailId: string; firstAt: number; lastAt: number; overdueDays: number; zones: string[]; country: string;
+  /** Brand people: only inside these working hours of THEIR day (Mon–Fri 8:00–17:00 by default). */
+  hours?: Hours;
+  /** Where `country` came from: the person you saved, the brand's own facts / website, or unknown (your own working day). */
+  countryBy?: "person" | "brand" | "";
   /** A brand's person (Autopilot → Brands): which brand, which lane (`brandLanes` key), their address, how the words address them. */
   brand?: { id: string; name: string; lane: string; to: string; person: string };
 };
@@ -434,7 +449,9 @@ export const laneId = (brandId: string, lane: string) => `${brandId}|${lane}`;
 export const splitLane = (id: string) => { const i = id.indexOf("|"); return i < 0 ? null : { brandId: id.slice(0, i), lane: id.slice(i + 1) }; };
 
 export type BrandPoolIn = {
-  brands: { brand: { id: string; name: string; pipeline_status: string; archived_at: string | null; contact_channel?: string; email_followups?: boolean }; lanes: Lane[]; answered: boolean }[];
+  brands: { brand: { id: string; name: string; pipeline_status: string; archived_at: string | null; contact_channel?: string; email_followups?: boolean; domain?: string | null; company_check?: unknown }; lanes: Lane[]; answered: boolean }[];
+  /** Brand working hours (`preferences.autopilot.brand_hours`, `readHours`). */
+  hours?: Hours;
   mailboxes: string[];
   templates: TemplateBook;
   /** Lane ids with a follow-up waiting (or done with today). */
@@ -448,6 +465,21 @@ export type BrandPoolIn = {
 export function brandAnswered(brandId: string, events: EmailEvent[], followups: Followup[]): boolean {
   return events.some((e) => e.entity_type === "brand" && e.entity_id === brandId && e.direction === "in" && (e.reply_kind || "") !== "auto")
     || followups.some((f) => f.brand_id === brandId && f.kind === "reply");
+}
+
+/**
+ * Where a brand person works: the country saved on the person (their own — a brand's people can sit in different
+ * countries), else the brand's own country (the one you set in its company facts, then its country website), else
+ * unknown → the planner uses YOUR working day.
+ */
+export function laneCountry(lane: Pick<Lane, "contact">, brand: { domain?: string | null; company_check?: unknown }): { country: string; by: "person" | "brand" | "" } {
+  const person = String(lane.contact?.country || "").trim();
+  if (person && zonesOf(person).length) return { country: person, by: "person" };
+  const mine = ((brand.company_check as { mine?: { country?: string } } | null)?.mine?.country || "").trim();
+  if (mine && zonesOf(mine).length) return { country: mine, by: "brand" };
+  const tld = tldCountry(String(brand.domain || ""));
+  if (tld && zonesOf(tld).length) return { country: tld, by: "brand" };
+  return { country: "", by: "" };
 }
 
 export function brandAutopilotPool(input: BrandPoolIn): Pool {
@@ -486,7 +518,7 @@ export function brandAutopilotPool(input: BrandPoolIn): Pool {
       out.ready.push({
         id, name, round: round as Round, threadId: thread, mailbox, subject: (mail[0].subject || "").replace(/^\s*(re|fwd?)\s*:\s*/gi, ""),
         lastGmailId: last.gmail_id, firstAt: new Date(mail[0].at).getTime(), lastAt: new Date(last.at).getTime(),
-        overdueDays: s.overdueDays, zones: [], country: "",
+        overdueDays: s.overdueDays, ...(() => { const c = laneCountry(l, b); return { zones: zonesOf(c.country), country: c.country, countryBy: c.by }; })(), hours: input.hours,
         brand: { id: b.id, name: b.name, lane: l.key, to: l.email.toLowerCase(), person: l.kind === "person" ? l.label : "" },
       });
     }

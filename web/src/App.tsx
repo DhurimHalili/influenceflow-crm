@@ -24,6 +24,7 @@ const InvoicesPage = lazy(() => import("./components/Money").then((m) => ({ defa
 const PitchPage = lazy(() => import("./pages/PitchPage"));
 const MatchPage = lazy(() => import("./pages/MatchPage"));
 const AutopilotPage = lazy(() => import("./pages/AutopilotPage"));
+const InboundPage = lazy(() => import("./pages/InboundPage"));
 const MediaKitPage = lazy(() => import("./pages/MediaKitPage"));
 const InfluencersPage = lazy(() => import("./pages/InfluencersPage"));
 const InfluencerDetailPage = lazy(() => import("./pages/InfluencersPage").then((module) => ({ default: module.InfluencerDetailPage })));
@@ -101,6 +102,7 @@ export default function App() {
                   <Route path="pitch" element={<PitchPage />} />
                   <Route path="match" element={<MatchPage />} />
                   <Route path="autopilot" element={<AutopilotPage />} />
+                  <Route path="inbound" element={<InboundPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                   <Route path="setup" element={<SetupKeysPage />} />
                   <Route path="members" element={<MembersPage />} />
@@ -108,7 +110,7 @@ export default function App() {
                   <Route path="deleted" element={<DeletedPage />} />
                   <Route path="help" element={<HelpPage />} />
                   <Route path="hire" element={<Navigate to="/app" replace />} />
-                  <Route path="leads" element={<Navigate to="/app" replace />} />
+                  <Route path="leads" element={<Navigate to="/app/inbound" replace />} />
                 </Route>
                 <Route path="*" element={<NotFound />} />
               </Routes>

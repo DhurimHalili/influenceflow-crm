@@ -224,6 +224,12 @@ const firstAt = NOW - 7 * 86400_000;
     const sent: string[] = [];
     const res = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], sent), bq, rows, world([], { creators: [], brandWorld: bw({ brands: [] }) }), NOW);
     eq("brand no longer Contacted / No reply → cancelled", [res.status, res.reason], ["cancelled", "status"]);
+  {
+    const sent: unknown[] = [];
+    // Their working day is over (here: a 1-minute window that's never now) → never sent, whatever was planned.
+    const res = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], sent), bq, rows, world([], { creators: [], brandWorld: bw({ hours: { from: 0, to: 1, workdays: false } }) }), NOW);
+    eq("brand person outside their working hours → cancelled, nothing sent", [res.status, res.reason, sent.length], ["cancelled", "their_off_hours", 0]);
+  }
   }
 }
 

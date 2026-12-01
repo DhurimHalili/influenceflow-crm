@@ -7,6 +7,7 @@ import { Sheet,
   Receipt, Handshake, PlaneTakeoff,
 } from "lucide-react";
 import { AutopilotProvider, useAutopilot, useAutopilotPrefs } from "../contexts/AutopilotContext";
+import { useInbound } from "../lib/inbound";
 import { FillAsk } from "./FillAsk";
 import { LimitBanner } from "./LimitGuard";
 import { dayStartIn } from "../lib/zones";
@@ -46,6 +47,7 @@ const lossIcons: Record<string, typeof CircleDollarSign> = {
 const navSections = [
   { label: "Overview", items: [{ to: "/app", label: "Dashboard", icon: LayoutDashboard, end: true }, { to: "/app/reports", label: "Reports", icon: TrendingUp }] },
   { label: "Manage", items: [
+    { to: "/app/inbound", label: "Inbound", icon: Inbox },
     { to: "/app/influencers", label: "Influencers", icon: Users },
     { to: "/app/autopilot", label: "Autopilot", icon: PlaneTakeoff },
     { to: "/app/brands", label: "Brands", icon: Building2 },
@@ -100,6 +102,16 @@ function FillBanner() {
   if (!ap.fill || !d || d.short <= 0 || d.declined || d.extra_ok || d.day !== auto.todayKey) return null;
   if (Date.now() < dayStartIn(auto.zone, Date.now()) + minutesOf(ap.start) * 60_000) return null;
   return <FillAsk short={d.short} banner />;
+}
+
+/** The Inbound nav item's count: people who want to work with you (sure + to check). */
+function InboundCount() {
+  const data = useData();
+  const cloud = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(data.profile.id || "") && !data.demoSeeded;
+  const rows = useInbound(cloud);
+  const sure = (rows || []).filter((r) => r.status === "new").length, check = (rows || []).filter((r) => r.status === "unsure").length;
+  const n = sure + check;
+  return n > 0 ? <b className={`nav-due ${sure ? "nav-leads" : "nav-follow"}`} title={`${sure} want to work with you${check ? ` · ${check} to check` : ""}`}>{n}</b> : null;
 }
 
 /** The Autopilot nav item's count: follow-ups waiting to go today. */
@@ -334,7 +346,7 @@ function Shell() {
       <div className="sidebar-top"><Logo /><button className="mobile-close" onClick={() => setMobileOpen(false)}><X size={19} /></button></div>
       <nav className="side-nav">
         {navSections.map((section) => (
-          <div className="nav-section" key={section.label}><span className="nav-label">{section.label}</span>{section.items.filter((item) => !("owner" in item) || isOwner).map((item) => <NavLink key={item.to} to={item.to} end={"end" in item ? item.end : false} className={({ isActive }) => isActive ? "active" : ""}><item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.label === "Autopilot" && <AutopilotCount />}{item.label === "Calendar" && dueToday > 0 && <b className="nav-due" title={`${dueToday} due today or overdue`}>{dueToday}</b>}{(item.label === "Influencers" || item.label === "Brands") && (() => { const kind = item.label === "Influencers" ? "creator" : "brand"; const n = chase.due.filter((c) => c.type === kind).length + chase.reply.filter((c) => c.type === kind).length; return n > 0 ? <b className="nav-due nav-follow" title={`${n} need a follow-up or a reply`}>{n}</b> : null; })()}{item.label === "Invoices" && invoicesDue > 0 && <b className="nav-due" title={`${invoicesDue} invoice${invoicesDue === 1 ? "" : "s"} to chase today`}>{invoicesDue}</b>}{item.label === "Members" && waitingMembers > 0 && <b className="nav-due nav-leads" title={`${waitingMembers} ${waitingMembers === 1 ? "person is" : "people are"} waiting for your approval`}>{waitingMembers}</b>}{item.label === "Archive" && <b>{data.creators.filter((x) => x.archived_at).length + data.brands.filter((x) => x.archived_at).length + data.campaigns.filter((x) => x.archived_at).length || ""}</b>}</NavLink>)}</div>
+          <div className="nav-section" key={section.label}><span className="nav-label">{section.label}</span>{section.items.filter((item) => !("owner" in item) || isOwner).map((item) => <NavLink key={item.to} to={item.to} end={"end" in item ? item.end : false} className={({ isActive }) => isActive ? "active" : ""}><item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.label === "Autopilot" && <AutopilotCount />}{item.label === "Inbound" && <InboundCount />}{item.label === "Calendar" && dueToday > 0 && <b className="nav-due" title={`${dueToday} due today or overdue`}>{dueToday}</b>}{(item.label === "Influencers" || item.label === "Brands") && (() => { const kind = item.label === "Influencers" ? "creator" : "brand"; const n = chase.due.filter((c) => c.type === kind).length + chase.reply.filter((c) => c.type === kind).length; return n > 0 ? <b className="nav-due nav-follow" title={`${n} need a follow-up or a reply`}>{n}</b> : null; })()}{item.label === "Invoices" && invoicesDue > 0 && <b className="nav-due" title={`${invoicesDue} invoice${invoicesDue === 1 ? "" : "s"} to chase today`}>{invoicesDue}</b>}{item.label === "Members" && waitingMembers > 0 && <b className="nav-due nav-leads" title={`${waitingMembers} ${waitingMembers === 1 ? "person is" : "people are"} waiting for your approval`}>{waitingMembers}</b>}{item.label === "Archive" && <b>{data.creators.filter((x) => x.archived_at).length + data.brands.filter((x) => x.archived_at).length + data.campaigns.filter((x) => x.archived_at).length || ""}</b>}</NavLink>)}</div>
         ))}
       </nav>
       <SauceTicker />

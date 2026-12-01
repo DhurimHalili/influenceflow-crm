@@ -1,6 +1,7 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/autopilot.test.ts
 import { assignTemplates, autopilotPool, brandAnswered, brandAutopilotPool, splitLane, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
-import { planTimes } from "./smartTime";
+import { awakeAt, DEFAULT_WORK_HOURS, localWeekday, planTimes, readHours } from "./smartTime";
+import { laneCountry } from "./autopilot";
 import { countryCode, dayEndIn, dayKeyIn, dayStartIn, localMinute, offsetMin, zonesOf } from "./zones";
 import { followupState, type FollowupState } from "./followupEngine";
 import type { Creator, EmailEvent, Followup, FollowupRules } from "../types";
@@ -62,7 +63,7 @@ check("23:30: India asleep, the no-country one goes", [tight.unplaced.map((u) =>
 // ----- templates ---------------------------------------------------------------------------------
 const book = (n: Record<number, string[]>): TemplateBook => readTemplates(Object.fromEntries(Object.entries(n).map(([r, list]) => [r, list.map((text, i) => ({ id: `r${r}t${i}`, name: `T${i}`, text }))])));
 check("bad template entries dropped", readTemplates({ 1: [{ id: "ok-1", name: "A", text: "Hi" }, { id: "ok-1", text: "dup" }, { id: "x", text: "too short id" }, { id: "ok-2", text: "  " }, "junk"] })[1].map((t) => t.id), ["ok-1"]);
-check("autopilot prefs defaults", readAutopilot(null), { fill: false, start: "21:00", cap: 0, brands: false });
+check("autopilot prefs defaults", readAutopilot(null), { fill: false, start: "21:00", cap: 0, brands: false, brand_hours: { from: "08:00", to: "17:00", workdays: true } });
 check("brand sending only when switched on", readAutopilot({ brands: "yes" }).brands, false);
 check("fill tokens", fillTemplate("Hi {first_name},\nfrom {my_name} at {agency}", { name: "Sam Rivera", my_name: "Dhurim", agency: "" }), "Hi Sam,\nfrom Dhurim at");
 const counts = (m: Map<string, string>) => { const c: Record<string, number> = {}; for (const v of m.values()) c[v] = (c[v] || 0) + 1; return Object.values(c).sort((a, b) => b - a); };
@@ -217,6 +218,29 @@ if (fail) { console.log(`\n${fail} failed`); process.exit(1); }
   const ev = [{ id: "e1", gmail_id: "g1", thread_id: "t1", direction: "in", entity_type: "creator", entity_id: "h1", at: "2026-10-10T10:00:00Z", reply_kind: "" } as never];
   const p = autopilotPool({ creators: [{ id: "h1", name: "Ohio", country: "", pipeline_status: "replied", archived_at: null, contact_channel: "email", email_followups: true } as never], followups: [], events: ev, states: st, mailboxes: ["g@x.com"], templates: { 1: [], 2: [], 3: [], 4: [] } });
   check("by hand after 4 follow-ups → held for a new thread", [p.byHand.length, p.held.map((h) => h.why)], [0, ["new-thread"]]);
+}
+
+// Brand working hours (owner, Dec 1 2026: "9 PM in Germany = wait for tomorrow")
+{
+  const H = DEFAULT_WORK_HOURS;
+  const tue21 = Date.parse("2026-12-01T20:00:00Z"); // Tuesday 21:00 Berlin
+  check("Germany at 21:00 → closed", awakeAt(["Europe/Berlin"], tue21, H), false);
+  check("Germany at 10:00 Tuesday → open", awakeAt(["Europe/Berlin"], Date.parse("2026-12-01T09:00:00Z"), H), true);
+  check("Saturday 10:00 → closed (Mon–Fri)", awakeAt(["Europe/Berlin"], Date.parse("2026-12-05T09:00:00Z"), H), false);
+  check("…unless any day is allowed", awakeAt(["Europe/Berlin"], Date.parse("2026-12-05T09:00:00Z"), { ...H, workdays: false }), true);
+  check("Tuesday is 2", localWeekday("Europe/Berlin", tue21), 2);
+  const plan = planTimes([{ id: "de", mailbox: "a@x.com", zones: ["Europe/Berlin"], firstAt: tue21 - 86_400_000, hours: H }, { id: "us", mailbox: "a@x.com", zones: ["America/New_York", "America/Los_Angeles"], firstAt: tue21 - 86_400_000, hours: H }], { now: tue21, userZone: "Europe/Belgrade" });
+  check("your 21:00: Germany can't go today, the US can (their afternoon)", [plan.unplaced.map((u) => [u.id, u.why]), plan.placed.map((p) => p.id)], [[["de", "closed"]], ["us"]]);
+  const p = plan.placed[0];
+  check("…and lands inside US working hours on both coasts", [awakeAt(["America/New_York", "America/Los_Angeles"], p.at, H)], [true]);
+  check("Germany reopens tomorrow 08:00 Berlin", new Date(plan.unplaced[0].opensAt || 0).toISOString(), "2026-12-02T07:00:00.000Z");
+  const noCountry = planTimes([{ id: "x", mailbox: "a@x.com", zones: [], firstAt: tue21 - 86_400_000, hours: H }], { now: tue21, userZone: "Europe/Belgrade" });
+  check("no country: your own working day (21:00 → not today)", noCountry.unplaced.map((u) => u.why), ["closed"]);
+  check("hours setting: bad values fall back", [readHours({ from: "09:00", to: "18:30" }), readHours({ from: "17:00", to: "08:00" })], [{ from: 540, to: 1110, workdays: true }, { from: 480, to: 1020, workdays: true }]);
+  check("person's country first", laneCountry({ contact: { country: "Germany" } as never }, { domain: "acme.co.uk" }), { country: "Germany", by: "person" });
+  check("else the brand's website country", laneCountry({ contact: { country: "" } as never }, { domain: "acme.co.uk" }), { country: "GB", by: "brand" });
+  check("else unknown", laneCountry({}, { domain: "acme.com" }), { country: "", by: "" });
+  check("default prefs carry 08:00–17:00", readAutopilot(undefined).brand_hours, { from: "08:00", to: "17:00", workdays: true });
 }
 
 console.log("\nall autopilot tests passed");

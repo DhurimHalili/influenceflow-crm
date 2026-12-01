@@ -3,7 +3,7 @@ import { useAuth } from "./AuthContext";
 import { useData } from "./DataContext";
 import { invoke, useGmail } from "./GmailContext";
 import { hasSupabase, supabase } from "../lib/supabase";
-import { autopilotPool, brandAnswered, brandAutopilotPool, laneId, readAutopilot, readTemplates, type Pool, type Round } from "../lib/autopilot";
+import { autopilotPool, brandAnswered, brandAutopilotPool, brandHoursOf, laneId, readAutopilot, readTemplates, type Pool, type Round } from "../lib/autopilot";
 import { brandLanes } from "../lib/followupEngine";
 import { brandRulesOf } from "../lib/prefs";
 import type { BrandContact, EmailEvent, Followup } from "../types";
@@ -142,6 +142,9 @@ export function AutopilotProvider({ children }: { children: ReactNode }) {
   // Brand people (lanes) — the same rule the server uses (`brandAutopilotPool`), from what's already in memory.
   const brandTemplates = useMemo(() => readTemplates((prefs as unknown as Record<string, unknown> | undefined)?.brand_followup_templates), [prefs]);
   const brandRules = useMemo(() => brandRulesOf(prefs), [prefs]);
+  // Brand people only get follow-ups inside their working hours (their country; default Mon–Fri 8:00–17:00).
+  const hoursKey = JSON.stringify(readAutopilot(prefs?.autopilot).brand_hours);
+  const brandHours = useMemo(() => brandHoursOf(readAutopilot(prefs?.autopilot)), [hoursKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const brandSkip = useMemo(() => new Set(items.filter((i) => i.brand_id && (i.status === "pending" || i.status === "sending" || (i.day === todayKey && (i.status === "sent" || i.status === "failed" || (i.status === "cancelled" && !["goal_met", "fill_off", "day_over", "by_you", "brands_off"].includes(i.reason)))))).map((i) => laneId(i.brand_id!, i.lane_key || ""))), [items, todayKey]);
   const brandPool = useMemo(() => {
     const live = data.brands.filter((b) => !b.archived_at);
@@ -153,8 +156,8 @@ export function AutopilotProvider({ children }: { children: ReactNode }) {
     const brands = live.filter((b) => ev.has(b.id)).map((b) => ({ brand: b, lanes: brandLanes(b, people.get(b.id) || [], ev.get(b.id) || [], fu.get(b.id) || [], brandRules), answered: brandAnswered(b.id, ev.get(b.id) || [], fu.get(b.id) || []) }));
     const addr = new Set<string>();
     for (const w of wrong.values()) if (w.kind === "brand" && w.address) addr.add(w.address.toLowerCase());
-    return brandAutopilotPool({ brands, mailboxes: sendBoxes, templates: brandTemplates, queued: brandSkip, paused: chase.today.followupsPaused, bounced: addr });
-  }, [data.brands, data.emailEvents, data.followups, data.contacts, brandRules, sendBoxes, brandTemplates, brandSkip, chase.today.followupsPaused, wrong]);
+    return brandAutopilotPool({ brands, mailboxes: sendBoxes, templates: brandTemplates, queued: brandSkip, paused: chase.today.followupsPaused, bounced: addr, hours: brandHours });
+  }, [data.brands, data.emailEvents, data.followups, data.contacts, brandRules, sendBoxes, brandTemplates, brandSkip, chase.today.followupsPaused, wrong, brandHours]);
   const fits = useMemo(() => {
     const taken = items.filter((i) => i.status === "pending" || i.status === "sending").map((i) => ({ mailbox: i.mailbox, at: new Date(i.send_at).getTime() }));
     return planTimes(pool.ready.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, weight: r.overdueDays })), { now: clock, userZone: zone, taken, seed: 7 });
