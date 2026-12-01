@@ -53,25 +53,25 @@ export type Lead = {
 export const LEAD_THRESHOLD = 6;
 
 const EMAIL_RE = /[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-const FREE_MAIL = new Set([
+export const FREE_MAIL = new Set([
   "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "yahoo.fr", "ymail.com", "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com", "msn.com",
   "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "yandex.com",
   "yandex.ru", "zoho.com", "qq.com", "163.com", "naver.com", "hey.com", "tutanota.com", "fastmail.com", "orange.fr", "free.fr", "libero.it", "t-online.de",
 ]);
-const ROBOT = /^(no-?reply|do-?not-?reply|donotreply|noreply-[\w-]+|notifications?|notify|alerts?|mailer-daemon|postmaster|bounces?|newsletters?|digest|receipts?|billing|invoices?|automated|auto-confirm|calendar-notification|security|verify|verification)([+._-].*)?$/i;
+export const ROBOT = /^(no-?reply|do-?not-?reply|donotreply|noreply-[\w-]+|notifications?|notify|alerts?|mailer-daemon|postmaster|bounces?|newsletters?|digest|receipts?|billing|invoices?|automated|auto-confirm|calendar-notification|security|verify|verification)([+._-].*)?$/i;
 const FORM_SENDERS = /(^|\.)(wix\.com|wixforms\.com|squarespace\.com|squarespace-mail\.com|webflow\.(io|com)|formspree\.io|typeform\.com|jotform\.com|tally\.so|hubspot\.com|hsforms\.com|framer\.com|framerforms\.com|carrd\.co|getform\.io|usebasin\.com|formsubmit\.co|wpforms\.com|elementor\.com|godaddy\.com|shopify\.com|weebly\.com|jimdo\.com|netlify\.com|formkeep\.com|google\.com)$/i;
 const FORM_SUBJECT = /(new (form )?(submission|message|inquiry|enquiry|lead|contact)|form submission|contact (form|request)|website (enquiry|inquiry|message)|you (have|got|received) a new (message|submission|lead)|someone (filled|submitted|sent)|message from your (website|site))/i;
 const AUTO_SUBJECT = /^(auto(matic)?[ -]?reply|out of (the )?office|ooo\b|away from|undeliver|delivery (status|failure|has failed)|returned mail|mail delivery|read:|accepted:|declined:|invitation:|updated invitation)/i;
 
 // ---- warm-up traffic ---------------------------------------------------------
 // TrulyInbox: "Phone_N0: 123456789" (and look-alikes with O/0, space, dash).
-const WARMUP_PHONE = /\bph(one)?[_\s.-]*n[o0][_\s.]*[:#=-]?\s*\+?\d[\d\s-]{6,}\d/i;
+export const WARMUP_PHONE = /\bph(one)?[_\s.-]*n[o0][_\s.]*[:#=-]?\s*\+?\d[\d\s-]{6,}\d/i;
 // Other tools tag messages with a short mixed code (e.g. "7XK2PQ") or name themselves.
-const WARMUP_TAG = /(^|[\s|•·\-–—:#[(])(?=[A-Z0-9]{5,10}\b)(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,10}([\s)\]]|$)/;
-const WARMUP_WORDS = /\b(warm[ -]?up|trulyinbox|lemwarm|mailreach|warmbox|warmy|mailivery|instantly warm|smartlead warm|folderly|mailwarm|inboxally)\b/i;
+export const WARMUP_TAG = /(^|[\s|•·\-–—:#[(])(?=[A-Z0-9]{5,10}\b)(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,10}([\s)\]]|$)/;
+export const WARMUP_WORDS = /\b(warm[ -]?up|trulyinbox|lemwarm|mailreach|warmbox|warmy|mailivery|instantly warm|smartlead warm|folderly|mailwarm|inboxally)\b/i;
 
 // ---- sales pitches: never a lead, whatever else they say ---------------------
-const PITCH = new RegExp([
+export const PITCH = new RegExp([
   "demand generation", "lead gen(eration)?", "appointment setting", "marketing automation", "sales automation", "outbound (sales|campaigns?)", "cold (email|outreach) (service|campaigns?)",
   "we can help (you|your)", "we help (agencies|agency owners|brands|companies|businesses|founders|creators)", "helping (agencies|brands|companies|businesses|creators) (to )?(grow|scale|get)",
   "our (platform|software|tool|app|saas|solution|service|services|product) (helps|can|will|lets|allows)", "(software|saas) (solution|platform)", "free trial", "(book|schedule|hop on) a (quick )?(call|demo|meeting)", "calendly\\.com",
@@ -84,16 +84,16 @@ const PITCH = new RegExp([
 ].map((p) => `\\b${p}\\b`).join("|"), "i");
 
 // ---- the two halves of each category ------------------------------------------
-const CREATOR_SELF = /\b(i'?m|i am|i'm a|we are|we're) (a |an )?(\w+ ){0,2}(content creator|creator|youtuber|tiktoker|streamer|influencer|podcaster|vlogger)\b|\bmy (youtube|tiktok|instagram|twitch|kick) (channel|account|page)\b|\bmy (channel|audience|community) (has|is|reaches|grew)\b|\bi (make|create|post|upload) (\w+ )?(videos|content|shorts|reels)\b|\b\d+(\.\d+)?\s?(k|m|thousand|million)?\+?\s?(subscribers|subs|followers)\b/i;
-const CREATOR_ASK = /\b(looking for|seeking|searching for|need|want|would love|interested in|open to) (a |an |some )?(new )?(management|manager|agency|representation|talent agency)\b|\b(represent|manage|sign) (me|my channel)\b|\b(join|be part of|be on|get on) (your )?(roster|agency|talent roster|network)\b|\bsign (with|to) (you|your agency)\b|\bmanagement (deal|contract|agreement|offer)\b|\b(would|could|do) (you|your agency) (be interested in |consider )?(represent|manag|sign)(ing)?\b/i;
-const BRAND_SELF = /\b(our|my) (brand|company|product|products|app|game|startup|store|shop|skincare line|clothing line|collection)\b|\bwe (are|'re) (a|an) [\w\s&-]{0,30}(brand|company|startup|label)\b|\b(i'?m|i am) (the |a )?[\w\s]{0,25}(marketing|brand|partnerships?|influencer|growth|social media)[\w\s]{0,12}(manager|lead|director|head|coordinator|specialist)\b|\bon behalf of [A-Z][\w&]+/i;
-const BRAND_ASK = /\b(looking for|looking to (work|partner) with|want(ing)? to (work|partner) with|searching for|need|hire|book|source|find) [\w\s,]{0,25}(creators|influencers|youtubers|tiktokers|streamers|talent)\b|\b(influencer|creator) (campaign|marketing campaign|program|partnership)s?\b|\bwork with (your|some of your) (creators|talent|influencers|roster)\b|\b(your )?(roster|talent)('s)? (rates|availability|media kits?)\b|\b(sponsor|sponsorship) (of|for|with) (your|one of your|a few of your) (creators|talent)\b/i;
-const AGENCY_SELF = /\b(our|my) (influencer marketing|influencer|talent management|talent|creator management|creator|management) (agency|company|network|firm)\b|\b(we are|we're|we run|i run|i own|i manage|i'?m (the )?(founder|co-?founder|ceo|head|director|partner|owner) (of|at))\b[\s\S]{0,60}?\b(influencer marketing|talent management|creator management|influencer|talent|creator) (agency|company|network|firm)\b|\bas an? (influencer marketing|talent|creator|influencer) agency\b|\b(mcn|multi-channel network)\b/i;
-const AGENCY_ASK = /\b(partner(ship)?|collaborat\w*|work together|team up|join forces|co-?operat\w*|referral (deal|partnership)|revenue share)\b/i;
-const AGENCY_ASSETS = /\b(our|your) (brands|brand clients|clients|talent|creators|roster|influencers)\b|\b(share|exchange|refer|swap|connect|bring) (our |your )?(brands|clients|talent|creators|deals|campaigns)\b|\bbrands? (for|to) your (creators|talent|roster)\b|\b(creators|talent) for our (brands|clients)\b/i;
+export const CREATOR_SELF = /\b(i'?m|i am|i'm a|we are|we're) (a |an )?(\w+ ){0,2}(content creator|creator|youtuber|tiktoker|streamer|influencer|podcaster|vlogger)\b|\bmy (youtube|tiktok|instagram|twitch|kick) (channel|account|page)\b|\bmy (channel|audience|community) (has|is|reaches|grew)\b|\bi (make|create|post|upload) (\w+ )?(videos|content|shorts|reels)\b|\b\d+(\.\d+)?\s?(k|m|thousand|million)?\+?\s?(subscribers|subs|followers)\b/i;
+export const CREATOR_ASK = /\b(looking for|seeking|searching for|need|want|would love|interested in|open to) (a |an |some )?(new )?(management|manager|agency|representation|talent agency)\b|\b(represent|manage|sign) (me|my channel)\b|\b(join|be part of|be on|get on) (your )?(roster|agency|talent roster|network)\b|\bsign (with|to) (you|your agency)\b|\bmanagement (deal|contract|agreement|offer)\b|\b(would|could|do) (you|your agency) (be interested in |consider )?(represent|manag|sign)(ing)?\b/i;
+export const BRAND_SELF = /\b(our|my) (brand|company|product|products|app|game|startup|store|shop|skincare line|clothing line|collection)\b|\bwe (are|'re) (a|an) [\w\s&-]{0,30}(brand|company|startup|label)\b|\b(i'?m|i am) (the |a )?[\w\s]{0,25}(marketing|brand|partnerships?|influencer|growth|social media)[\w\s]{0,12}(manager|lead|director|head|coordinator|specialist)\b|\bon behalf of [A-Z][\w&]+/i;
+export const BRAND_ASK = /\b(looking for|looking to (work|partner) with|want(ing)? to (work|partner) with|searching for|need|hire|book|source|find) [\w\s,]{0,25}(creators|influencers|youtubers|tiktokers|streamers|talent)\b|\b(influencer|creator) (campaign|marketing campaign|program|partnership)s?\b|\bwork with (your|some of your) (creators|talent|influencers|roster)\b|\b(your )?(roster|talent)('s)? (rates|availability|media kits?)\b|\b(sponsor|sponsorship) (of|for|with) (your|one of your|a few of your) (creators|talent)\b/i;
+export const AGENCY_SELF = /\b(our|my) (influencer marketing|influencer|talent management|talent|creator management|creator|management) (agency|company|network|firm)\b|\b(we are|we're|we run|i run|i own|i manage|i'?m (the )?(founder|co-?founder|ceo|head|director|partner|owner) (of|at))\b[\s\S]{0,60}?\b(influencer marketing|talent management|creator management|influencer|talent|creator) (agency|company|network|firm)\b|\bas an? (influencer marketing|talent|creator|influencer) agency\b|\b(mcn|multi-channel network)\b/i;
+export const AGENCY_ASK = /\b(partner(ship)?|collaborat\w*|work together|team up|join forces|co-?operat\w*|referral (deal|partnership)|revenue share)\b/i;
+export const AGENCY_ASSETS = /\b(our|your) (brands|brand clients|clients|talent|creators|roster|influencers)\b|\b(share|exchange|refer|swap|connect|bring) (our |your )?(brands|clients|talent|creators|deals|campaigns)\b|\bbrands? (for|to) your (creators|talent|roster)\b|\b(creators|talent) for our (brands|clients)\b/i;
 
-const LINK = /(youtube\.com\/|youtu\.be\/|tiktok\.com\/@|instagram\.com\/|twitch\.tv\/|kick\.com\/)/i;
-const BUDGET = /\b(budget|paid|fee|rates?|compensat\w+|\$\s?\d|€\s?\d|£\s?\d|usd|eur)\b/i;
+export const LINK = /(youtube\.com\/|youtu\.be\/|tiktok\.com\/@|instagram\.com\/|twitch\.tv\/|kick\.com\/)/i;
+export const BUDGET = /\b(budget|paid|fee|rates?|compensat\w+|\$\s?\d|€\s?\d|£\s?\d|usd|eur)\b/i;
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 /** Gmail snippets and HTML bodies arrive entity-encoded (&#39; …). */
@@ -106,20 +106,20 @@ export const decodeEntities = (text: string) =>
     return ENTITIES[code.toLowerCase()] ?? m;
   });
 
-const addressesIn = (value: string | undefined) => Array.from(new Set((value || "").match(EMAIL_RE)?.map((e) => e.toLowerCase()) || []));
-const domainOf = (email: string) => email.split("@")[1] || "";
-const displayName = (header: string) => {
+export const addressesIn = (value: string | undefined) => Array.from(new Set((value || "").match(EMAIL_RE)?.map((e) => e.toLowerCase()) || []));
+export const domainOf = (email: string) => email.split("@")[1] || "";
+export const displayName = (header: string) => {
   const m = header.match(/^\s*"?([^"<]+?)"?\s*</);
   return m ? m[1].trim().slice(0, 120) : "";
 };
-const companyFrom = (domain: string) => {
+export const companyFrom = (domain: string) => {
   const parts = domain.split(".");
   const core = parts.length > 2 && ["co", "com", "org", "net"].includes(parts[parts.length - 2]) ? parts[parts.length - 3] : parts[parts.length - 2] || "";
   return core ? core.charAt(0).toUpperCase() + core.slice(1) : "";
 };
 
 /** Quoted replies and signatures say nothing about what *this* sender wants. */
-const ownWords = (body: string) => {
+export const ownWords = (body: string) => {
   const lines = body.replace(/\r/g, "").split("\n");
   const out: string[] = [];
   for (const line of lines) {

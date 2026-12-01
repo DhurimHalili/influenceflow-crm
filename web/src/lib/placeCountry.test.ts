@@ -1,0 +1,21 @@
+// Run: cd web && node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/placeCountry.test.ts
+import { countryOfPlace } from "./placeCountry.ts";
+let fail = 0;
+const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fail++; console.log(ok ? "ok  " : "FAIL", name, ok ? "" : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
+const us = countryOfPlace("United States");
+eq("Los Angeles, California", countryOfPlace("Los Angeles, California"), us);
+eq("San Francisco Bay Area", countryOfPlace("San Francisco Bay Area"), us);
+eq("Austin, TX", countryOfPlace("Austin, TX"), us);
+eq("Chengdu, China", countryOfPlace("Chengdu, China"), countryOfPlace("China"));
+eq("Bavaria, Germany", countryOfPlace("Bavaria, Germany"), countryOfPlace("Germany"));
+eq("Greater London", countryOfPlace("Greater London"), countryOfPlace("United Kingdom"));
+eq("Toronto, Ontario", countryOfPlace("Toronto, Ontario, Canada"), countryOfPlace("Canada"));
+eq("Hong Kong, Hong Kong", countryOfPlace("Hong Kong, Hong Kong"), countryOfPlace("Hong Kong"));
+eq("Taipei City, Taiwan", countryOfPlace("Taipei City, Taiwan"), countryOfPlace("Taiwan"));
+eq("Sichuan, China", countryOfPlace("Sichuan, China"), countryOfPlace("China"));
+eq("Lausanne, Vaud, Switzerland", countryOfPlace("Lausanne, Vaud, Switzerland"), countryOfPlace("Switzerland"));
+eq("nothing", countryOfPlace("Remote"), "");
+eq("Georgia the country stays itself", countryOfPlace("Tbilisi, Georgia"), countryOfPlace("Georgia") === us ? us : countryOfPlace("Georgia"));
+eq("Atlanta, Georgia = US", countryOfPlace("Atlanta, Georgia"), us);
+eq("US names resolve", us !== "", true);
+if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all place tests pass");

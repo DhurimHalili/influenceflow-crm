@@ -234,7 +234,7 @@ const priority = (a: Ready, b: Ready) => b.overdueDays - a.overdueDays || a.roun
  */
 export async function planFor(admin: Admin, kit: Kit, w: World, rows: Row[], ready: Ready[], o: { now: number; count: number; from?: number; seed?: number; taken: { mailbox: string; at: number }[]; room?: Map<string, number> | null; perBox?: Record<string, number> | null }): Promise<PlanOut> {
   const seed = o.seed ?? (hash(`${w.userId}|${o.now}`) % 100000);
-  const items = (list: Ready[]): PlanItem[] => list.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, weight: r.overdueDays }));
+  const items = (list: Ready[]): PlanItem[] => list.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, weight: r.overdueDays, ...(r.hours ? { hours: r.hours } : {}) }));
   // Who can go at all today (their day overlaps the rest of yours) — the count is capped at that.
   const all = planTimes(items(ready), { now: o.now, userZone: w.tz, from: o.from, taken: o.taken, seed });
   const fits = new Set(all.placed.map((p) => p.id));
@@ -386,6 +386,8 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
   if (now - sendAt > 15 * MIN && zones.length && !awakeAt(zones, now)) return "their_night";
   if (q.brand_id) {
     if (!w.brandWorld) return "status";
+    // Brand people: only inside their working hours, whatever was planned (a late cron, a changed setting).
+    if (!awakeAt(zones.length ? zones : [w.tz], now, w.brandWorld.hours)) return "their_off_hours";
     return brandReason(q as never, w, w.brandWorld, await ourSends(admin, w.userId, q), now);
   }
   const c = w.creators.find((x) => x.id === q.creator_id);
@@ -484,7 +486,7 @@ const REASON_TEXT: Record<string, string> = {
   no_answer: "its words didn't answer the question in your last email (add an answer in Settings → Follow-up templates)",
   brands_off: "brand follow-ups were switched off in Autopilot",
   replied: "they replied", you_followed_up: "you followed up yourself", scheduled_in_gmail: "you scheduled one in Gmail", goal_met: "your goal was already met",
-  day_over: "the day ended before it could go", mailbox_full: "the mailbox reached its daily limit", their_night: "it was too late in their day", status: "they're no longer Contacted / No reply", gone: "the conversation is gone from Gmail", fill_off: "the night fill was switched off",
+  day_over: "the day ended before it could go", mailbox_full: "the mailbox reached its daily limit", their_night: "it was too late in their day", their_off_hours: "it was outside their working hours", status: "they're no longer Contacted / No reply", gone: "the conversation is gone from Gmail", fill_off: "the night fill was switched off",
 };
 
 /** Apply what happened to a queued row (and log it on the influencer's timeline). */
@@ -698,7 +700,7 @@ export async function prepareOne(admin: Admin, kit: Kit, userId: string, creator
   const ranked = w.templates[r.round].map((t) => ({ id: t.id, name: t.name, text: fillTemplate(t.text, { name, my_name: w.name, agency: w.prefs.agency_name }), score: Math.round((s[t.id]?.score ?? 0.6) * 100) / 100, echo: !!s[t.id]?.echo, clash: !!s[t.id]?.clash, why: s[t.id]?.why || "", by: s[t.id]?.by || "rules" })).sort((a, b) => Number(a.clash) - Number(b.clash) || Number(a.echo) - Number(b.echo) || b.score - a.score);
   const prevText = prev.get(r.id)?.text || "";
   const taken = pending.map((p) => ({ mailbox: p.mailbox, at: new Date(p.send_at).getTime() }));
-  const smart = planTimes([{ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt }], { now, userZone: w.tz, taken, seed: hash(r.id) % 1000 });
+  const smart = planTimes([{ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, ...(r.hours ? { hours: r.hours } : {}) }], { now, userZone: w.tz, taken, seed: hash(r.id) % 1000 });
   const placed = smart.placed[0];
   const asleep = smart.unplaced[0];
   return {

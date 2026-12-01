@@ -1,5 +1,5 @@
 import { NoTemplateCard } from "./NoTemplate";
-import { ArrowRight, Building2, CheckCircle2, Clock3, Hourglass, Layers, MailPlus, PlaneTakeoff, Reply, Send, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, Briefcase, Building2, Globe2, Pencil, CheckCircle2, Clock3, Hourglass, Layers, MailPlus, PlaneTakeoff, Reply, Send, ShieldCheck, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAutopilot } from "../contexts/AutopilotContext";
@@ -11,7 +11,9 @@ import { daysAgoLabel } from "../lib/utils";
 import type { Brand, BrandContact, EmailEvent, Followup } from "../types";
 import { Avatar, Button } from "./ui";
 import { useToast } from "../contexts/ToastContext";
-import { readAutopilot, readTemplates, ROUNDS } from "../lib/autopilot";
+import { readAutopilot, readTemplates, ROUNDS, DEFAULT_BRAND_HOURS, type BrandHoursPref } from "../lib/autopilot";
+import { planTimes } from "../lib/smartTime";
+import { placeOf } from "../lib/zones";
 import { dateFmt } from "../lib/days";
 import type { PlanAnswer, QueueItem } from "../contexts/AutopilotContext";
 import { WriteEmail } from "./WriteEmail";
@@ -47,7 +49,7 @@ function what(l: Lane): string {
   return "";
 }
 
-const REASON: Record<string, string> = { replied: "Someone at the brand answered", you_followed_up: "You wrote them yourself", scheduled_in_gmail: "You scheduled one in Gmail", brands_off: "Brand sending was switched off", status: "Brand no longer Contacted / No reply", gone: "Their address or thread changed", mailbox_full: "Mailbox reached its limit", day_over: "The day ended first", their_night: "Too late in their day", by_you: "Cancelled by you", no_answer: "Words didn't fit your last email" };
+const REASON: Record<string, string> = { replied: "Someone at the brand answered", you_followed_up: "You wrote them yourself", scheduled_in_gmail: "You scheduled one in Gmail", brands_off: "Brand sending was switched off", status: "Brand no longer Contacted / No reply", gone: "Their address or thread changed", mailbox_full: "Mailbox reached its limit", day_over: "The day ended first", their_night: "Too late in their day", their_off_hours: "Outside their working hours", by_you: "Cancelled by you", no_answer: "Words didn't fit your last email" };
 
 /** Autopilot for brands: off until you switch it on; your brand templates; one person at a brand at a time. */
 function BrandAutopilot({ zone }: { zone: string }) {
@@ -103,6 +105,7 @@ function BrandAutopilot({ zone }: { zone: string }) {
     {!ap.brands ? <p className="bd-off">Off — nothing is ever sent to a brand by itself. Turn it on, then you pick how many to send and see who, which words and when before anything is queued.</p> : <>
       {!templates && <p className="bd-warn"><Layers size={14} aria-hidden="true" /> No brand templates yet — brands never get your influencer words. <Link to="/app/settings#follow-templates-brands">Write brand templates <ArrowRight size={13} /></Link></p>}
       {templates > 0 && <NoTemplateCard held={pool.held} kind="brand" />}
+      <WorkHours zone={zone} value={ap.brand_hours} onSave={(h) => { data.updateProfile({ preferences: { ...prefs, autopilot: { ...ap, brand_hours: h } } }); toast(`Brand follow-ups now go ${h.from}–${h.to} their time${h.workdays ? ", Monday to Friday" : ", any day"}`, "success"); }} />
       <div className="bd-auto-row">
         <div className="bd-auto-num"><b>{pool.ready.length}</b><span>ready to send</span></div>
         <div className="bd-auto-why">{pool.byHand.length > 0 && <span>{pool.byHand.length} answered — yours to write</span>}{[...held.entries()].map(([k, v]) => <span key={k}>{v} {HELD[k] || k}</span>)}{templates > 0 && <Link to="/app/settings#follow-templates-brands"><Layers size={12} aria-hidden="true" /> {templates} brand template{templates === 1 ? "" : "s"}</Link>}</div>
@@ -115,9 +118,10 @@ function BrandAutopilot({ zone }: { zone: string }) {
         <header><b>{plan.rows.length - off.size} brand follow-up{plan.rows.length - off.size === 1 ? "" : "s"}</b><small><Clock3 size={12} aria-hidden="true" /> Not started — nothing is queued until you press Start</small><button type="button" className="ap-x" onClick={() => setPlan(null)} aria-label="Close the plan"><X size={16} /></button></header>
         <ol>{plan.rows.map((r) => <li key={r.creatorId} className={off.has(r.creatorId) ? "off" : ""}>
           <time>{hm(r.at)}</time>
-          <span className="bd-plan-who"><strong>{r.name}</strong><small>{r.templateName} · {r.round === 1 ? "1st" : r.round === 2 ? "2nd" : r.round === 3 ? "3rd" : "4th"} follow-up · {r.mailbox.split("@")[0]}</small><em>{r.text.split("\n").filter(Boolean).slice(0, 2).join(" ")}</em></span>
+          <span className="bd-plan-who"><strong>{r.name}</strong><small>{r.templateName} · {r.round === 1 ? "1st" : r.round === 2 ? "2nd" : r.round === 3 ? "3rd" : "4th"} follow-up · {r.mailbox.split("@")[0]} · {r.theirClock} {r.zone ? placeOf(r.zone) : "your time"}</small><em>{r.text.split("\n").filter(Boolean).slice(0, 2).join(" ")}</em></span>
           <button type="button" className="bpl-btn ghost" onClick={() => setOff((d) => { const x = new Set(d); if (x.has(r.creatorId)) x.delete(r.creatorId); else x.add(r.creatorId); return x; })}>{off.has(r.creatorId) ? "Add back" : "Leave out"}</button>
         </li>)}</ol>
+        {plan.asleep.length > 0 && <p className="bd-warn"><Briefcase size={14} aria-hidden="true" /> {plan.asleep.length} can't go today — outside their working hours. They're offered again when their day starts.</p>}
         {(plan.blocked || []).length > 0 && <p className="bd-warn">{plan.blocked!.length} can't go: no brand template answers the question in your last email to them.</p>}
         <footer><span>Cancelled by itself the moment anyone at the brand answers.</span><Button onClick={() => void start()} loading={busy === "start"} disabled={plan.rows.length - off.size <= 0}><PlaneTakeoff size={15} /> Start · {plan.rows.length - off.size}</Button></footer>
       </div>}
@@ -131,6 +135,39 @@ function BrandAutopilot({ zone }: { zone: string }) {
       </li>)}</ol>
     </div>}
   </section>;
+}
+
+/** "Not today": who can't get their follow-up before your day ends, because their working day is over (or hasn't started). */
+function WorkHours({ zone, value, onSave }: { zone: string; value: BrandHoursPref; onSave: (h: BrandHoursPref) => void }) {
+  const auto = useAutopilot();
+  const [edit, setEdit] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const fit = useMemo(() => planTimes(auto.brandPool.ready.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, weight: r.overdueDays, ...(r.hours ? { hours: r.hours } : {}) })), { now: Date.now(), userZone: zone, seed: 7 }), [auto.brandPool.ready, zone]);
+  const byId = useMemo(() => new Map(auto.brandPool.ready.map((r) => [r.id, r])), [auto.brandPool.ready]);
+  const closed = fit.unplaced.filter((u) => u.why === "closed");
+  const noCountry = auto.brandPool.ready.filter((r) => !r.country).length;
+  const when = (ms: number | null, z: string) => ms ? dateFmt({ weekday: "short", hour: "numeric", minute: "2-digit", timeZone: z || zone }).format(ms) : "";
+  const ok = draft.to > draft.from && Number(draft.to.slice(0, 2)) * 60 + Number(draft.to.slice(3)) - (Number(draft.from.slice(0, 2)) * 60 + Number(draft.from.slice(3))) >= 60;
+  return <div className="bd-hours">
+    <div className="bd-hours-head">
+      <span className="bd-hours-ico" aria-hidden="true"><Briefcase size={16} /></span>
+      <div><b>Only in their working hours</b><small>{value.from}–{value.to} in each person's own country{value.workdays ? ", Monday to Friday" : ", any day"} — never their evening, even if you emailed them at night. People at one brand in different countries each get their own time.</small></div>
+      {!edit && <button type="button" className="bpl-btn ghost" onClick={() => { setDraft(value); setEdit(true); }}><Pencil size={13} /> Change</button>}
+    </div>
+    {edit && <form className="bd-hours-form" onSubmit={(e) => { e.preventDefault(); if (ok) { onSave(draft); setEdit(false); } }}>
+      <label>From <input type="time" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value || DEFAULT_BRAND_HOURS.from })} /></label>
+      <label>To <input type="time" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value || DEFAULT_BRAND_HOURS.to })} /></label>
+      <label className="switch-row"><input type="checkbox" checked={draft.workdays} onChange={(e) => setDraft({ ...draft, workdays: e.target.checked })} /><span className="switch" aria-hidden="true" /><span>Monday to Friday only</span></label>
+      <span className="bd-hours-btns"><Button size="sm" type="submit" disabled={!ok}>Save hours</Button><Button size="sm" variant="ghost" type="button" onClick={() => setEdit(false)}>Cancel</Button>{(draft.from !== DEFAULT_BRAND_HOURS.from || draft.to !== DEFAULT_BRAND_HOURS.to || !draft.workdays) && <button type="button" className="text-link" onClick={() => setDraft(DEFAULT_BRAND_HOURS)}>Back to 08:00–17:00</button>}</span>
+      {!ok && <small className="bd-hours-err">Leave at least one hour between From and To.</small>}
+    </form>}
+    {closed.length > 0 && <div className="bd-closed" role="status">
+      <b>{closed.length} can't be sent today — their working day is over or hasn't started</b>
+      <ul>{closed.slice(0, 8).map((u) => { const r = byId.get(u.id); return <li key={u.id}><span>{r?.name || u.id}</span><small><Globe2 size={11} aria-hidden="true" /> {u.zone ? `${placeOf(u.zone)} · now ${u.theirClock}` : `your time · now ${u.theirClock}`}{u.opensAt ? ` · next ${when(u.opensAt, u.zone)}` : ""}</small></li>; })}</ul>
+      {closed.length > 8 && <small>+{closed.length - 8} more</small>}
+    </div>}
+    {noCountry > 0 && <p className="bd-hours-note"><Globe2 size={12} aria-hidden="true" /> {noCountry} {noCountry === 1 ? "person has" : "people have"} no country saved — they go by your own working day until you add one on the brand's People.</p>}
+  </div>;
 }
 
 export function BrandDesk() {

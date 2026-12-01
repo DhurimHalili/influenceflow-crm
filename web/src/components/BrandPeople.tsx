@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, Copy, Crown, Inbox, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, ChevronDown, Copy, Crown, Inbox, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
@@ -8,6 +8,7 @@ import { brandLanes, flagFor, leadLane, type Lane } from "../lib/followupEngine"
 import { seniorityOf } from "../lib/peopleFinder";
 import { findCountry } from "../lib/countries";
 import { brandRulesOf } from "../lib/prefs";
+import { readAutopilot } from "../lib/autopilot";
 import { dateLabel, daysAgoLabel } from "../lib/utils";
 import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EmailEvent, type EntityStatus } from "../types";
 import { FollowFlag } from "./Conversation";
@@ -130,7 +131,8 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave }: { brand: Brand
           {lead && <em className="bpl-tag lead">Next up</em>}
           {senior >= 5 && <em className="bpl-tag senior" title="C-level or founder"><Crown size={10} aria-hidden="true" /> Decision-maker</em>}
           {deals && <em className="bpl-tag deals" title="Their role covers creator deals"><ShieldCheck size={10} aria-hidden="true" /> Creator deals</em>}
-          {c?.country && <em className="bpl-tag place" title={`Based in ${placeName(c.country)}`}><MapPin size={10} aria-hidden="true" /> {placeName(c.country)}</em>}
+          {c?.country ? <em className="bpl-tag place" title={`Based in ${placeName(c.country)}`}><MapPin size={10} aria-hidden="true" /> {placeName(c.country)}</em>
+            : c && <button type="button" className="bpl-tag missing" onClick={() => onEdit(c)} title="Autopilot sends to them only in their working hours — add where they work"><AlertTriangle size={10} aria-hidden="true" /> Country missing</button>}
           {c && !["new", "contacted"].includes(c.pipeline_status) && <StatusBadge status={c.pipeline_status} />}
         </span>
       </div>
@@ -202,6 +204,10 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const kept = data.activities.some((a) => a.entity_id === brand.id && a.text.startsWith(`Kept ${brand.name} open`) && a.at >= latestNo);
   const askClose = saidNo.length > 0 && stillOpen.length > 0 && brand.pipeline_status !== "denied" && brand.pipeline_status !== "signed" && !kept;
   const { toast } = useToast();
+  // People with no country: Autopilot can't place them in their own working day (it falls back to yours).
+  const noCountry = contacts.filter((c) => !(c.country || "").trim() && c.pipeline_status !== "denied");
+  const hp = readAutopilot(prefs?.autopilot).brand_hours;
+  const hoursLabel = `${hp.from}–${hp.to}${hp.workdays ? " Mon–Fri" : ""}`;
   const closeBrand = () => {
     const before = brand.pipeline_status;
     data.updateBrand(brand.id, { pipeline_status: "denied" }, { activity: `${brand.name} updated to denied — closed after ${saidNo.map((l) => l.label).join(", ")} said no` });
@@ -223,6 +229,11 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
       <MessageCircleX size={18} aria-hidden="true" />
       <div><strong>{names(saidNo.map((l) => l.label))} said no for themselves, not for {brand.name}</strong><small>{names(stillOpen.map((l) => l.label))} {stillOpen.length === 1 ? "is" : "are"} still open, so {brand.name} isn't closed. Close it only if their no speaks for the brand.</small></div>
       <span className="bpp-decide-btns"><button type="button" className="bpl-btn" onClick={keepGoing}>Keep going</button><button type="button" className="bpl-btn danger" onClick={closeBrand}>Close {brand.name}</button></span>
+    </div>}
+    {noCountry.length > 0 && <div className="bpp-missing" role="status">
+      <span className="bpp-missing-ico" aria-hidden="true"><AlertTriangle size={16} /></span>
+      <div><strong>{noCountry.length === 1 ? `${noCountry[0].first_name || "One person"} has no country` : `${noCountry.length} people have no country`}</strong><small>Autopilot only emails brand people inside their own working hours ({hoursLabel}). Without a country it goes by your clock — add where each person works (not where {brand.name} is based).</small></div>
+      <span className="bpp-missing-list">{noCountry.slice(0, 4).map((c) => <button key={c.id} type="button" className="bpl-btn" onClick={() => onEdit(c)}><MapPin size={12} aria-hidden="true" /> {`${c.first_name} ${c.last_name}`.trim() || c.email}</button>)}{noCountry.length > 4 && <small>+{noCountry.length - 4}</small>}</span>
     </div>}
     {sorted.length > 0 ? <div className="bpp-grid">{sorted.map((l) => <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })} />)}
       <button type="button" className="bpl-add" onClick={() => onAdd()}><UserPlus size={18} aria-hidden="true" /><span><b>Add a person</b><small>Partnerships, influencer marketing, founder…</small></span></button>

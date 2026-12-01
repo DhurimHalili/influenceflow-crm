@@ -82,6 +82,7 @@ export function AiSpendSettings() {
       </div>
 
       <KeyFlow report={report} paid={saved.paid} />
+      <p className="aisp-own"><KeyRound size={13} aria-hidden="true" /><span>Your own keys only — every member brings theirs in <Link to="/app/settings#keys">Your API keys</Link> (a free Gemini key, and a pay-as-you-go one if you want). Nobody's work runs on someone else's key, and nobody else's bill is ever touched.</span></p>
 
       {saved.paid && <form className="aisp-cap" onSubmit={(e) => { e.preventDefault(); if (capOk && typedCap !== saved.monthly) save({ paid: true, monthly: typedCap }, `Monthly cap set to ${usd(typedCap)}`); }}>
         <label htmlFor="aisp-cap-input">Monthly cap</label>

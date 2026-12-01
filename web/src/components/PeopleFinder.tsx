@@ -4,12 +4,12 @@ import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useMatch } from "../contexts/MatchContext";
 import { useSessionState } from "../hooks/useSessionState";
+import { countryOfPlace } from "../lib/placeCountry";
 import { useToast } from "../contexts/ToastContext";
 import { keysCall } from "../lib/apiKeys";
 import { brandDomain } from "../lib/match";
 import { emailGuesses, groupPeople, LEVELS, linkedinSearch, MAX_TITLES, MIN_LEVEL, parsePasted, POWER_LABEL, readFinder, regionOf, shortlist, shownName, TITLE_IDEAS, type FinderPrefs, type Power, type Ranked, type SeniorityFilter } from "../lib/peopleFinder";
 import { useCompanies } from "./CompanyLens";
-import { findCountry } from "../lib/countries";
 import { hasSupabase, supabase } from "../lib/supabase";
 import { dateLabel } from "../lib/utils";
 import type { Brand, BrandContact } from "../types";
@@ -29,7 +29,7 @@ export type PersonRow = {
 const COLS = "id, brand_id, source, ext_id, first_name, middle_name, last_name, last_hint, title, seniority, has_email, email, email_status, linkedin_url, location, power, power_why, found_via, evidence, guesses, contact_id, found_at, unlocked_at, unlock_via";
 const VIA: Record<string, string> = { apollo: "Apollo", hunter: "Hunter", clay: "Clay", brave: "LinkedIn · Brave", gemini: "LinkedIn · Google" };
 /** "Lausanne, Vaud, Switzerland" → "Switzerland" when it's a listed country (for the contact's country). */
-const countryIn = (location = "") => { const parts = location.split(/,|·/).map((x) => x.trim()).filter(Boolean); for (let i = parts.length - 1; i >= 0; i--) { const c = findCountry(parts[i]); if (c) return c.name; } return ""; };
+const countryIn = (location = "") => countryOfPlace(location);
 const SENIORITY: { id: SeniorityFilter; label: string; hint: string }[] = [
   { id: "all", label: "Everyone", hint: "Every level" },
   { id: "manager", label: "Manager+", hint: "Managers and up" },
@@ -179,6 +179,19 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
   const web = m.status?.web;
   const ready = !!apollo?.configured || other || !!web?.brave || !!web?.gemini;
   const contactOf = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
+  // A person you added from here whose country is still empty takes it from where the search found them
+  // (Autopilot needs it for their working hours). Only empty fields are filled — never one you typed.
+  const filled = useRef(new Set<string>());
+  useEffect(() => {
+    for (const p of rows || []) {
+      const c = p.contact_id ? contactOf.get(p.contact_id) : undefined;
+      if (!c || (c.country || "").trim() || filled.current.has(c.id)) continue;
+      const country = countryIn(p.location || "");
+      if (!country) continue;
+      filled.current.add(c.id);
+      data.updateContact(c.id, { country });
+    }
+  }, [rows, contactOf]); // eslint-disable-line react-hooks/exhaustive-deps
   const added = (p: PersonRow) => !!p.contact_id && contactOf.has(p.contact_id);
 
   const lanes = useMemo(() => {

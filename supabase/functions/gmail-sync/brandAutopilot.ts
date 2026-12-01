@@ -8,16 +8,17 @@
 // Reads only the live brands' rows (never whole tables). Nothing here logs addresses, names or email text.
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { brandAnswered, brandAutopilotPool, laneId, readAutopilot, readTemplates, shiftToZone, splitLane, type Pool, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
+import { brandAnswered, brandAutopilotPool, brandHoursOf, laneId, readAutopilot, readTemplates, shiftToZone, splitLane, type Pool, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
 import { brandLanes, rulesFrom, type Lane } from "../../../web/src/lib/followupEngine.ts";
 import { followupsPaused, modeOn, normalizeWeekend } from "../../../web/src/lib/dayMode.ts";
 import { offsetMin } from "../../../web/src/lib/zones.ts";
 import type { Brand, BrandContact, EmailEvent, Followup, FollowupRules } from "../../../web/src/types/index.ts";
 import type { Row, World } from "./autopilot.ts";
+import type { Hours } from "../../../web/src/lib/smartTime.ts";
 
 type Admin = SupabaseClient;
 const LIVE = ["contacted", "no_reply"];
-const BRAND_COLS = "id, name, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, contact_email, contact_email_label, secondary_email, secondary_email_label";
+const BRAND_COLS = "id, name, domain, company_check, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, contact_email, contact_email_label, secondary_email, secondary_email_label";
 const EVENT_COLS = "gmail_id, thread_id, direction, entity_type, entity_id, at, created_at, mailbox, scheduled, reply_kind, message_key, in_reply_to, subject, counterpart, gone";
 const text = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const chunk = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
@@ -26,6 +27,8 @@ const canSend = (r: Row) => /gmail\.(send|modify|compose)|mail\.google\.com/.tes
 
 export type BrandWorld = {
   on: boolean;
+  /** Working hours of their day (Mon–Fri 8:00–17:00 unless you changed it). */
+  hours: Hours;
   rules: FollowupRules;
   templates: TemplateBook;
   brands: Brand[];
@@ -39,7 +42,9 @@ export type BrandWorld = {
 /** Live brands (Contacted / No reply) and only their people, mail and logged touches. */
 export async function loadBrandWorld(admin: Admin, w: World, only?: string[]): Promise<BrandWorld> {
   const prefs = w.prefs as Record<string, unknown>;
-  const on = readAutopilot(prefs.autopilot).brands;
+  const ap = readAutopilot(prefs.autopilot);
+  const on = ap.brands;
+  const hours = brandHoursOf(ap);
   const rules = rulesFrom(prefs.brand_followup_rules && typeof prefs.brand_followup_rules === "object" ? prefs.brand_followup_rules : prefs.followup_rules);
   const templates = readTemplates(prefs.brand_followup_templates);
   let q = admin.from("brands").select(BRAND_COLS).eq("user_id", w.userId).is("archived_at", null).in("pipeline_status", LIVE);
@@ -51,7 +56,7 @@ export async function loadBrandWorld(admin: Admin, w: World, only?: string[]): P
   const bounces: { to: string; at: string }[] = [];
   for (const part of chunk(ids, 120)) {
     const [{ data: cs }, { data: ev }, { data: fu }, { data: bo }] = await Promise.all([
-      admin.from("brand_contacts").select("id, brand_id, first_name, last_name, title, email, pipeline_status, date_contacted, lost_at").eq("user_id", w.userId).in("brand_id", part).limit(5000),
+      admin.from("brand_contacts").select("id, brand_id, first_name, last_name, title, email, country, pipeline_status, date_contacted, lost_at").eq("user_id", w.userId).in("brand_id", part).limit(5000),
       admin.from("email_events").select(EVENT_COLS).eq("user_id", w.userId).eq("entity_type", "brand").in("entity_id", part).is("bounced_at", null).order("at").limit(8000),
       admin.from("followups").select("id, brand_id, contact_id, kind, channel, at").eq("user_id", w.userId).in("brand_id", part).limit(5000),
       admin.from("email_events").select("bounce_to, bounced_at").eq("user_id", w.userId).eq("entity_type", "brand").in("entity_id", part).not("bounced_at", "is", null).limit(2000),
@@ -65,7 +70,7 @@ export async function loadBrandWorld(admin: Admin, w: World, only?: string[]): P
   followups.sort((a, b) => b.at.localeCompare(a.at));
   // Still wrong: a bounce with no email that reached that address after it.
   const bounced = new Set(bounces.filter((b) => !events.some((e) => e.direction === "out" && e.counterpart === b.to && e.at > b.at && !e.scheduled)).map((b) => b.to));
-  return { on, rules, templates, brands, contacts, events, followups, bounced };
+  return { on, hours, rules, templates, brands, contacts, events, followups, bounced };
 }
 
 /** Each brand's people as lanes, read on YOUR calendar (the server runs in UTC). */
@@ -94,7 +99,7 @@ export function brandPoolOf(w: World, bw: BrandWorld, rows: Row[], queued: Set<s
   const lanes = lanesOf(w, bw, now);
   return brandAutopilotPool({
     brands: bw.brands.map((b) => ({ brand: b, lanes: lanes.get(b.id) || [], answered: brandAnswered(b.id, bw.events, bw.followups) })),
-    mailboxes: rows.filter(canSend).map(mailboxOf), templates: bw.templates, queued, paused: pausedToday(w, now), bounced: bw.bounced,
+    mailboxes: rows.filter(canSend).map(mailboxOf), templates: bw.templates, queued, paused: pausedToday(w, now), bounced: bw.bounced, hours: bw.hours,
   });
 }
 

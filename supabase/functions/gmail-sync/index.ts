@@ -2,10 +2,11 @@ import { useSpendStore } from "../_shared/aiSpend.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { isSealed, openToken, sealToken } from "../_shared/googleTokens.ts";
-import { aiChain, aiEnabled, aiKeyCount, aiModel, aiProvider, aiReadyAt, planImport, QuotaExhausted, readReply, suggestFollowups, testAi, useKeyStore } from "../_shared/ai.ts";
+import { aiChain, aiEnabled, aiKeyCount, aiModel, aiProvider, aiReadyAt, classifyInbound, planImport, QuotaExhausted, readReply, suggestFollowups, testAi, useKeyStore } from "../_shared/ai.ts";
+import { mergeInbound, readInbound, worthAsking } from "../_shared/inbound.ts";
 import { clefStatus, useClefBudget } from "../_shared/clef.ts";
 import { asMember } from "../_shared/keyring.ts";
-import { decodeEntities, isWarmup } from "../_shared/leadScanner.ts";
+import { decodeEntities, isWarmup, precheck, type ScanInput } from "../_shared/leadScanner.ts";
 import { bounceOf } from "../_shared/bounce.ts";
 import { fillReply, templateFor } from "../../../web/src/lib/replyTemplate.ts";
 import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, replyRaw, replyRecipients, replySubject, threadUrl, type Msg, type SendAs } from "../_shared/replyDraft.ts";
@@ -89,7 +90,7 @@ const SENDS_PER_DAY = 400; // per mailbox, well under Gmail's own limits
 const MAX_MAILBOXES = 5;
 
 type Admin = SupabaseClient;
-type TokenRow = { id: string; user_id: string; access_token: string | null; refresh_token: string; expiry: string | null; email: string | null; scopes: string; history_id: string | null; last_sync_at: string | null; backfilled: string[] | null; sync_error?: string; connected_at?: string | null; updated_at?: string | null; send_day?: string | null; send_count?: number; leads_scanned_at?: string | null; coverage?: unknown; lead_queue?: string[] | null; read_at?: string | null; watch_expires_at?: string | null; read_lock_until?: string | null; track_lock_until?: string | null };
+type TokenRow = { id: string; user_id: string; access_token: string | null; refresh_token: string; expiry: string | null; email: string | null; scopes: string; history_id: string | null; last_sync_at: string | null; backfilled: string[] | null; sync_error?: string; connected_at?: string | null; updated_at?: string | null; send_day?: string | null; send_count?: number; leads_scanned_at?: string | null; coverage?: unknown; lead_queue?: string[] | null; read_at?: string | null; watch_expires_at?: string | null; read_lock_until?: string | null; track_lock_until?: string | null; inbound_at?: string | null };
 /** A CRM record an address belongs to; `via: "team"` = the address is on its team list (a manager / agency), not its own. */
 type Entity = { type: "creator" | "brand"; id: string; name?: string; via?: "team" };
 type TeamMember = { email: string; role?: string; removed?: boolean };
@@ -1472,6 +1473,79 @@ function sameCoverage(a: unknown, b: unknown): boolean {
   return strip(a) === strip(b);
 }
 
+/**
+ * Inbound v2 (owner, Dec 1 2026). Lists only what arrived since the last scan (inbox + spam, no promotions / social /
+ * forums), skips anyone already in the CRM and your own mailboxes, runs the cheap header filters, reads a body only
+ * for what passes (≤ 8 a run), then the rules (`readInbound`) and — for close calls, with quota — the AI's second
+ * opinion (`classifyInbound`). Kept: "new" when both agree, "unsure" when only one does (you confirm or reject).
+ * Someone you rejected or added is never brought back; nothing is added to your lists by itself.
+ */
+async function scanInbound(admin: Admin, row: TokenRow, token: string, own: Set<string>, book: Map<string, Entity[]>, deadline: number): Promise<number> {
+  const last = row.inbound_at ? Date.parse(row.inbound_at) : 0;
+  if (last && Date.now() - last < 10 * 60_000) return 0;
+  const since = Math.floor((last ? last - 5 * 60_000 : Date.now() - 3 * 86_400_000) / 1000);
+  const ids = ((await listIds(token, `(in:inbox OR in:spam) after:${since} -from:me -category:promotions -category:social -category:forums`, 1).catch(() => null)) as string[] | null);
+  if (!ids) return 0;
+  const stamp = new Date().toISOString();
+  await admin.from("gmail_tokens").update({ inbound_at: stamp }).eq("id", row.id);
+  row.inbound_at = stamp;
+  if (!ids.length) return 0;
+  const { data: seenRows } = await admin.from("inbound_leads").select("gmail_id").eq("user_id", row.user_id).in("gmail_id", ids.slice(0, 100));
+  const seen = new Set(((seenRows || []) as { gmail_id: string }[]).map((r) => r.gmail_id));
+  const metas = await fetchMetas(token, ids.filter((id) => !seen.has(id)).slice(0, 40), deadline - 5_000).catch(() => [] as Meta[]);
+  const ownList = Array.from(own);
+  const { data: me } = await admin.from("profiles").select("preferences").eq("id", row.user_id).maybeSingle();
+  const agency = String(((me?.preferences || {}) as { agency_name?: string }).agency_name || "");
+  let bodies = 8, asks = 4, saved = 0;
+  const found: Record<string, unknown>[] = [];
+  for (const m of metas) {
+    if (Date.now() > deadline - 4_000 || bodies <= 0) break;
+    const from = header(m, "From");
+    const sender = ((from.match(/[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i) || [""])[0]).toLowerCase();
+    if (!sender || own.has(sender) || book.has(sender)) continue;
+    const base: ScanInput = { from, replyTo: header(m, "Reply-To"), to: header(m, "To"), subject: header(m, "Subject"), snippet: decodeEntities(m.snippet || ""), labels: m.labelIds || [], headers: headersOf(m), own: ownList };
+    if (!precheck(base).ok) continue;
+    bodies--;
+    const full = await gmail<FullMessage>(token, `/messages/${m.id}?format=full`).catch(() => null);
+    const input: ScanInput = { ...base, body: full ? bodyOf(full).text.slice(0, 20_000) : "" };
+    const rules = readInbound(input);
+    let ai: Awaited<ReturnType<typeof classifyInbound>> = null;
+    if ((rules || worthAsking(input)) && asks > 0 && aiEnabled()) { asks--; ai = await classifyInbound({ from, subject: base.subject, body: input.body || base.snippet, agency }).catch(() => null); }
+    const keep = mergeInbound(rules, ai);
+    if (!keep) continue;
+    const email = (rules?.email || sender).toLowerCase();
+    if (own.has(email) || book.has(email)) continue;
+    const at = m.internalDate ? new Date(Number(m.internalDate)).toISOString() : new Date().toISOString();
+    const kind = rules?.kind || (ai && ai.kind !== "other" ? ai.kind : "unknown");
+    found.push({
+      email, name: (rules?.name || from.replace(/<[^>]*>/g, "").replace(/"/g, "").trim()).slice(0, 120), company: rules?.company || "", mailbox: mailboxOf(row),
+      kind, category: rules?.category || (kind === "brand" ? "brand_needs_creators" : kind === "creator" ? "creator_management" : kind === "agency" ? "agency_partnership" : ""),
+      score: rules?.score || 0, reasons: [...(rules?.reasons || []), ...(ai ? [`AI: ${ai.verdict === "yes" ? "wants to work with you" : ai.verdict === "no" ? "doesn't think so" : "not sure"}${ai.why ? ` — ${ai.why}` : ""}`] : [])].slice(0, 7),
+      subject: base.subject.slice(0, 300), snippet: base.snippet.slice(0, 300), summary: (rules?.summary || ai?.wants || "").slice(0, 300),
+      gmail_id: m.id, thread_id: m.threadId, via_form: !!rules?.viaForm, at, status: keep.status, found_by: keep.by,
+      ai_verdict: ai?.verdict || "", ai_why: (ai?.why || "").slice(0, 200), confidence: ai ? ai.confidence : 0,
+    });
+  }
+  if (!found.length) return 0;
+  // One row per person: a new email from someone already listed only refreshes it; one you rejected or added stays so.
+  const emails = Array.from(new Set(found.map((f) => String(f.email))));
+  const { data: had } = await admin.from("inbound_leads").select("id, email, status, messages, first_at").eq("user_id", row.user_id).in("email", emails);
+  const byEmail = new Map(((had || []) as { id: string; email: string; status: string; messages: number; first_at: string }[]).map((r) => [r.email, r]));
+  for (const f of found) {
+    const old = byEmail.get(String(f.email));
+    const { at, found_by, ...rest } = f as Record<string, unknown> & { at: string };
+    if (old) {
+      if (old.status === "dismissed" || old.status === "added") continue;
+      const { error } = await admin.from("inbound_leads").update({ ...rest, status: old.status === "new" ? "new" : rest.status, messages: (old.messages || 1) + 1, last_at: at, found_by, updated_at: new Date().toISOString() }).eq("id", old.id).eq("user_id", row.user_id);
+      if (!error) saved++;
+    } else {
+      const { error } = await admin.from("inbound_leads").insert({ user_id: row.user_id, ...rest, found_by, messages: 1, first_at: at, last_at: at });
+      if (!error) saved++;
+    }
+  }
+  return saved;
+}
+
 async function readMailbox(admin: Admin, row: TokenRow, own: Set<string>, book: Map<string, Entity[]>, deadline: number) {
   const token = await accessToken(admin, row);
   const mailbox = mailboxOf(row);
@@ -1496,6 +1570,10 @@ async function readMailbox(admin: Admin, row: TokenRow, own: Set<string>, book: 
       markers.push(...metas.map((m) => `bounce:${m.id}`));
     }
   }
+
+  // b3. Inbound: people NOT in the CRM who want to work with you (brands wanting creators, creators wanting management,
+  // agencies proposing a partnership) — every 10 minutes, only mail newer than the last scan.
+  if (Date.now() < deadline - 20_000) await scanInbound(admin, row, token, own, book, deadline - 15_000).catch(() => 0);
 
   const threadScan = await scanOldThreads(admin, row, token, own, mailbox, done, deadline - 20_000).catch(() => ({ rows: [] as EventRow[], marker: [] as string[] }));
   markers.push(...threadScan.marker);
@@ -2210,7 +2288,7 @@ Deno.serve(async (req) => {
         const at = Math.round(Number(x.at));
         const t = r ? w.templates[r.round].find((tp) => tp.id === x.templateId) : undefined;
         const prevSnip = r ? lastText.get(r.lastGmailId) || "" : "";
-        const why = !r ? "not_ready" : !t ? "template" : prevSnip && !canFollow(prevSnip, t.text) ? "no_answer" : at < now + 15_000 || at > end ? "time" : r.zones.length && !awakeAt(r.zones, at) ? "their_night" : taken.some((o) => o.mailbox === r.mailbox && Math.abs(o.at - at) < 30_000) ? "too_close" : ok.length >= room ? "day_max" : (boxRoom.get(r.mailbox.toLowerCase()) ?? 0) <= ok.filter((o) => o.mailbox.toLowerCase() === r.mailbox.toLowerCase()).length ? "mailbox_full" : "";
+        const why = !r ? "not_ready" : !t ? "template" : prevSnip && !canFollow(prevSnip, t.text) ? "no_answer" : at < now + 15_000 || at > end ? "time" : (r.zones.length || r.hours) && !awakeAt(r.zones.length ? r.zones : [w.tz], at, r.hours) ? "their_night" : taken.some((o) => o.mailbox === r.mailbox && Math.abs(o.at - at) < 30_000) ? "too_close" : ok.length >= room ? "day_max" : (boxRoom.get(r.mailbox.toLowerCase()) ?? 0) <= ok.filter((o) => o.mailbox.toLowerCase() === r.mailbox.toLowerCase()).length ? "mailbox_full" : "";
         if (why) { rejected.push({ creatorId: String(x.creatorId), why }); continue; }
         const name = w.creators.find((c) => c.id === r!.id)?.name || r!.name;
         const words = r!.brand ? { name: r!.brand.person, company: r!.brand.name } : { name };
@@ -2250,14 +2328,14 @@ Deno.serve(async (req) => {
       let at = now + 10_000;
       let warn = "";
       if (input.when === "smart") {
-        const smart = planTimes([{ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt }], { now, userZone: w.tz, taken: pending.map((p) => ({ mailbox: p.mailbox, at: new Date(p.send_at).getTime() })), seed: Number(input.seed) || 0 }).placed[0];
+        const smart = planTimes([{ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, ...(r.hours ? { hours: r.hours } : {}) }], { now, userZone: w.tz, taken: pending.map((p) => ({ mailbox: p.mailbox, at: new Date(p.send_at).getTime() })), seed: Number(input.seed) || 0 }).placed[0];
         if (!smart) return json({ error: "There's no good time left today in their day — send it now or tomorrow.", code: "asleep" }, 409);
         at = smart.at;
       } else if (input.when !== "now") {
         at = Math.round(Number(input.when));
         if (!Number.isFinite(at) || at < now + 30_000 || at > end) return json({ error: "Pick a time later today — the CRM never sends on another day.", code: "time" }, 400);
       }
-      if (r.zones.length && !awakeAt(r.zones, at)) warn = "their_night";
+      if ((r.zones.length || r.hours) && !awakeAt(r.zones.length ? r.zones : [w.tz], at, r.hours)) warn = "their_night";
       if ((await todayCount(w.tz)) >= 300) return json({ error: "That's 300 follow-ups from the CRM today — the rest wait for tomorrow.", code: "day_max" }, 429);
       const row: PlanRow = { creatorId: r.id, name: r.name, round: r.round, mailbox: r.mailbox, threadId: r.threadId, templateId: t?.id || "", templateName: t?.name || "Written by you", text: body, at, theirClock: "", zone: r.zones[0] || "", zones: r.zones, offBy: 0, fit: null, asked: "" };
       const { made } = await insertQueue(admin, userId, w.tz, [row], "manual", null);

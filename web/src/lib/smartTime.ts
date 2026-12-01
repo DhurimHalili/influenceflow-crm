@@ -14,15 +14,42 @@
 //     even hours away from their first email's time.
 // Pure — no React, no DOM. The server plans with the same code.
 
-import { clockIn, dayEndIn, localMinute, validZone } from "./zones.ts";
+import { clockIn, dayEndIn, localMinute, offsetMin, validZone } from "./zones.ts";
 
 export const AWAKE_FROM = 8 * 60;
 /** Last minute a send may land in their day (21:59). */
 export const AWAKE_TO = 22 * 60 - 1;
 const MIN = 60_000;
 
+/**
+ * Working hours for brand people (owner, Dec 1 2026: "a brand's follow-ups go out when those people work —
+ * 8:00 to 17:00 in THEIR country, never their night"). Minutes of their day; `workdays` = Monday–Friday only.
+ */
+export type Hours = { from: number; to: number; workdays: boolean };
+export const DEFAULT_WORK_HOURS: Hours = { from: 8 * 60, to: 17 * 60, workdays: true };
+/** Their weekday at this instant (0 = Sunday … 6 = Saturday). */
+export const localWeekday = (zone: string, ms: number) => { const d = Math.floor((ms + offsetMin(zone, ms) * MIN) / 86_400_000); return ((d % 7) + 11) % 7; };
+const inWindow = (zone: string, ms: number, minute: number, hours?: Hours) => {
+  if (!hours) return minute >= AWAKE_FROM && minute <= AWAKE_TO;
+  if (minute < hours.from || minute >= hours.to) return false;
+  if (!hours.workdays) return true;
+  const wd = localWeekday(zone, ms);
+  return wd >= 1 && wd <= 5;
+};
+/** "08:00" → 480, with sane bounds. */
+export function readHours(v: unknown): Hours {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const min = (x: unknown, d: number) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(x ?? "")); if (!m) return d; const n = Number(m[1]) * 60 + Number(m[2]); return n >= 0 && n <= 24 * 60 ? n : d; };
+  let from = min(o.from, DEFAULT_WORK_HOURS.from), to = min(o.to, DEFAULT_WORK_HOURS.to);
+  if (to - from < 60) { from = DEFAULT_WORK_HOURS.from; to = DEFAULT_WORK_HOURS.to; }
+  return { from, to, workdays: o.workdays !== false };
+}
+export const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
 export type PlanItem = {
   id: string;
+  /** Only send inside these hours of their day (brand people); default = awake 8:00–22:00. */
+  hours?: Hours;
   mailbox: string;
   /** Their time zones ([] = country unknown). */
   zones: string[];
@@ -48,7 +75,7 @@ export type PlanOptions = {
 };
 
 export type Placed = { id: string; at: number; zone: string; theirClock: string; offBy: number };
-export type Unplaced = { id: string; why: "asleep" | "full"; zone: string; theirClock: string; opensAt: number | null };
+export type Unplaced = { id: string; why: "asleep" | "closed" | "full"; zone: string; theirClock: string; opensAt: number | null };
 export type Plan = { placed: Placed[]; unplaced: Unplaced[]; from: number; until: number; gap: number };
 
 /** A cheap, stable hash (FNV-1a) — the "random" in a plan is repeatable. */
@@ -67,13 +94,13 @@ export function dayWindow(now: number, userZone: string, from?: number, until?: 
   return { start, end: Math.floor(end / MIN) * MIN, zone };
 }
 
-/** Is everyone in these zones awake at this instant? */
-export const awakeAt = (zones: string[], ms: number) => zones.every((z) => { const m = localMinute(z, ms); return m >= AWAKE_FROM && m <= AWAKE_TO; });
+/** Is everyone in these zones awake (or, with `hours`, at work) at this instant? */
+export const awakeAt = (zones: string[], ms: number, hours?: Hours) => zones.every((z) => inWindow(z, ms, localMinute(z, ms), hours));
 
-/** The next instant their day starts (all zones awake), looking up to 30 h ahead. */
-export function opensAt(zones: string[], from: number): number | null {
+/** The next instant their day (or working day) starts in all zones, looking up to 4 days ahead (a weekend). */
+export function opensAt(zones: string[], from: number, hours?: Hours): number | null {
   if (!zones.length) return null;
-  for (let t = Math.ceil(from / (5 * MIN)) * 5 * MIN; t < from + 30 * 3_600_000; t += 5 * MIN) if (awakeAt(zones, t)) return t;
+  for (let t = Math.ceil(from / (5 * MIN)) * 5 * MIN; t < from + (hours ? 4 * 24 : 30) * 3_600_000; t += 5 * MIN) if (awakeAt(zones, t, hours)) return t;
   return null;
 }
 
@@ -102,7 +129,8 @@ export function planTimes(items: PlanItem[], opts: PlanOptions): Plan {
     const awake = new Uint8Array(len);
     let size = 0;
     for (let i = 0; i < len; i++) {
-      const yes = known ? it.zones.every((z) => { const m = local.get(z)![i]; return m >= AWAKE_FROM && m <= AWAKE_TO; }) : true;
+      // Working hours (brand people) apply even with no country: then it's YOUR working day.
+      const yes = known ? it.zones.every((z) => inWindow(z, start + i * MIN, local.get(z)![i], it.hours)) : it.hours ? inWindow(userZone, start + i * MIN, local.get(userZone)![i], it.hours) : true;
       if (yes) { awake[i] = 1; size++; }
     }
     const anchor = localMinute(ref, it.firstAt);
@@ -133,7 +161,7 @@ export function planTimes(items: PlanItem[], opts: PlanOptions): Plan {
     const unplaced: Unplaced[] = [];
     for (const r of order) {
       const theirNow = clockIn(r.ref, opts.now);
-      if (!r.size) { unplaced.push({ id: r.id, why: "asleep", zone: r.known ? r.ref : "", theirClock: theirNow, opensAt: opensAt(r.zones, start) }); continue; }
+      if (!r.size) { unplaced.push({ id: r.id, why: r.hours ? "closed" : "asleep", zone: r.known ? r.ref : "", theirClock: theirNow, opensAt: opensAt(r.known ? r.zones : [userZone], start, r.hours) }); continue; }
       const box = boxes.get(r.mailbox);
       const loc = local.get(r.ref)!;
       const userLoc = local.get(userZone)!;
