@@ -477,3 +477,65 @@
 /* Bot trap: off-screen for people and screen readers, filled in by form-filling bots. */
 .auth-trap { position: absolute !important; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .auth-help-panel { animation: none; } }
+
+/* ---------- Settings → AI spending ---------- */
+.aisp { container-type: inline-size; display: grid; gap: 14px; }
+.aisp .c1 { background: var(--accent); } .aisp .c2 { background: var(--success); } .aisp .c3 { background: var(--warning); }
+.aisp .c4 { background: var(--edge); } .aisp .c5 { background: color-mix(in srgb, var(--danger) 70%, var(--warning)); }
+.aisp-plan { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.aisp-plan button { display: grid; gap: 4px; text-align: left; padding: 13px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--surface-solid); color: var(--text); cursor: pointer; transition: border-color .15s ease-out, box-shadow .15s ease-out; }
+.aisp-plan button b { font-size: 14px; }
+.aisp-plan button small { font-size: 12.5px; color: var(--text-soft); line-height: 1.45; }
+.aisp-plan button.on { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .12); }
+.aisp-plan button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.aisp-cap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.aisp-cap > label { font-weight: 700; font-size: 13px; }
+.aisp-cap .money-input { width: 130px; height: 38px; }
+.aisp-cap .money-input input { width: 100%; min-width: 0; border: 0; background: transparent; padding: 0 10px; color: var(--text); font: inherit; font-weight: 700; }
+.aisp-cap .money-input input:focus { outline: none; }
+.aisp-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.aisp-presets button { padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-solid); color: var(--text-soft); font-weight: 700; font-size: 12.5px; cursor: pointer; }
+.aisp-presets button.on, .aisp-presets button:hover { border-color: var(--accent); color: var(--accent); }
+.aisp-err { color: var(--danger); font-size: 12px; flex-basis: 100%; }
+.aisp-meter { display: grid; gap: 12px; padding: 15px; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(180deg, var(--surface-alt), var(--surface-solid)); }
+.aisp-meter.lk-skeleton { min-height: 120px; }
+.aisp-meter.slow { border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
+.aisp-meter.stop { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.aisp-big { display: grid; gap: 2px; }
+.aisp-kicker { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 750; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+.aisp-big > b { font-size: 30px; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
+.aisp-big > b small { font-size: 15px; color: var(--muted); font-weight: 650; }
+.aisp-big > em { font-style: normal; font-size: 12.5px; color: var(--text-soft); }
+.aisp-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--bg-soft); border: 1px solid var(--line); }
+.aisp-bar i { display: block; height: 100%; min-width: 3px; }
+.aisp-bar i + i { box-shadow: inset 1px 0 0 var(--surface-solid); }
+.aisp-facts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.aisp-facts li { display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 5px; padding: 9px 11px; border-radius: 11px; background: var(--surface-solid); border: 1px solid var(--line); }
+.aisp-facts li > svg { grid-row: 1; color: var(--muted); align-self: center; }
+.aisp-facts li > span { grid-column: 1 / -1; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+.aisp-facts li > svg + span { grid-column: 2; }
+.aisp-facts li > b { grid-column: 1 / -1; font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; }
+.aisp-facts li > small { grid-column: 1 / -1; font-size: 11.5px; color: var(--text-soft); }
+.aisp-tasks { display: grid; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.aisp-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.3fr) 64px 96px; gap: 10px; align-items: center; padding: 9px 12px; font-size: 13px; border-top: 1px solid var(--line); }
+.aisp-row.head { border-top: 0; background: var(--surface-alt); font-size: 11px; font-weight: 750; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.aisp-task { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
+.aisp-task > i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.aisp-task b { font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
+.aisp-task em { font-style: normal; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; color: var(--text-soft); border: 1px dashed var(--line); }
+.aisp-model { display: grid; grid-template-columns: auto 1fr; column-gap: 4px; align-items: center; color: var(--text); font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
+.aisp-model small { grid-column: 1 / -1; font-size: 11px; color: var(--muted); font-weight: 500; }
+.aisp-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-soft); display: grid; justify-items: end; }
+.aisp-num b { color: var(--text); }
+.aisp-num small { font-size: 11px; color: var(--muted); }
+.aisp-note { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-soft); max-width: 80ch; }
+.aisp-reload { justify-self: start; display: inline-flex; align-items: center; gap: 5px; }
+@container (max-width: 560px) {
+  .aisp-plan { grid-template-columns: minmax(0, 1fr); }
+  .aisp-row { grid-template-columns: minmax(0, 1fr) 84px; }
+  .aisp-row .aisp-model { grid-column: 1; grid-row: 2; }
+  .aisp-row > :nth-child(3) { display: none; }
+  .aisp-row > :nth-child(4) { grid-column: 2; grid-row: 1 / span 2; }
+  .aisp-row.head > :nth-child(2) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .aisp-plan button { transition: none; } }

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, BadgeCheck, Check, ChevronDown, CircleAlert, Copy, Crown, GripVertical, Linkedin, Loader2, Mail, Plus, RefreshCw, Rocket, Search, SlidersHorizontal, Sparkles, UserPlus, UsersRound, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BadgeCheck, Check, ChevronDown, CircleAlert, ClipboardPaste, Copy, Crown, Globe, GripVertical, Linkedin, Loader2, Mail, MapPin, Plus, RefreshCw, Rocket, Search, SlidersHorizontal, Sparkles, UserPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -6,7 +6,9 @@ import { useMatch } from "../contexts/MatchContext";
 import { useToast } from "../contexts/ToastContext";
 import { keysCall } from "../lib/apiKeys";
 import { brandDomain } from "../lib/match";
-import { groupPeople, LEVELS, linkedinSearch, MAX_TITLES, MIN_LEVEL, readFinder, shownName, TITLE_IDEAS, type FinderPrefs, type Ranked, type SeniorityFilter } from "../lib/peopleFinder";
+import { emailGuesses, groupPeople, LEVELS, linkedinSearch, MAX_TITLES, MIN_LEVEL, parsePasted, POWER_LABEL, readFinder, regionOf, shortlist, shownName, TITLE_IDEAS, type FinderPrefs, type Power, type Ranked, type SeniorityFilter } from "../lib/peopleFinder";
+import { useCompanies } from "./CompanyLens";
+import { findCountry } from "../lib/countries";
 import { hasSupabase, supabase } from "../lib/supabase";
 import { dateLabel } from "../lib/utils";
 import type { Brand, BrandContact } from "../types";
@@ -19,17 +21,21 @@ import { Avatar, Button } from "./ui";
 // Hunter steps in when Apollo has none). Rows live in brand_people, read only when a brand profile opens.
 
 export type PersonRow = {
-  id: string; brand_id: string; source: "apollo" | "hunter" | "clay"; ext_id: string; first_name: string; last_name: string; last_hint: string; title: string;
-  seniority: number; has_email: boolean; email: string; email_status: string; linkedin_url: string; contact_id: string | null; found_at: string; unlocked_at: string | null; unlock_via: string;
+  id: string; brand_id: string; source: "apollo" | "hunter" | "clay" | "web"; ext_id: string; first_name: string; middle_name?: string; last_name: string; last_hint: string; title: string;
+  seniority: number; has_email: boolean; email: string; email_status: string; linkedin_url: string; location?: string; power?: string; power_why?: string; found_via?: string; evidence?: string;
+  guesses?: { email: string; status: string; at: string }[]; contact_id: string | null; found_at: string; unlocked_at: string | null; unlock_via: string;
 };
-const COLS = "id, brand_id, source, ext_id, first_name, last_name, last_hint, title, seniority, has_email, email, email_status, linkedin_url, contact_id, found_at, unlocked_at, unlock_via";
+const COLS = "id, brand_id, source, ext_id, first_name, middle_name, last_name, last_hint, title, seniority, has_email, email, email_status, linkedin_url, location, power, power_why, found_via, evidence, guesses, contact_id, found_at, unlocked_at, unlock_via";
+const VIA: Record<string, string> = { apollo: "Apollo", hunter: "Hunter", clay: "Clay", brave: "LinkedIn · Brave", gemini: "LinkedIn · Google" };
+/** "Lausanne, Vaud, Switzerland" → "Switzerland" when it's a listed country (for the contact's country). */
+const countryIn = (location = "") => { const parts = location.split(/,|·/).map((x) => x.trim()).filter(Boolean); for (let i = parts.length - 1; i >= 0; i--) { const c = findCountry(parts[i]); if (c) return c.name; } return ""; };
 const SENIORITY: { id: SeniorityFilter; label: string; hint: string }[] = [
   { id: "all", label: "Everyone", hint: "Every level" },
   { id: "manager", label: "Manager+", hint: "Managers and up" },
   { id: "director", label: "Director+", hint: "Directors, heads, VPs, C-suite" },
   { id: "head", label: "Heads only", hint: "Heads, VPs, founders, C-suite" },
 ];
-const STATUS_LABEL: Record<string, string> = { verified: "Verified", likely: "Likely", accept_all: "Catch-all", guessed: "Guessed", extrapolated: "Guessed", unavailable: "Unverified" };
+const STATUS_LABEL: Record<string, string> = { verified: "Verified", likely: "Likely", accept_all: "Catch-all · best guess", guessed: "Guessed", extrapolated: "Guessed", unavailable: "Unverified", invalid: "Bounces" };
 
 // ---- the ranked list of titles (Settings and the brand panel) ------------------------------------------
 export function TitleRanker({ titles, onChange, idPrefix }: { titles: string[]; onChange: (next: string[]) => void; idPrefix: string }) {
@@ -163,12 +169,14 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
   const [last, setLast] = useState<Searched | null>(null);
   const [filter, setFilter] = useState("");
   const [emailOnly, setEmailOnly] = useState(false);
+  const [deciders, setDeciders] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [unlocking, setUnlocking] = useState<Set<string>>(new Set());
   const apollo = m.status?.apollo;
   const other = !!(m.status?.hunter?.configured || m.status?.clay?.configured);
-  const ready = !!apollo?.configured || other;
+  const web = m.status?.web;
+  const ready = !!apollo?.configured || other || !!web?.brave || !!web?.gemini;
   const contactOf = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
   const added = (p: PersonRow) => !!p.contact_id && contactOf.has(p.contact_id);
 
@@ -176,10 +184,31 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     const min = MIN_LEVEL[seniority];
     const q = filter.trim().toLowerCase();
     const shown = (rows || []).filter((p) => p.seniority >= min && (!emailOnly || p.has_email || !!p.email) && (!q || `${p.first_name} ${p.last_name} ${p.title}`.toLowerCase().includes(q)));
-    return groupPeople(shown, titles);
-  }, [rows, titles, seniority, filter, emailOnly]);
+    const grouped = groupPeople(shown, titles);
+    return deciders ? grouped.map((l) => ({ ...l, people: l.people.filter((p) => p.clout === "budget" || p.clout === "decides") })).filter((l) => l.people.length) : grouped;
+  }, [rows, titles, seniority, filter, emailOnly, deciders]);
   const count = lanes.reduce((n, l) => n + l.people.length, 0);
-  const top = lanes[0]?.people[0];
+  // Company size decides who comes first: the founder / CEO at a small company, the marketing heads at a big one.
+  const companies = useCompanies(useMemo(() => [brand], [brand]));
+  const view = companies.get(brand.id);
+  const employees = view?.employees?.v ?? view?.estimate?.v ?? null;
+  const short = useMemo(() => shortlist(groupPeople(rows || [], titles).flatMap((l) => l.people), employees), [rows, titles, employees]);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasting, setPasting] = useState(false);
+  const parsed = useMemo(() => parsePasted(pasteText, brand.name), [pasteText, brand.name]);
+  const savePaste = async () => {
+    if (!parsed.length || pasting) return;
+    setPasting(true);
+    const r = await keysCall<{ ok: boolean; people: PersonRow[]; added: number; updated: number; skipped: number; ai: boolean }>({ action: "people_paste", id: brand.id, people: parsed });
+    setPasting(false);
+    if (!r.data) { toast(r.error || "Couldn't save them — nothing changed. Try again.", "error"); return; }
+    put(r.data.people);
+    setPasteText(""); setPasteOpen(false);
+    toast(`${r.data.added} new ${r.data.added === 1 ? "person" : "people"}${r.data.updated ? ` · ${r.data.updated} updated` : ""}${r.data.skipped ? ` · ${r.data.skipped} already on file` : ""} · ranked by ${r.data.ai ? "the AI and the rules" : "the rules"}`, "success");
+  };
+  const keyless = !apollo?.configured && !m.status?.hunter?.configured;
+  const deciderCount = useMemo(() => groupPeople(rows || [], titles).reduce((n, l) => n + l.people.filter((p) => p.clout === "budget" || p.clout === "decides").length, 0), [rows, titles]);
   const searchedAt = (rows || []).reduce((m0, r) => (r.found_at > m0 ? r.found_at : m0), "");
   const changed = !!last && (last.titles.join("|") !== titles.join("|") || last.seniority !== seniority);
 
@@ -194,7 +223,8 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     setPicked(new Set());
     void m.refreshStatus();
     const n = r.data.people.length;
-    toast(n ? `${n} ${n === 1 ? "person" : "people"} at ${brand.name}${r.data.source === "apollo" ? " · free with Apollo" : ""}` : `No one at ${domain} with those titles yet`, n ? "success" : "info");
+    const fromWeb = r.data.people.filter((p) => p.source === "web").length;
+    toast(n ? `${n} ${n === 1 ? "person" : "people"} at ${brand.name}${r.data.source === "apollo" ? " · free with Apollo" : ""}${fromWeb ? ` · ${fromWeb} from LinkedIn` : ""}` : `No one at ${domain} with those titles yet`, n ? "success" : "info");
   };
 
   const addPeople = (list: PersonRow[]) => {
@@ -205,8 +235,8 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
       const unlocked = !!p.last_name;
       const contact = data.addContact({
         brand_id: brand.id, first_name: p.first_name, last_name: p.last_name || (p.last_hint ? `${p.last_hint.charAt(0).toUpperCase()}.` : ""), title: p.title, email: p.email,
-        linkedin_url: p.linkedin_url || linkedinSearch(p, brand.name), pipeline_status: "new", date_contacted: null,
-        notes: `Found with ${p.source === "apollo" ? "Apollo" : p.source === "hunter" ? "Hunter" : "Clay"} · ${p.title || "role not listed"}.${p.email ? "" : unlocked ? "" : " The LinkedIn link is a search until you press Get email."}`,
+        linkedin_url: p.linkedin_url || linkedinSearch(p, brand.name), country: countryIn(p.location), pipeline_status: "new", date_contacted: null,
+        notes: `Found with ${VIA[p.found_via || p.source] || "a search"} · ${p.title || "role not listed"}${p.power ? ` · ${POWER_LABEL[p.power as Power] || ""}` : ""}${p.location ? ` · ${p.location}` : ""}.${p.email ? "" : unlocked ? "" : " The LinkedIn link is a search until you press Get email."}`,
       });
       made.push({ person: p, contact });
       merge({ ...p, contact_id: contact.id });
@@ -223,31 +253,45 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     setUnlocking((s) => new Set(s).add(p.id));
     const r = await keysCall<{ ok: boolean; person: PersonRow; notes?: string[] }>({ action: "people_unlock", person: p.id });
     setUnlocking((s) => { const n = new Set(s); n.delete(p.id); return n; });
-    if (!r.data) { toast(r.error || "Couldn't get the email — no credit was used. Try again in a minute.", "error"); return; }
+    if (!r.data) { toast(r.error || "Couldn't get the email — no credit was used. Try again in a minute.", "error"); if (/Nothing unlocked/.test(r.error || "")) merge({ ...p, unlocked_at: p.unlocked_at || new Date().toISOString() }); return; }
     const q = r.data.person;
     merge(q);
     void m.refreshStatus();
     const c = q.contact_id ? contactOf.get(q.contact_id) : undefined;
     if (c) data.updateContact(c.id, { ...(q.last_name ? { last_name: q.last_name } : {}), ...(q.email ? { email: q.email } : {}), ...(q.linkedin_url ? { linkedin_url: q.linkedin_url } : {}), ...(q.title ? { title: q.title } : {}) });
-    toast(q.email ? `${shownName(q)} · ${q.email}` : `${shownName(q)} unlocked — no work email on file${r.data.notes?.length ? ` (${r.data.notes.join("; ")})` : ""}`, q.email ? "success" : "info");
+    toast(q.email ? `${shownName(q)} · ${q.email}${q.email_status === "accept_all" ? " (catch-all server — a best guess)" : q.unlock_via === "guess" ? " · checked with Hunter" : ""}` : `${shownName(q)} — no work email found${r.data.notes?.length ? ` (${r.data.notes.join("; ")})` : ""}. Try LinkedIn or Apollo from their row.`, q.email ? "success" : "info");
   };
 
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const pickedRows = (rows || []).filter((p) => picked.has(p.id) && !added(p));
 
-  if (!domain) return <div className="pf-panel"><Head brand={brand} /><p className="pf-empty"><Search size={16} aria-hidden="true" /><span>Add their website first — people are found by the company's own website, never by name.</span></p></div>;
-  if (m.status && !ready) return <div className="pf-panel"><Head brand={brand} /><div className="pf-connect"><span className="pf-connect-ico" aria-hidden="true"><Rocket size={18} /></span><div><b>Find everyone at {brand.name} by job title — free.</b><p>Add your Apollo key: searching costs nothing, and one credit gets a person's LinkedIn and work email.</p></div><Link className="btn btn-primary btn-sm" to="/app/settings#keys">Add Apollo key</Link></div></div>;
+  const noSearch = !domain || (!!m.status && !ready);
+
 
   return <div className="pf-panel">
     <Head brand={brand} meta={searchedAt ? `${rows?.length || 0} on file · searched ${dateLabel(searchedAt)}` : ""}>
-      <button type="button" className={`pf-tune${tuning ? " on" : ""}`} onClick={() => setTuning(!tuning)} aria-expanded={tuning} aria-controls={`pf-tune-${brand.id}`}><SlidersHorizontal size={14} aria-hidden="true" /> Titles</button>
-      <Button size="sm" variant={rows?.length ? "secondary" : "primary"} loading={busy} onClick={() => void search()}>{rows?.length ? <><RefreshCw size={13} /> Search again</> : <><Search size={13} /> Find people</>}</Button>
+      <button type="button" className={`pf-tune${pasteOpen ? " on" : ""}`} onClick={() => setPasteOpen(!pasteOpen)} aria-expanded={pasteOpen} aria-controls={`pf-paste-${brand.id}`}><ClipboardPaste size={14} aria-hidden="true" /> Paste people</button>
+      {!noSearch && <button type="button" className={`pf-tune${tuning ? " on" : ""}`} onClick={() => setTuning(!tuning)} aria-expanded={tuning} aria-controls={`pf-tune-${brand.id}`}><SlidersHorizontal size={14} aria-hidden="true" /> Titles</button>}
+      {!noSearch && <Button size="sm" variant={rows?.length ? "secondary" : "primary"} loading={busy} onClick={() => void search()}>{rows?.length ? <><RefreshCw size={13} /> Search again</> : <><Search size={13} /> Find people</>}</Button>}
     </Head>
 
-    <div className="pf-looking" aria-label="Looking for">
+    {pasteOpen && <div id={`pf-paste-${brand.id}`} className="pf-paste">
+      <label htmlFor={`pf-paste-box-${brand.id}`}><b>Paste the people you copied</b><small>From LinkedIn (company page → People, or a people search) or Apollo's results — as much as you like. Names, titles and places are read; buttons and “2nd · Connect” lines are skipped. Works without any keys.</small></label>
+      <textarea id={`pf-paste-box-${brand.id}`} value={pasteText} onChange={(e) => setPasteText(e.target.value.slice(0, 200_000))} rows={7} placeholder={"Jane Doe\nHead of Influencer Marketing at " + brand.name + "\nLausanne, Switzerland\n…"} spellCheck={false} />
+      <div className="pf-paste-foot">
+        <span aria-live="polite">{pasteText.trim() ? (parsed.length ? <><b>{parsed.length}</b> {parsed.length === 1 ? "person" : "people"} found{parsed.filter((x) => x.title).length < parsed.length ? ` · ${parsed.length - parsed.filter((x) => x.title).length} without a title` : ""}</> : "No names found yet — copy the list itself, not the page header") : "Nothing pasted yet"}</span>
+        <Button size="sm" variant="ghost" onClick={() => { setPasteOpen(false); setPasteText(""); }}>Cancel</Button>
+        <Button size="sm" loading={pasting} disabled={!parsed.length} onClick={() => void savePaste()}><UserPlus size={13} /> Add {parsed.length || ""} and rank them</Button>
+      </div>
+      {parsed.length > 0 && <ul className="pf-paste-preview" aria-label="What was read">{parsed.slice(0, 8).map((x) => <li key={x.name}><b>{x.name}</b><span>{x.title || "no title"}{x.location ? ` · ${x.location}` : ""}</span></li>)}{parsed.length > 8 && <li className="more">and {parsed.length - 8} more</li>}</ul>}
+    </div>}
+
+    {noSearch && <div className="pf-connect"><span className="pf-connect-ico" aria-hidden="true">{domain ? <Rocket size={18} /> : <Search size={18} />}</span><div><b>{domain ? `Search ${brand.name} by job title` : "Add their website to search"}</b><p>{domain ? "Add an Apollo key (searching is free), a Brave Search key (public LinkedIn profiles, ~1,000 free searches a month) or a Gemini key (Google Search). Until then, paste the people you copy from LinkedIn or Apollo — they're ranked the same way." : "People are searched by the company's own website, never by name. Meanwhile, paste the people you copy from LinkedIn or Apollo."}</p></div>{domain ? <Link className="btn btn-secondary btn-sm" to="/app/settings#keys">Add a key</Link> : null}</div>}
+
+    {!noSearch && <div className="pf-looking" aria-label="Looking for">
       {titles.map((t, i) => <span key={t} className={`pf-chip r${Math.min(i, 3)}`}><b>{i + 1}</b>{t}</span>)}
       <span className="pf-chip sen">{SENIORITY.find((s) => s.id === seniority)?.label}</span>
-    </div>
+    </div>}
 
     {tuning && <div id={`pf-tune-${brand.id}`} className="pf-tune-box">
       <TitleRanker titles={titles} idPrefix={`pf-${brand.id}`} onChange={setTitles} />
@@ -268,17 +312,19 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     {rows === null ? <div className="pf-skel" aria-busy="true" aria-label="Loading people">{[0, 1, 2].map((i) => <i key={i} />)}</div>
       : !rows.length ? (busy ? <div className="pf-skel" aria-busy="true" aria-label="Searching">{[0, 1, 2].map((i) => <i key={i} />)}</div>
         : last ? <div className="pf-empty"><UsersRound size={18} aria-hidden="true" /><div><b>No one at {domain} with those titles{seniority !== "all" ? " at that level" : ""}.</b><p>Apollo doesn't know everyone — try more titles, or everyone in marketing and leadership.</p><span className="pf-empty-actions"><Button size="sm" variant="secondary" onClick={() => void search({ titles: TITLE_IDEAS })}><Sparkles size={13} /> Try broader titles</Button>{seniority !== "all" && <Button size="sm" variant="ghost" onClick={() => setSeniority("all")}>Every level</Button>}</span></div></div>
-          : <div className="pf-empty first"><Crown size={18} aria-hidden="true" /><div><b>Who decides on creator deals at {brand.name}?</b><p>Find everyone with your titles — {titles.slice(0, 3).join(", ")}{titles.length > 3 ? "…" : ""} — best first.{apollo?.configured ? " Free with Apollo." : ""}</p></div></div>)
+          : noSearch ? null : <div className="pf-empty first"><Crown size={18} aria-hidden="true" /><div><b>Who decides on creator deals at {brand.name}?</b><p>Find everyone with your titles — {titles.slice(0, 3).join(", ")}{titles.length > 3 ? "…" : ""} — best first.{apollo?.configured ? " Free with Apollo." : ""} Or paste the people you copied from LinkedIn / Apollo.</p></div></div>)
         : <>
-          {top && <TopPick p={top} brand={brand} added={added(top)} onAdd={() => addPeople([top])} unlocking={unlocking.has(top.id)} onUnlock={() => void unlock(top)} />}
+          {(short.top.length > 0 || short.regional.length > 0) && <Shortlist short={short} brand={brand} added={added} onAdd={(p) => addPeople([p])} unlocking={unlocking} onUnlock={(p) => void unlock(p)} keyless={keyless} employees={employees} />}
           <div className="pf-tools">
             <label className="pf-search"><Search size={13} aria-hidden="true" /><span className="sr-only">Filter people</span><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={`Filter ${rows.length} people`} /></label>
+            <label className={`pf-toggle${deciders ? " on" : ""}`} title="Only people who hold the budget or decide on creators — no assistants or roles outside marketing"><input type="checkbox" checked={deciders} onChange={(e) => setDeciders(e.target.checked)} /><Crown size={12} aria-hidden="true" /> Decision makers{deciderCount ? ` · ${deciderCount}` : ""}</label>
             <label className={`pf-toggle${emailOnly ? " on" : ""}`}><input type="checkbox" checked={emailOnly} onChange={(e) => setEmailOnly(e.target.checked)} /><Mail size={12} aria-hidden="true" /> Has an email</label>
             <SeniorityPick name={`pf-flt-${brand.id}`} value={seniority} onChange={setSeniority} />
           </div>
           {pickedRows.length > 0 && <div className="pf-bulk" role="status"><span><b>{pickedRows.length}</b> selected</span><Button size="sm" onClick={() => addPeople(pickedRows)}><UserPlus size={13} /> Add {pickedRows.length} to {brand.name}</Button><button type="button" className="text-link" onClick={() => setPicked(new Set())}>Clear</button></div>}
           {!count && <p className="pf-note">Nobody matches that filter — {rows.length} on file in all.</p>}
           {rows.some((p) => !p.last_name && p.last_hint) && <p className="pf-hint">Apollo's free search shows first names and an initial — <b>Get email</b> brings the full name, LinkedIn profile and work email.</p>}
+          {rows.some((p) => p.source === "web" && !p.email) && <p className="pf-hint with-icon"><Globe size={12} aria-hidden="true" /><span>People from LinkedIn come without an email. <b>Get email</b> asks Apollo, then Hunter, then checks the brand's own address pattern (first.last@…) with Hunter — or look them up yourself from their row.</span></p>}
           <div className="pf-lanes">{lanes.map((lane) => {
             const all = open.has(lane.rank) || lane.people.length <= 6 || !!filter;
             const list = all ? lane.people : lane.people.slice(0, 5);
@@ -288,14 +334,15 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
                 <span className="pf-lane-name">{lane.rank < titles.length ? <b className="pf-lane-n">{lane.rank + 1}</b> : null}{lane.label}<small>{lane.people.length}</small></span>
                 {fresh.length > 1 && <button type="button" className="text-link" onClick={() => setPicked((s) => { const n = new Set(s); const every = fresh.every((p) => n.has(p.id)); for (const p of fresh) if (every) n.delete(p.id); else n.add(p.id); return n; })}>{fresh.every((p) => picked.has(p.id)) ? "Unselect all" : `Select all ${fresh.length}`}</button>}
               </header>
-              <ul>{list.map((p) => <PersonLine key={p.id} p={p} brand={brand} added={added(p)} picked={picked.has(p.id)} onPick={() => toggle(p.id)} onAdd={() => addPeople([p])} unlocking={unlocking.has(p.id)} onUnlock={() => void unlock(p)} />)}</ul>
+              <ul>{list.map((p) => <PersonLine key={p.id} p={p} brand={brand} added={added(p)} picked={picked.has(p.id)} onPick={() => toggle(p.id)} onAdd={() => addPeople([p])} unlocking={unlocking.has(p.id)} onUnlock={() => void unlock(p)} keyless={keyless} />)}</ul>
               {!all && <button type="button" className="pf-more" onClick={() => setOpen((s) => new Set(s).add(lane.rank))}><ChevronDown size={14} aria-hidden="true" /> Show all {lane.people.length}</button>}
             </section>;
           })}</div>
         </>}
 
     <p className="pf-foot">{busy ? <Loader2 size={11} className="spin" aria-hidden="true" /> : <BadgeCheck size={11} aria-hidden="true" />}
-      {apollo?.configured ? <>Searching is free with Apollo · Get email = 1 credit{apollo.used ? ` · ${apollo.used} used this month` : ""}{m.status?.hunter?.configured ? " · Hunter steps in when Apollo has no email" : ""}{apollo.paused ? " · Apollo is paused after an error" : ""}</> : <>Searching Hunter and Clay (credits apply) · <Link to="/app/settings#keys">add Apollo to search for free</Link></>}
+      {apollo?.configured ? <>Searching is free with Apollo · Get email = 1 credit{apollo.used ? ` · ${apollo.used} used this month` : ""}{m.status?.hunter?.configured ? " · Hunter steps in when Apollo has no email" : ""}{apollo.paused ? " · Apollo is paused after an error" : ""}</> : other ? <>Searching Hunter and Clay (credits apply) · <Link to="/app/settings#keys">add Apollo to search for free</Link></> : null}
+      {web?.brave ? " · LinkedIn profiles via Brave Search" : web?.gemini ? " · LinkedIn profiles via Google Search (Gemini)" : ""}
     </p>
   </div>;
 }
@@ -312,6 +359,37 @@ function Level({ n }: { n: number }) {
   return n >= 2 ? <span className={`pf-level l${n}`}>{LEVELS[n]}</span> : null;
 }
 
+/** Who they are for a creator deal: holds the budget / decides / runs it / passes you on / not their area. */
+function Clout({ p }: { p: { clout: Power; power_why?: string } }) {
+  if (p.clout === "other") return null;
+  return <span className={`pf-clout c-${p.clout}`} title={p.power_why || POWER_LABEL[p.clout]}>{p.clout === "budget" && <Crown size={10} aria-hidden="true" />}{POWER_LABEL[p.clout]}</span>;
+}
+
+/** Where they are and where they were found. */
+function Where({ p }: { p: PersonRow }) {
+  const via = VIA[p.found_via || p.source];
+  if (!p.location && !via) return null;
+  return <span className="pf-where">{p.location && <span><MapPin size={10} aria-hidden="true" />{p.location}</span>}{via && <span className="pf-via" title={p.evidence || undefined}>{via}</span>}</span>;
+}
+
+/** No email (yet): the addresses already checked, and where to look yourself. */
+function FindYourself({ p, brand, keyless }: { p: PersonRow; brand: Brand; keyless?: boolean }) {
+  const { toast } = useToast();
+  const name = [p.first_name, p.middle_name, p.last_name].filter(Boolean).join(" ") || shownName(p);
+  const tried = (p.guesses || []).filter((g) => g.status !== "valid");
+  // No keys: the likely addresses (common company patterns, middle names tried) to copy and check yourself.
+  const likely = keyless && p.last_name ? emailGuesses({ first: p.first_name, middle: (p.middle_name || "").split(/\s+/).filter(Boolean), last: p.last_name }, brandDomain(brand), "", 3) : [];
+  const google = `https://www.google.com/search?q=${encodeURIComponent(`"${name}" "${brand.name}" email`)}`;
+  const apollo = `https://app.apollo.io/#/people?qKeywords=${encodeURIComponent(`${name} ${brand.name}`)}`;
+  return <span className="pf-self">
+    {likely.length > 0 && <span className="pf-likely" aria-label="Likely addresses">{likely.map((e) => <button type="button" key={e} title="Copy — then check it in Hunter's Email Verifier" onClick={() => void navigator.clipboard?.writeText(e).then(() => toast(`${e} copied — check it before you write`), () => toast("Couldn't copy", "error"))}>{e}<Copy size={10} aria-hidden="true" /></button>)}<a href="https://hunter.io/email-verifier" target="_blank" rel="noopener noreferrer">Verify</a></span>}
+    {tried.length > 0 && <small className="pf-tried" title={tried.map((g) => `${g.email} — ${g.status === "invalid" ? "no such inbox" : g.status === "accept_all" ? "catch-all" : "no answer"}`).join("\n")}>{tried.length} address{tried.length === 1 ? "" : "es"} checked · none real</small>}
+    <a href={apollo} target="_blank" rel="noopener noreferrer" title="Look them up in Apollo">Apollo</a>
+    <a href={google} target="_blank" rel="noopener noreferrer" title="Search the web for their email">Google</a>
+    <button type="button" onClick={() => void navigator.clipboard?.writeText(`${name} ${brand.name}`).then(() => toast("Name and company copied"), () => toast("Couldn't copy", "error"))} title="Copy name and company"><Copy size={11} aria-hidden="true" /> Copy</button>
+  </span>;
+}
+
 function EmailBit({ p }: { p: PersonRow }) {
   const { toast } = useToast();
   if (!p.email) return null;
@@ -319,41 +397,56 @@ function EmailBit({ p }: { p: PersonRow }) {
   return <span className="pf-email"><a href={`mailto:${p.email}`}>{p.email}</a>{p.email_status && <small className={`pf-st ${p.email_status === "verified" ? "ok" : ""}`}>{STATUS_LABEL[p.email_status] || p.email_status}</small>}<button type="button" onClick={copy} aria-label={`Copy ${p.email}`} title="Copy"><Copy size={12} /></button></span>;
 }
 
-function Actions({ p, brand, added, onAdd, unlocking, onUnlock }: { p: PersonRow; brand: Brand; added: boolean; onAdd: () => void; unlocking: boolean; onUnlock: () => void }) {
+function Actions({ p, brand, added, onAdd, unlocking, onUnlock, keyless }: { p: PersonRow; brand: Brand; added: boolean; onAdd: () => void; unlocking: boolean; onUnlock: () => void; keyless?: boolean }) {
   const li = p.linkedin_url || linkedinSearch(p, brand.name);
   return <span className="pf-acts">
     <a className={`pf-li${p.linkedin_url ? " exact" : ""}`} href={li} target="_blank" rel="noopener noreferrer" aria-label={p.linkedin_url ? `${shownName(p)}'s LinkedIn profile` : `Look up ${shownName(p)} on LinkedIn`} title={p.linkedin_url ? "LinkedIn profile" : "Check them on LinkedIn (search)"}><Linkedin size={14} /></a>
     {!added ? <Button size="sm" variant="secondary" onClick={onAdd} aria-label={`Add ${shownName(p)} to ${brand.name}'s people`}><Plus size={12} /><span className="pf-btn-txt"> Add</span></Button>
       : p.email ? <span className="pf-in"><Check size={12} aria-hidden="true" /> In CRM</span>
-        : p.unlocked_at && !p.email ? <span className="pf-in muted" title="Apollo and Hunter had no work email for them">No email found</span>
+        : p.unlocked_at && !p.email ? <span className="pf-in muted" title="Apollo, Hunter and the address checks found no work email — look them up yourself">No email found</span>
+          : keyless ? <span className="pf-in muted" title="Add an Apollo or Hunter key to look emails up — or copy a likely address below">In CRM</span>
           : <Button size="sm" onClick={onUnlock} loading={unlocking} title="Full name, LinkedIn profile and work email — 1 Apollo credit (none if nothing is found)" aria-label={`Get ${shownName(p)}'s email — 1 credit`}><Mail size={12} /> Get<span className="pf-btn-txt"> email</span></Button>}
   </span>;
 }
 
-function TopPick({ p, brand, added, onAdd, unlocking, onUnlock }: { p: Ranked<PersonRow>; brand: Brand; added: boolean; onAdd: () => void; unlocking: boolean; onUnlock: () => void }) {
-  return <div className="pf-top">
-    <span className="pf-top-crown" aria-hidden="true"><Crown size={14} /></span>
-    <Avatar name={shownName(p)} size="md" />
-    <div className="pf-top-txt">
-      <small>Best person to reach first</small>
-      <b>{shownName(p)}</b>
-      <span>{p.title || "Role not listed"} <Level n={p.level} /></span>
+/** "Email these first": the decision makers, best first — and regional leads (NAM, EMEA…) as backups. */
+function Shortlist({ short, brand, added, onAdd, unlocking, onUnlock, keyless, employees }: { short: ReturnType<typeof shortlist<Ranked<PersonRow>>>; brand: Brand; added: (p: PersonRow) => boolean; onAdd: (p: PersonRow) => void; unlocking: Set<string>; onUnlock: (p: PersonRow) => void; keyless: boolean; employees: number | null }) {
+  const line = (p: Ranked<PersonRow>, i: number, regional: boolean) => <li key={p.id} className={`pf-sl-row${added(p) ? " added" : ""}`}>
+    <span className={`pf-sl-n${regional ? " reg" : ""}`} aria-hidden="true">{i + 1}</span>
+    <Avatar name={shownName(p)} size="sm" />
+    <span className="pf-who">
+      <strong>{shownName(p)}</strong>
+      <small>{p.title || "Role not listed"} <Clout p={p} />{regional && <span className="pf-region">{regionOf(p.title)}</span>}</small>
+      {p.power_why && <em className="pf-why">{p.power_why}</em>}
+      <Where p={p} />
       <EmailBit p={p} />
-    </div>
-    <Actions p={p} brand={brand} added={added} onAdd={onAdd} unlocking={unlocking} onUnlock={onUnlock} />
-  </div>;
+      {!p.email && (p.unlocked_at || keyless) && <FindYourself p={p} brand={brand} keyless={keyless} />}
+    </span>
+    <Actions p={p} brand={brand} added={added(p)} onAdd={() => onAdd(p)} unlocking={unlocking.has(p.id)} onUnlock={() => onUnlock(p)} keyless={keyless} />
+  </li>;
+  const sizeNote = short.size === "small" ? `Small company${employees ? ` (~${employees.toLocaleString("en-US")} people)` : ""} — the founder / CEO usually decides` : short.size === "big" ? `Big company${employees ? ` (~${employees.toLocaleString("en-US")} people)` : ""} — the marketing heads decide, the CEO comes last` : "";
+  return <section className="pf-sl" aria-label="Who to email first">
+    <header><span className="pf-sl-ico" aria-hidden="true"><Crown size={14} /></span><div><b>Email these first</b><small>{sizeNote || "Who holds the budget or decides on creators — no assistants, no roles outside marketing"}</small></div></header>
+    {short.top.length ? <ol>{short.top.map((p, i) => line(p, i, false))}</ol> : <p className="pf-note">No global decision maker found yet — the regional leads below are your best way in.</p>}
+    {short.regional.length > 0 && <>
+      <h4 className="pf-sl-sub">Regional leads · backups</h4>
+      <ol className="reg">{short.regional.map((p, i) => line(p, i, true))}</ol>
+    </>}
+  </section>;
 }
 
-function PersonLine({ p, brand, added, picked, onPick, onAdd, unlocking, onUnlock }: { p: Ranked<PersonRow>; brand: Brand; added: boolean; picked: boolean; onPick: () => void; onAdd: () => void; unlocking: boolean; onUnlock: () => void }) {
+function PersonLine({ p, brand, added, picked, onPick, onAdd, unlocking, onUnlock, keyless }: { p: Ranked<PersonRow>; brand: Brand; added: boolean; picked: boolean; onPick: () => void; onAdd: () => void; unlocking: boolean; onUnlock: () => void; keyless: boolean }) {
   return <li className={`pf-person${added ? " added" : ""}${picked ? " picked" : ""}`}>
     {added ? <span className="pf-check done" aria-hidden="true"><Check size={12} /></span> : <label className="pf-check"><input type="checkbox" checked={picked} onChange={onPick} aria-label={`Select ${shownName(p)}`} /><span aria-hidden="true" /></label>}
     <Avatar name={shownName(p)} size="sm" />
     <span className="pf-who">
       <strong title={!p.last_name && p.last_hint ? "The full name comes with Get email" : undefined}>{shownName(p)}</strong>
-      <small>{p.title || "Role not listed"} <Level n={p.level} />{!p.email && (p.has_email ? <span className="pf-has" title="Apollo has a work email on file for them"><Mail size={10} aria-hidden="true" /> email on file</span> : <span className="pf-has no">no email known</span>)}</small>
+      <small>{p.title || "Role not listed"} <Level n={p.level} /> <Clout p={p} />{!p.email && (p.has_email ? <span className="pf-has" title="Apollo has a work email on file for them"><Mail size={10} aria-hidden="true" /> email on file</span> : <span className="pf-has no">no email known</span>)}</small>
+      <Where p={p} />
       <EmailBit p={p} />
+      {!p.email && (p.unlocked_at || keyless) && <FindYourself p={p} brand={brand} keyless={keyless} />}
     </span>
-    <Actions p={p} brand={brand} added={added} onAdd={onAdd} unlocking={unlocking} onUnlock={onUnlock} />
+    <Actions p={p} brand={brand} added={added} onAdd={onAdd} unlocking={unlocking} onUnlock={onUnlock} keyless={keyless} />
   </li>;
 }
 

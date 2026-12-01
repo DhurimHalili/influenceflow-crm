@@ -69,6 +69,8 @@ export interface WorkspacePreferences {
   mailbox_guard?: { on: boolean; gmail: boolean };
   /** People finder: the job titles to look for at brands, in YOUR order (#1 first), and how senior. */
   people_finder?: { titles: string[]; seniority: "all" | "manager" | "director" | "head" };
+  /** Gemini spending (Settings → AI spending): paid plan on/off and the monthly cap in USD. The server enforces it. */
+  ai_spend?: { paid: boolean; monthly: number };
   /** "Keep my goal" for this week's ramp number (asked again next week or when the number changes). */
   goal_skip?: { week: string; total: number };
   /** Daily browser summary of due actions. */
@@ -464,6 +466,8 @@ export interface BrandContact {
   title: string;
   email: string;
   linkedin_url: string;
+  /** Where they're based: a country name from the app's list (or free text), "" = not set. */
+  country?: string;
   pipeline_status: EntityStatus;
   date_contacted: string | null;
   notes: string;

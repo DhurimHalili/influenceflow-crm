@@ -594,3 +594,30 @@
   .bd-plan li, .bd-queue li { grid-template-columns: 54px minmax(0, 1fr); }
   .bd-plan li > button, .bd-queue li > button { grid-column: 2; justify-self: start; }
 }
+
+/* Autopilot: follow-ups with no template for their round (calm amber, not an alarm — nothing is wrong, words are missing) */
+.nt { container-type: inline-size; display: grid; gap: 12px; padding: 16px; border-radius: 18px; border: 1.5px solid color-mix(in srgb, var(--warning) 45%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 9%, var(--surface-solid)), var(--surface-solid) 70%); }
+.nt-head { display: flex; gap: 12px; align-items: flex-start; }
+.nt-ico { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; flex: none; color: #fff; background: var(--warning); }
+.nt-head h2 { margin: 0; font-size: 16.5px; color: var(--text); }
+.nt-head p { margin: 3px 0 0; font-size: 13px; color: var(--text-soft); line-height: 1.5; max-width: 74ch; }
+.nt-rounds { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.nt-round { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px; border-radius: 14px; background: var(--surface-solid); border: 1px solid var(--line); }
+.nt-badge { display: grid; justify-items: center; align-content: center; min-width: 62px; padding: 7px 8px; border-radius: 12px; border: 1.5px dashed color-mix(in srgb, var(--warning) 60%, var(--line)); color: var(--text); }
+.nt-badge b { font-size: 17px; line-height: 1.1; }
+.nt-badge small { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.nt-body { display: grid; gap: 6px; min-width: 0; }
+.nt-body strong { font-size: 14px; color: var(--text); }
+.nt-names { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.nt-names li { max-width: 100%; }
+.nt-names a { display: inline-block; max-width: 100%; padding: 3px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 650; color: var(--text); background: var(--surface-alt); border: 1px solid var(--line); text-decoration: none; overflow-wrap: anywhere; }
+.nt-names a:hover, .nt-names a:focus-visible { border-color: var(--accent); color: var(--accent); }
+.nt-more { align-self: center; font-size: 12.5px; color: var(--muted); }
+.nt-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.nt-actions .btn { white-space: nowrap; justify-content: center; }
+@container (max-width: 640px) {
+  .nt-round { grid-template-columns: auto minmax(0, 1fr); }
+  .nt-actions { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; }
+  .nt-actions .btn { flex: 1 1 180px; }
+}
+@container (max-width: 380px) { .nt-round { grid-template-columns: minmax(0, 1fr); } .nt-badge { justify-self: start; display: inline-flex; gap: 5px; align-items: baseline; } }

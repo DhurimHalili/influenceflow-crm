@@ -49,7 +49,9 @@ const FORMATS: [RateKey, RegExp][] = [
 ];
 
 const NUM = String.raw`\d{1,3}(?:[,.\s]\d{3})+|\d+(?:[.,]\d{1,2})?`;
-const MONEY = new RegExp(String.raw`(?:(?<pre>[$€£]|\b(?:usd|eur|gbp|us\$)\s?)\s?(?<a>${NUM})\s?(?<ka>k\b)?|(?<b>${NUM})\s?(?<kb>k\b)?\s?(?<post>[$€£]|\b(?:usd|eur|gbp|dollars?|euros?|pounds?)\b))`, "gi");
+// A currency word may sit right on the number with no space ("400usd", "1.5kEUR", "300bucks") — creators write it that way.
+const POST_WORD = String.raw`(?:\b|(?<=\d|k))(?:usd|eur|gbp|dollars?|euros?|pounds?|bucks)\b`;
+const MONEY = new RegExp(String.raw`(?:(?<pre>[$€£]|\b(?:usd|eur|gbp|us\$)\s?)\s?(?<a>${NUM})\s?(?<ka>k\b)?|(?<b>${NUM})\s?(?<kb>k(?=\b|usd|eur|gbp|dollar|euro|pound|buck))?\s?(?<post>[$€£]|${POST_WORD}))`, "gi");
 const RANGE = /(\d[\d,.\s]*k?)\s*(?:-|–|—|to)\s*[$€£]?\s*\d/i;
 // "60–90 sec", "(2-3 min)", "30s", "a 2 minute" — a length, not a price range.
 const DURATION = /\(?\s*(\d{1,3})(?:\s*(?:-|–|—|to)\s*(\d{1,3}))?\s*-?\s*(sec(?:ond)?s?|s|min(?:ute)?s?)\b\s*\)?/gi;
@@ -68,14 +70,14 @@ const WAS = new RegExp(String.raw`\((?:[^()]*?\b(?:usually|normally|regularly|wa
 const withoutOld = (sentence: string) => sentence.replace(WAS, " ");
 const PER_UNIT = /\b(cpm|cpv|cpc|cpa|rpm|per\s+(1,?000|thousand|view|click|sale|sign-?up|install|month|week)|\/\s?(view|click|1k|mo|month|week|wk)\b|rev(enue)?\s*share|commission|retainer|monthly|%)/i;
 const THEIR_OFFER = /\b(your|you['’]?re|you\s+(offered|proposed|mentioned|said|quoted)|budget|offer(ed)?|too\s+low|below|lowball)\b/i;
-const YES = /\b(works?\s+for\s+(me|us)|that\s+works|(sounds|looks)\s+(good|great|fair|perfect|fine)|(it['’]?s\s+a\s+|we\s+have\s+a\s+)?deal\b|agreed|i\s+agree|we\s+agree|happy\s+(to|with)|(i|we)\s+(can|could|will)\s+(do|go\s+with|accept|work\s+with)|let['’]?s\s+(do|go|lock|proceed)|confirm(ed)?|accept(ed)?|fine\s+(by|with)\s+(me|us)|i['’]?m\s+(in|good\s+with|ok(ay)?\s+with)|ok(ay)?\s+(for|with|at)|(reasonable|fair|good|great|solid)\s+(offer|rate|price|deal|number)|open\s+to\s+(mov(e|ing)|go(ing)?|proceed(ing)?)\s+(forward|ahead)|(mov(e|ing)|go(ing)?|proceed(ing)?)\s+(forward|ahead)\s+(at|with|on))\b/i;
+const YES = /\b(works?\s+for\s+(me|us)|that\s+works|(sounds|looks)\s+(good|great|fair|perfect|fine)|(it['’]?s\s+a\s+|we\s+have\s+a\s+)?deal\b|agreed|i\s+agree|we\s+agree|happy\s+(to|with)|(i|we)\s+(can|could|will)\s+(do|go\s+with|accept|work\s+(with|at))|(willing|ready)\s+to\s+(work|go|proceed|move)\s+(at|with|forward|ahead)|let['’]?s\s+(do|go|lock|proceed)|confirm(ed)?|accept(ed)?|fine\s+(by|with)\s+(me|us)|i['’]?m\s+(in|good\s+with|ok(ay)?\s+with)|ok(ay)?\s+(for|with|at)|(reasonable|fair|good|great|solid)\s+(offer|rate|price|deal|number)|open\s+to\s+(mov(e|ing)|go(ing)?|proceed(ing)?)\s+(forward|ahead)|(mov(e|ing)|go(ing)?|proceed(ing)?)\s+(forward|ahead)\s+(at|with|on))\b/i;
 const COUNTER = /\b(but|however|instead|unfortunately|minimum|at\s+least|lowest|can['’]?t|cannot|could\s+not|couldn['’]?t|won['’]?t|would\s+need|need\s+at|if\s+you|unless|counter|how\s+about|what\s+about|could\s+you|would\s+you|not\s+able|unable)\b/i;
 // Numbers that are never prices.
 const STATS = /\b(views?|subs|subscribers?|followers?|impressions?|reach|ctr|retention|watch\s*time|average|avg|engagement|likes?|comments?|plays?|downloads?|listeners?|countr(y|ies)|age[sd]?|years?\s+old|demographics?|male|female)\b|%/i;
 const MONTHS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|q[1-4]|year)\b/i;
 // A price list heading ("My rates:", "Pricing (USD)", "Rate card").
 const LIST_HEAD = /\b(rates?|pricing|price\s*list|prices|rate\s*card|packages?|fees?|investment|cost)\b/i;
-const CURRENCY_WORD = /[$€£]|\b(usd|eur|gbp|us\$|dollars?|euros?|pounds?)\b/i;
+const CURRENCY_WORD = /[$€£]|(?:\b|(?<=\d))(usd|eur|gbp|us\$|dollars?|euros?|pounds?|bucks)\b/i;
 // "Integration: 1,500" / "Dedicated video — 4k" / "Shorts - 600 USD": a label, a separator, one amount.
 const LIST_LINE = new RegExp(String.raw`^[^\d$€£]{2,80}?[:\-–—=]\s*(?:[$€£]|usd|eur|gbp)?\s*(?<n>${NUM})\s?(?<k>k\b)?\s*(?:[$€£]|usd|eur|gbp|dollars?|euros?|pounds?)?\s*(?:(?:per|\/|each)\s*\w*)?\s*\.?\s*$`, "i");
 
@@ -225,7 +227,7 @@ export function moneyMentions(body: string): number {
 export const statesAudience = (body: string) => /\b\d{1,3}(?:[.,]\d+)?\s?%/.test(ownText(body)) && /\b(audience|demographic|viewers?|followers?|age|female|male|women|men|countr(?:y|ies)|us|uk|usa|tier)\b/i.test(ownText(body));
 
 /** Does the email look like it talks about money or audience at all? (saves AI calls) */
-export const mentionsMoneyOrAudience = (body: string) => /[$€£]|\b(usd|eur|gbp|rate|rates|price|pricing|fee|cost|charge|budget|media\s?kit|demographic|audience|countries|age|female|male|views|subscribers|followers)\b/i.test(ownText(body));
+export const mentionsMoneyOrAudience = (body: string) => /[$€£]|\d\s?(usd|eur|gbp|bucks)\b|\b(usd|eur|gbp|rate|rates|price|pricing|fee|cost|charge|budget|media\s?kit|demographic|audience|countries|age|female|male|views|subscribers|followers)\b/i.test(ownText(body));
 
 /** The amount is literally written in the sender's own words ("4,500", "4.5k", "4500") — what an AI reports must be on the page. */
 export const saysAmount = (body: string, amount: number) => {

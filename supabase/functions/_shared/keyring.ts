@@ -27,7 +27,7 @@ export const CRED_NAMES = [
   "YOUTUBE_API_KEYS", "YOUTUBE_API_KEY",
   "GEMINI_API_KEYS", "GEMINI_API_KEY", "GROQ_API_KEYS", "GROQ_API_KEY", "OPENROUTER_API_KEYS", "OPENROUTER_API_KEY",
   "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_AI_TOKENS", "CLOUDFLARE_AI_TOKEN", "ANTHROPIC_API_KEY",
-  "HUNTER_API_KEY", "CLAY_API_KEY",
+  "HUNTER_API_KEY", "CLAY_API_KEY", "BRAVE_API_KEY",
   "YTAI_API_KEY", "SUPADATA_API_KEY", "TUBEALFRED_API_KEY", "TRANSCRIPTAPI_API_KEY",
 ] as const;
 
@@ -70,6 +70,7 @@ export function credsFrom(keys: Partial<Record<Service, string[]>>): Record<stri
   if (list("hunter").length) out.HUNTER_API_KEY = list("hunter")[0];
   if (list("clay").length) out.CLAY_API_KEY = list("clay")[0];
   if (list("apollo").length) out.APOLLO_API_KEY = list("apollo")[0];
+  if (list("brave").length) out.BRAVE_API_KEY = list("brave")[0];
   return out;
 }
 

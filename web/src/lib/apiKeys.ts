@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "./supabase";
 
-export type Service = "youtube" | "gemini" | "groq" | "cloudflare" | "openrouter" | "apollo" | "hunter" | "clay";
+export type Service = "youtube" | "gemini" | "groq" | "cloudflare" | "openrouter" | "apollo" | "hunter" | "clay" | "brave";
 export type SavedKey = { slot: number; hint: string; label: string; status: "" | "ok" | "refused" | "quota" | "not_enabled"; checked_at: string | null; saved_at: string | null };
 export type ServiceRow = {
   service: Service; max: number; keys: SavedKey[]; workspace: boolean; left: number | null; paused_until: string | null; usage?: { used: number; capacity: number; background: number };

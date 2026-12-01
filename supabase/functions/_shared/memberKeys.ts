@@ -10,13 +10,13 @@
 // Whose key a lookup uses: the member's own key always; else, for the owner only, the workspace key set
 // as a Supabase secret (APOLLO_API_KEY / HUNTER_API_KEY / CLAY_API_KEY). Members never spend the owner's credits.
 
-export type Service = "youtube" | "gemini" | "groq" | "cloudflare" | "openrouter" | "apollo" | "hunter" | "clay";
-export const SERVICES: Service[] = ["youtube", "gemini", "groq", "cloudflare", "openrouter", "apollo", "hunter", "clay"];
+export type Service = "youtube" | "gemini" | "groq" | "cloudflare" | "openrouter" | "apollo" | "hunter" | "clay" | "brave";
+export const SERVICES: Service[] = ["youtube", "gemini", "groq", "cloudflare", "openrouter", "apollo", "hunter", "clay", "brave"];
 /** The services that find people / company facts (a key per member, budgets per key). */
 export type Lookup = "apollo" | "hunter" | "clay";
 /** How many keys a member may keep per service. Only YouTube allows more than one (each from a project with its own approved quota). */
-export const SLOTS: Record<Service, number> = { youtube: 3, gemini: 1, groq: 1, cloudflare: 1, openrouter: 1, apollo: 1, hunter: 1, clay: 1 };
-export const SERVICE_NAME: Record<Service, string> = { youtube: "YouTube", gemini: "Gemini", groq: "Groq", cloudflare: "Cloudflare", openrouter: "OpenRouter", apollo: "Apollo", hunter: "Hunter", clay: "Clay" };
+export const SLOTS: Record<Service, number> = { youtube: 3, gemini: 1, groq: 1, cloudflare: 1, openrouter: 1, apollo: 1, hunter: 1, clay: 1, brave: 1 };
+export const SERVICE_NAME: Record<Service, string> = { youtube: "YouTube", gemini: "Gemini", groq: "Groq", cloudflare: "Cloudflare", openrouter: "OpenRouter", apollo: "Apollo", hunter: "Hunter", clay: "Clay", brave: "Brave Search" };
 
 // deno-lint-ignore no-explicit-any
 type Admin = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: any; error: any }>; from: (t: string) => any };
@@ -71,6 +71,7 @@ export function cleanKey(service: Service, raw: unknown): string {
   if (service === "hunter" && !/^[A-Za-z0-9_-]+$/.test(s)) return "";
   if (service === "clay" && !/^[A-Za-z0-9_.-]+$/.test(s)) return "";
   if (service === "apollo" && !/^[A-Za-z0-9_-]+$/.test(s)) return "";
+  if (service === "brave" && !/^[A-Za-z0-9_-]{20,80}$/.test(s)) return "";
   // Google keys (YouTube, Gemini): "AIza…" (39) or the newer "AQ.…" form.
   if ((service === "youtube" || service === "gemini") && !/^(?:AIza[\w-]{30,40}|AQ\.[\w.-]{20,300})$/.test(s)) return "";
   if ((service === "groq" || service === "openrouter") && !/^[\w-]{20,200}$/.test(s)) return "";
@@ -164,6 +165,14 @@ export async function checkKey(service: Service, key: string, get: Fetcher = def
     const left = Number.isFinite(Number(pool?.remaining)) ? Number(pool!.remaining) : total !== null && Number.isFinite(Number(pool?.used)) ? Math.max(0, total - Number(pool!.used)) : null;
     const plan = String(d.plan_name || "").replace(/[^\w .+-]/g, "").slice(0, 40);
     return { ok: true, label: plan ? `${plan} plan` : "Hunter account", left, total, resets: /^\d{4}-\d{2}-\d{2}/.test(String(d.reset_date || "")) ? String(d.reset_date).slice(0, 10) : null };
+  }
+  if (service === "brave") {
+    // One real search (1 of your ~1,000 free a month) — Brave has no free "who am I" call.
+    const r = await get("https://api.search.brave.com/res/v1/web/search?q=influencer%20marketing&count=1", { "X-Subscription-Token": key });
+    if (!r || r.status >= 500) return { ok: false, why: "unreachable" };
+    if (r.status === 429 || r.status === 402) return { ok: false, why: "quota" };
+    if (r.status !== 200) return { ok: false, why: "refused" };
+    return { ok: true, label: "Brave Search API", left: null, total: null, resets: null };
   }
   const r = await get("https://api.clay.com/public/v0/me", { "clay-api-key": key });
   if (!r || r.status >= 500) return { ok: false, why: "unreachable" };

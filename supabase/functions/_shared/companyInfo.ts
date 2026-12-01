@@ -167,14 +167,14 @@ const ROLE_RANK: [RegExp, number][] = [
 export const roleRank = (title: string) => { for (const [re, n] of ROLE_RANK) if (re.test(title)) return n; return 0; };
 
 /** People Hunter knows at this domain, deal-makers first (marketing, communication, executive, sales, management). */
-export async function hunterPeople(domain: string, get: Fetcher = defaultFetch, key = hunterKey()): Promise<HunterAnswer<{ list: Person[]; total: number }>> {
+export async function hunterPeople(domain: string, get: Fetcher = defaultFetch, key = hunterKey()): Promise<HunterAnswer<{ list: Person[]; total: number; pattern: string }>> {
   const d = normalizeDomain(domain);
   if (!key) return { ok: false, why: "no_key" };
   if (!d) return { ok: false, why: "none" };
   const r = await get(`https://api.hunter.io/v2/domain-search?domain=${encodeURIComponent(d)}&type=personal&department=marketing,communication,executive,management,sales&limit=10`, { "X-API-KEY": key });
   if (!r) return { ok: false, why: "error" };
   const bad = hunterStatus(r.status); if (bad) return bad;
-  const body = r.body as { data?: { domain?: string; emails?: Record<string, unknown>[] }; meta?: { results?: number } } | null;
+  const body = r.body as { data?: { domain?: string; pattern?: unknown; emails?: Record<string, unknown>[] }; meta?: { results?: number } } | null;
   if (normalizeDomain(String(body?.data?.domain || d)) !== d) return { ok: false, why: "none" };
   const list: Person[] = (body?.data?.emails || []).map((e) => ({
     first: clip(e.first_name, 40), last: clip(e.last_name, 40), title: clip(e.position, 80),
@@ -183,7 +183,29 @@ export async function hunterPeople(domain: string, get: Fetcher = defaultFetch, 
     confidence: Math.max(0, Math.min(100, Math.round(Number(e.confidence) || 0))), department: clip(e.department, 30), seniority: clip(e.seniority, 20),
   })).filter((p) => p.email && (p.first || p.last))
     .sort((a, b) => roleRank(b.title) - roleRank(a.title) || b.confidence - a.confidence);
-  return { ok: true, value: { list, total: Math.max(list.length, Number(body?.meta?.results) || 0) } };
+  // The company's address pattern ("{first}.{last}") — used to guess an email Hunter doesn't have yet.
+  const pattern = /^[{}a-z._-]{3,40}$/.test(String(body?.data?.pattern || "")) && /\{(first|last|f|l)\}/.test(String(body?.data?.pattern)) ? String(body!.data!.pattern) : "";
+  return { ok: true, value: { list, total: Math.max(list.length, Number(body?.meta?.results) || 0), pattern } };
+}
+
+/**
+ * Hunter's Email Verifier for one address: valid (deliverable), invalid, accept_all (the server takes
+ * everything — can't be told), or unknown. Only addresses at the brand's own domain are ever checked.
+ */
+export async function hunterVerify(email: string, domain: string, get: Fetcher = defaultFetch, key = hunterKey()): Promise<HunterAnswer<{ status: "valid" | "invalid" | "accept_all" | "unknown"; score: number }>> {
+  const d = normalizeDomain(domain);
+  const e = String(email || "").toLowerCase().trim();
+  if (!key) return { ok: false, why: "no_key" };
+  if (!d || !/^[a-z0-9._-]{1,64}@[a-z0-9.-]+\.[a-z]{2,}$/.test(e) || !(e.endsWith(`@${d}`) || e.endsWith(`.${d}`))) return { ok: false, why: "none" };
+  const r = await get(`https://api.hunter.io/v2/email-verifier?email=${encodeURIComponent(e)}`, { "X-API-KEY": key });
+  if (!r) return { ok: false, why: "error" };
+  // 202 = Hunter is still checking that server: treat as unknown (no answer yet).
+  if (r.status === 202) return { ok: true, value: { status: "unknown", score: 0 } };
+  const bad = hunterStatus(r.status); if (bad) return bad;
+  const v = (r.body as { data?: { status?: unknown; result?: unknown; score?: unknown } } | null)?.data;
+  const st = String(v?.status || "");
+  const status = st === "valid" ? "valid" : st === "invalid" ? "invalid" : st === "accept_all" ? "accept_all" : "unknown";
+  return { ok: true, value: { status, score: Math.max(0, Math.min(100, Math.round(Number(v?.score) || 0))) } };
 }
 
 /**

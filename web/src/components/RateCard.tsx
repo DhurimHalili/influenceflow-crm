@@ -2,7 +2,7 @@ import { ArrowDownRight, ArrowUpRight, ChevronRight, FileText, Handshake, Histor
 import { useMemo, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
-import { applySamePct, negotiate, normalizeRateHistory, normalizeRateMeta, priceTrail, RATE_FAMILIES, RATE_SHORT, setListPrices, undoEvent, type RateEvent, type RateKey, type Rates } from "../lib/negotiation";
+import { applySamePct, negotiate, normalizeRateHistory, normalizeRateMeta, openOffers, priceTrail, RATE_FAMILIES, RATE_SHORT, setListPrices, undoEvent, type RateEvent, type RateKey, type Rates } from "../lib/negotiation";
 import { EMPTY_RATES, RATE_FIELDS, RATE_GROUPS } from "../lib/prefs";
 import { currencySymbol, dateLabel, money, relativeTime } from "../lib/utils";
 import type { Creator, RateCard as RateCardT } from "../types";
@@ -43,6 +43,22 @@ export function RateCardSection({ creator, avgViews }: { creator: Creator; avgVi
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [history, creator.rates, meta]);
 
+  // A deal with no price: they're on the roster / signed, but the price you
+  // last offered on a format was never confirmed (the email said "400usd", or
+  // you moved them by hand). One tap saves it as the deal.
+  const won = creator.pipeline_status === "roster" || creator.pipeline_status === "signed";
+  const unpriced = useMemo(() => (won ? openOffers(history).filter((o) => !(meta[o.key]?.status === "negotiated") && (!rates[o.key] || rates[o.key] !== o.amount)).sort((a, b) => b.at.localeCompare(a.at)) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [won, history, meta, creator.rates]);
+  const saveOfferAsDeal = (o: { key: RateKey; amount: number; at: string }) => {
+    // They had an asking price → a negotiated price measured from it; none on file → your offer is the price.
+    const next = rates[o.key] > 0 ? negotiate(rates, meta, { [o.key]: o.amount }, { source: "manual" }) : setListPrices(rates, meta, { [o.key]: o.amount }, { source: "manual", evidence: `Your offer of ${money(o.amount)}, saved as the deal` });
+    if (!next.event) return toast("Nothing changed", "info");
+    const event = { ...next.event, summary: `Deal price saved: ${money(o.amount)} for ${RATE_SHORT[o.key]}` };
+    data.updateCreator(creator.id, { rates: next.rates as unknown as RateCardT, rate_meta: next.meta, rate_history: [event, ...history].slice(0, 60) }, { activity: `${creator.name}: deal price saved — ${money(o.amount)} for ${RATE_SHORT[o.key]}` });
+    toast(`Saved ${money(o.amount)} for ${RATE_SHORT[o.key]} — Undo is on the card`);
+  };
+
   const commit = (next: { rates: Partial<Rates>; meta: typeof meta; event: RateEvent | null }, activity: string, done: string) => {
     if (!next.event) return toast("Nothing changed", "info");
     data.updateCreator(creator.id, { rates: next.rates as unknown as RateCardT, rate_meta: next.meta, rate_history: [next.event, ...history].slice(0, 60) }, { activity: `${creator.name}: ${activity}` });
@@ -77,6 +93,12 @@ export function RateCardSection({ creator, avgViews }: { creator: Creator; avgVi
   const sameTargets = lastAgreed ? RATE_FIELDS.map((f) => f.key as RateKey).filter((k) => k !== lastAgreed.key && rates[k] > 0 && !last?.changes.some((c) => c.key === k) && !RATE_FAMILIES.some((fam) => fam.includes(k) && fam.includes(lastAgreed.key))) : [];
 
   return <section className="detail-section rate-card"><div className="detail-section-head"><div><span>Pricing</span><h2>Rate card</h2></div>{!mode && <div className="rate-actions">{filled.length > 0 && <Button size="sm" onClick={startNegotiate}><Handshake size={14} /> Negotiate</Button>}<Button size="sm" variant="secondary" onClick={startEdit}>{filled.length ? "Edit prices" : "Add rates"}</Button></div>}</div>
+
+    {!mode && unpriced.length > 0 && <div className="rate-unpriced" role="status">
+      <Handshake size={16} aria-hidden="true" />
+      <div><strong>{creator.name.split(" ")[0]} is {creator.pipeline_status === "signed" ? "signed" : "on your roster"}, but no deal price is saved</strong><small>{unpriced.map((o) => `You offered ${money(o.amount)} for ${RATE_SHORT[o.key]} · ${dateLabel(o.at)}`).join(" · ")}</small></div>
+      <div className="ru-actions">{unpriced.slice(0, 2).map((o) => <Button key={o.key} size="sm" onClick={() => saveOfferAsDeal(o)}>Save {money(o.amount)} as the deal</Button>)}<Button size="sm" variant="ghost" onClick={filled.length ? startNegotiate : startEdit}>Other price</Button></div>
+    </div>}
 
     {mode === "edit" && <div className="rate-edit"><p className="field-hint">These are {creator.name.split(" ")[0]}'s asking prices (list prices). Negotiated prices are set with “Negotiate”.</p>{RATE_GROUPS.map((group) => <fieldset key={group.id} className="rate-group"><legend>{group.label}</legend><div className="rate-edit-grid">{RATE_FIELDS.filter((f) => f.group === group.id).map((f) => <Input key={f.key} label={`${f.label} (${currencySymbol()})`} type="number" min={0} value={draft[f.key] || ""} onChange={(event) => setDraft({ ...draft, [f.key]: event.target.value })} hint={group.id !== "addon" && Number(draft[f.key]) > 0 && avgViews > 0 ? `CPM ${money(cpm(Number(draft[f.key]), avgViews))}` : f.hint} placeholder="—" />)}</div></fieldset>)}<div className="modal-actions"><Button variant="ghost" onClick={() => setMode("")}>Cancel</Button><Button onClick={saveEdit}>Save prices</Button></div></div>}
 

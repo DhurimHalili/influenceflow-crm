@@ -1,4 +1,5 @@
 import { AnswerGuard } from "../components/AnswerGuard";
+import { NoTemplateCard } from "../components/NoTemplate";
 import { TrimList, useMailboxTrims } from "../components/LimitGuard";
 import { AlertTriangle, ArrowRight, BedDouble, Building2, Check, ChevronDown, Clock3, Layers, Loader2, Mail, Moon, PenLine, PlaneTakeoff, RefreshCcw, RotateCcw, Send, ShieldCheck, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -191,8 +192,11 @@ export default function AutopilotPage() {
   const upcoming = queue.filter((i) => i.status === "pending" || i.status === "sending");
   const sent = queue.filter((i) => i.status === "sent").reverse();
   const missed = queue.filter((i) => i.status === "cancelled" || i.status === "failed").reverse();
-  const heldGroups = new Map<HoldWhy, string[]>();
-  for (const h of auto.pool.held) heldGroups.set(h.why, [...(heldGroups.get(h.why) || []), h.name]);
+  // "No template" has its own card at the top (who, which follow-up, write it or follow up yourself).
+  const heldGroups = new Map<HoldWhy, { id: string; name: string }[]>();
+  for (const h of auto.pool.held) if (h.why !== "no-template" || !total) heldGroups.set(h.why, [...(heldGroups.get(h.why) || []), { id: h.id, name: h.name }]);
+  const noTemplate = auto.pool.held.filter((h) => h.why === "no-template");
+  const noTemplateRounds = [...new Set(noTemplate.map((h) => h.round))].sort();
   const keep = plan ? plan.rows.filter((r) => !dropped.has(r.creatorId)) : [];
   const passed = keep.filter((r) => r.at < now + 15_000).length;
   const many = gmail.mailboxes.length > 1;
@@ -208,6 +212,7 @@ export default function AutopilotPage() {
     {header}
     {sideTabs}
     <AnswerGuard people={unanswered} />
+    {total > 0 && <NoTemplateCard held={auto.pool.held} kind="creator" />}
     {!total && <section className="ap-setup">
       <PenLine size={22} />
       <div><h2>Write your follow-ups once</h2><p>Save a few ways to say each follow-up (1st to 4th). Autopilot spreads them evenly and picks the one that fits each email — {auto.pool.ready.length + auto.pool.held.length} follow-up{auto.pool.ready.length + auto.pool.held.length === 1 ? " is" : "s are"} due today.</p></div>
@@ -225,7 +230,7 @@ export default function AutopilotPage() {
         <span className="ap-kicker"><PlaneTakeoff size={13} /> Ready to send</span>
         <b>{fitToday}</b>
         <div className="ap-rounds">{ROUNDS.map((r) => byRound[r] ? <span key={r} className={`ap-round r${r}`}>{ordinal(r)} ×{byRound[r]}</span> : null)}</div>
-        <p>{dueNow > 0 ? <>Of <b>{dueNow}</b> due today (Follow up now): </> : null}{[`${fitToday} can go`, auto.pool.byHand.length ? `${auto.pool.byHand.length} yours to write` : "", heldNow ? `${heldNow} can't go (see why)` : "", asleep.length ? `${asleep.length} asleep till after your midnight` : "", handled ? `${handled} already sent today` : ""].filter(Boolean).join(" · ")}.{backAgain ? ` ${backAgain} you cancelled earlier ${backAgain === 1 ? "is" : "are"} back — plan ${backAgain === 1 ? "it" : "them"} again any time.` : ""}{pendingToday.length ? ` ${pendingToday.length} more already waiting in Autopilot.` : ""}</p>
+        <p>{dueNow > 0 ? <>Of <b>{dueNow}</b> due today (Follow up now): </> : null}{[`${fitToday} can go`, auto.pool.byHand.length ? `${auto.pool.byHand.length} yours to write` : "", heldNow - noTemplate.length > 0 ? `${heldNow - noTemplate.length} can't go (see why)` : "", noTemplate.length ? `${noTemplate.length} with no template for their round` : "", asleep.length ? `${asleep.length} asleep till after your midnight` : "", handled ? `${handled} already sent today` : ""].filter(Boolean).join(" · ")}.{backAgain ? ` ${backAgain} you cancelled earlier ${backAgain === 1 ? "is" : "are"} back — plan ${backAgain === 1 ? "it" : "them"} again any time.` : ""}{pendingToday.length ? ` ${pendingToday.length} more already waiting in Autopilot.` : ""}</p>
       </div>
       <div className="ap-launch">
         {can > 0 ? <>
@@ -249,7 +254,8 @@ export default function AutopilotPage() {
           {fitToday > 0 && auto.canWithin === 0 ? <><Check size={18} /><p><b>Every mailbox is at its limit</b>{auto.boxes.map((b) => `${b.mailbox.split("@")[0]} ${b.used}/${b.limit}`).join(" · ")} today — the rest go tomorrow, so no mailbox sends more than it should.</p></>
             : auto.pool.held.some((h) => h.why === "paused") ? <><Moon size={18} /><p><b>No follow-ups today</b>It's a light day in your weekend settings — they wait for your next working day.</p></>
             : asleep.length ? <><BedDouble size={18} /><p><b>Everyone due is asleep</b>Their 8:00 comes after your midnight — plan them tomorrow.</p></>
-            : auto.pool.held.length ? <><AlertTriangle size={18} /><p><b>Nothing can go yet</b>See why on the right — usually a missing template.</p></>
+            : noTemplate.length && noTemplate.length === auto.pool.held.length && total ? <><PenLine size={18} /><p><b>Nothing can go yet</b>No template for the {noTemplateRounds.map((r) => ordinal(r)).join(" / ")} follow-up — write one, or follow {noTemplate.length === 1 ? "them" : `those ${noTemplate.length}`} up yourself (see above).</p></>
+            : auto.pool.held.length ? <><AlertTriangle size={18} /><p><b>Nothing can go yet</b>See why on the right{noTemplate.length && total ? " and above" : ""}.</p></>
             : <><Check size={18} /><p><b>Nothing due right now</b>Follow-ups come back as their days arrive.</p></>}
         </div>}
       </div>
@@ -290,7 +296,7 @@ export default function AutopilotPage() {
         {(heldGroups.size > 0 || asleep.length > 0) && <section className="ap-card ap-held">
           <h2>Can't go today</h2>
           {asleep.length > 0 && <details><summary><BedDouble size={14} /><span>Asleep till after your midnight</span><b>{asleep.length}</b></summary><ul>{asleep.slice(0, 30).map((u) => <li key={u.id}><Link to={`/app/influencers/${u.id}`}>{nameOf(u.id)}</Link><small>{u.zone ? `${timeIn(u.zone, now)} in ${placeOf(u.zone)}` : ""}{u.opensAt ? ` · their 8:00 = your ${hm(u.opensAt)}` : ""}</small></li>)}</ul></details>}
-          {[...heldGroups.entries()].map(([why, names]) => <details key={why}><summary><AlertTriangle size={14} /><span>{HELD[why].title}</span><b>{names.length}</b></summary><ul>{names.slice(0, 30).map((n, k) => <li key={k}>{n}</li>)}</ul>{HELD[why].fix && <Link className="ap-fix" to={HELD[why].fix!.to}>{HELD[why].fix!.label} <ArrowRight size={13} /></Link>}</details>)}
+          {[...heldGroups.entries()].map(([why, names]) => <details key={why}><summary><AlertTriangle size={14} /><span>{HELD[why].title}</span><b>{names.length}</b></summary><ul>{names.slice(0, 30).map((n) => <li key={n.id}><Link to={`/app/influencers/${n.id}`}>{n.name}</Link></li>)}</ul>{HELD[why].fix && <Link className="ap-fix" to={HELD[why].fix!.to}>{HELD[why].fix!.label} <ArrowRight size={13} /></Link>}</details>)}
         </section>}
         {auto.pool.byHand.length > 0 && <section className="ap-card ap-hand">
           <h2><PenLine size={15} /> Yours to write · {auto.pool.byHand.length}</h2>

@@ -1,3 +1,4 @@
+import { AiSpendSettings } from "../components/AiSpend";
 import { AlertTriangle, Bell, Building, Check, ChevronRight, LogOut, MonitorX, FileText, Gauge, Pencil, Plus, Database, Download, FileJson, HardDriveDownload, LockKeyhole, RefreshCcw, RotateCcw, Save, ShieldCheck, Sparkles, Trash2, Upload, UserRound, X, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -19,7 +20,7 @@ import { useExcelCrm } from "../components/ExcelCrm";
 import { TeamSettings } from "../components/Team";
 import { WeeklyReportSettings } from "../components/WeeklyReport";
 import { AvatarButton } from "../components/AvatarEditor";
-import { CalendarDays, CornerUpLeft, KeyRound, Layers, Mail, Sheet, Target, UsersRound, Youtube } from "lucide-react";
+import { CalendarDays, CornerUpLeft, KeyRound, Layers, Mail, Sheet, Target, UsersRound, Wallet, Youtube } from "lucide-react";
 import { FollowupTemplates } from "../components/FollowupTemplates";
 import { useAutopilot } from "../contexts/AutopilotContext";
 import { ReplyTemplateSettings } from "../components/ReplyTemplateSettings";
@@ -82,6 +83,7 @@ const SECTIONS = [
   { id: "follow-templates", label: "Follow-up templates", icon: Layers },
   { id: "youtube", label: "YouTube stats", icon: Youtube },
   { id: "keys", label: "Your API keys", icon: KeyRound },
+  { id: "ai-spend", label: "AI spending", icon: Wallet },
   { id: "people", label: "Finding people", icon: UsersRound },
   { id: "followups", label: "Follow-up rules", icon: CalendarDays },
   { id: "weekend", label: "Weekends", icon: CalendarDays },
@@ -374,6 +376,7 @@ export function SettingsPage() {
       <FollowupTemplatesSection />
       <YouTubeSettings />
       <ApiKeysSettings />
+      <AiSpendSettings />
       <PeopleFinderSettings />
       <FollowupRulesSettings />
       <WeekendSettings />

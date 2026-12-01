@@ -1,0 +1,244 @@
+// Gemini spend guard (owner, Nov 30 2026: "I don't want my entire usage drained in a few days — it has to
+// last a month, and use a certain model for certain tasks").
+//
+// Every Gemini call goes through here twice:
+//   • before: `spendGate(task)` — may this task spend right now? (paid plan only; the free tier costs nothing)
+//   • after:  `noteSpend(task, model, body)` — the REAL cost from Gemini's own usage numbers
+//     (input + output + thinking tokens, audio priced as audio, Google Search queries past the free 5,000).
+// Spend is kept per key owner in ai_budget as `usd-<task>` (and `gsearch` for search queries): the owner's
+// workspace keys unscoped, a member's own key `…@<member id>` — the same scoping as every other budget.
+//
+// The rule that makes a month last: the DAILY CEILING = what's left this month ÷ days left × 2. One busy day
+// may spend twice the even share, never the month. Background work (listening to videos, brand research,
+// verification sweeps) stops at half the ceiling and at 80% of the month, so what you do by hand (prices in
+// an email, a media kit, ranking people you asked for) always has room. When Gemini may not spend, the AI
+// chain moves on to the free providers (Groq, Cloudflare, OpenRouter) or the work waits — never lost.
+
+import { currentRing, scoped } from "./keyring.ts";
+
+export type SpendTask = "prices" | "kits" | "replies" | "followups" | "import" | "brand_research" | "site_find" | "listen" | "verify" | "people" | "family" | "test";
+
+/** Which model family each task uses, and whether it may run on the last part of the budget. */
+export const SPEND_TASKS: Record<SpendTask, { label: string; tier: "lite" | "smart"; priority: "high" | "low" }> = {
+  prices: { label: "Prices in emails", tier: "smart", priority: "high" },
+  kits: { label: "Media kits & rate cards", tier: "smart", priority: "high" },
+  replies: { label: "Reading replies (yes / no)", tier: "lite", priority: "high" },
+  followups: { label: "Follow-up wording", tier: "lite", priority: "high" },
+  import: { label: "Import help", tier: "lite", priority: "high" },
+  people: { label: "Finding & ranking people", tier: "lite", priority: "high" },
+  family: { label: "Same-company checks", tier: "lite", priority: "high" },
+  verify: { label: "Checking found brands are real", tier: "lite", priority: "low" },
+  brand_research: { label: "What brands sell", tier: "lite", priority: "low" },
+  site_find: { label: "Finding official websites", tier: "lite", priority: "low" },
+  listen: { label: "Listening to sponsor clips", tier: "smart", priority: "low" },
+  test: { label: "Provider tests", tier: "lite", priority: "high" },
+};
+
+const env = (name: string) => (typeof Deno !== "undefined" ? Deno.env.get(name) || "" : "").trim();
+const cleanModel = (m: string) => m.replace(/[^\w.:@/-]/g, "");
+/**
+ * The model for a task. Smart = money and files (an email's prices, a media kit): accuracy first.
+ * Lite = sorting and short checks: the cheapest current model. Both overridable by secrets.
+ */
+export function geminiModelFor(task: SpendTask): string {
+  // Listening to YouTube clips stays on the model proven to take video URLs (a refusal reads as "heard nothing").
+  if (task === "listen") return cleanModel(env("GEMINI_LISTEN_MODEL") || "gemini-3.5-flash");
+  // "gemini-3.5-flash" is Google's alias for the current Flash (3.6 since Nov 2026): proven here, same price as 3.8.
+  if (SPEND_TASKS[task].tier === "smart") return cleanModel(env("GEMINI_MODEL") || "gemini-3.5-flash");
+  return cleanModel(env("GEMINI_LITE_MODEL") || "gemini-3.5-flash-lite");
+}
+
+// ---- prices (USD per 1M tokens), from Google's pricing page, Nov 30 2026 ----------------------------------
+type Price = { in: number; out: number; audio?: number };
+const ERA = (until: string, before: Price, after: Price) => (at: string) => (at < until ? before : after);
+const PRICES: [RegExp, (at: string) => Price][] = [
+  [/^gemini-3\.5-flash-lite/, () => ({ in: 0.30, out: 2.50 })],
+  [/^gemini-3\.1-flash-lite/, () => ({ in: 0.25, out: 1.50, audio: 0.50 })],
+  [/^gemini-2\.5-flash-lite/, () => ({ in: 0.10, out: 0.40, audio: 0.30 })],
+  // 3.5 Flash now routes to 3.6 Flash; 3.6 and 3.8 Flash double on Jan 1, 2027.
+  [/^gemini-3\.(5|6|7|8)-flash/, ERA("2027-01-01", { in: 0.75, out: 3.75 }, { in: 1.50, out: 7.50 })],
+  [/^gemini-3-flash/, () => ({ in: 0.50, out: 3.00, audio: 1.00 })],
+  [/^gemini-2\.5-flash/, ERA("2026-12-01", { in: 0.30, out: 2.50, audio: 1.00 }, { in: 0.30, out: 2.50 })],
+  [/^gemini-4-hydrogen/, () => ({ in: 1.50, out: 7.50 })],
+  [/^gemini-4-(carbon|argon)/, ERA("2026-12-01", { in: 2.00, out: 10.00 }, { in: 4.00, out: 20.00 })],
+  [/^gemini-4-neon/, () => ({ in: 3.00, out: 15.00 })],
+  [/^gemini-3(\.\d)?-pro/, () => ({ in: 2.00, out: 12.00 })],
+  [/^gemini-2\.5-pro/, () => ({ in: 1.25, out: 10.00 })],
+];
+/** Unknown models are priced like a premium model, so the guard never under-counts. */
+const UNKNOWN: Price = { in: 2.00, out: 12.00 };
+export const priceOf = (model: string, at = new Date().toISOString()): Price => (PRICES.find(([re]) => re.test(model))?.[1](at)) || UNKNOWN;
+
+/** Google Search grounding, Gemini 3 and newer: 5,000 queries a month free, then $14 per 1,000 queries. */
+export const FREE_SEARCHES = 5000;
+export const SEARCH_USD = 14 / 1000;
+
+export type Usage = {
+  promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; toolUsePromptTokenCount?: number; cachedContentTokenCount?: number;
+  promptTokensDetails?: { modality?: string; tokenCount?: number }[];
+};
+const n = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+
+/** What one answer cost, in USD. `searchesThisMonth` = searches already used before this call. */
+export function costOf(model: string, usage: Usage | null | undefined, queries: number, searchesThisMonth: number, at = new Date().toISOString()): number {
+  const p = priceOf(model, at);
+  const u = usage || {};
+  const audio = (u.promptTokensDetails || []).filter((d) => /audio/i.test(d.modality || "")).reduce((s, d) => s + n(d.tokenCount), 0);
+  const cached = n(u.cachedContentTokenCount);
+  const input = Math.max(0, n(u.promptTokenCount) + n(u.toolUsePromptTokenCount) - audio - cached);
+  const output = n(u.candidatesTokenCount) + n(u.thoughtsTokenCount);
+  const tokens = (input * p.in + audio * (p.audio ?? p.in) + cached * p.in * 0.1 + output * p.out) / 1_000_000;
+  const paidSearches = /^gemini-(3|4)/.test(model) ? Math.max(0, searchesThisMonth + queries - Math.max(FREE_SEARCHES, searchesThisMonth)) : queries;
+  const search = /^gemini-(3|4)/.test(model) ? paidSearches * SEARCH_USD : queries * 0.035;
+  return Math.round((tokens + search) * 1_000_000) / 1_000_000;
+}
+
+// ---- the decision ------------------------------------------------------------------------------------------
+export type SpendConfig = { paid: boolean; monthly: number };
+export type SpendState = { month: number; today: number; searches: number };
+export const DEFAULT_SPEND: SpendConfig = { paid: false, monthly: 10 };
+
+export const readSpendConfig = (value: unknown): SpendConfig => {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const monthly = Number(v.monthly);
+  return { paid: v.paid === true, monthly: Number.isFinite(monthly) && monthly >= 1 ? Math.min(Math.round(monthly * 100) / 100, 10_000) : DEFAULT_SPEND.monthly };
+};
+
+const daysIn = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+/** Today's ceiling: what's left this month ÷ days left (today included) × 2. */
+export function dailyCeiling(cfg: SpendConfig, s: SpendState, now = new Date()): number {
+  const left = Math.max(0, cfg.monthly - (s.month - s.today));
+  const daysLeft = daysIn(now) - now.getUTCDate() + 1;
+  return Math.round((left / daysLeft) * 2 * 10_000) / 10_000;
+}
+const nextUtcDay = (now: Date) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 2);
+const nextUtcMonth = (now: Date) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 2);
+
+export type Verdict = { ok: true } | { ok: false; why: "month" | "day"; until: number };
+/** May this task spend now? The free tier always may (Google's own limits apply there). */
+export function spendVerdict(cfg: SpendConfig, s: SpendState, task: SpendTask, now = new Date()): Verdict {
+  if (!cfg.paid || task === "test") return { ok: true };
+  const low = SPEND_TASKS[task].priority === "low";
+  if (s.month >= cfg.monthly * (low ? 0.8 : 1)) return { ok: false, why: "month", until: nextUtcMonth(now) };
+  if (s.today >= dailyCeiling(cfg, s, now) * (low ? 0.5 : 1)) return { ok: false, why: "day", until: nextUtcDay(now) };
+  return { ok: true };
+}
+
+// ---- storage -----------------------------------------------------------------------------------------------
+// deno-lint-ignore no-explicit-any
+type Admin = { from: (t: string) => any; rpc: (fn: string, args: Record<string, unknown>) => any };
+let admin: Admin | null = null;
+export function useSpendStore(a: Admin) { admin = a; }
+
+const utcDay = (d = new Date()) => d.toISOString().slice(0, 10);
+const monthStart = (d = new Date()) => `${d.toISOString().slice(0, 7)}-01`;
+/** The scope of the work running now: "" = the owner's workspace keys, else the member's id. */
+const scopeId = () => { const r = currentRing(); return r && !r.owner ? r.userId : ""; };
+
+const cfgCache = new Map<string, { at: number; cfg: SpendConfig }>();
+async function configFor(scope: string): Promise<SpendConfig> {
+  const hit = cfgCache.get(scope);
+  if (hit && Date.now() - hit.at < 60_000) return hit.cfg;
+  let cfg = DEFAULT_SPEND;
+  if (admin) {
+    try {
+      const q = admin.from("profiles").select("preferences").limit(1);
+      const { data } = await (scope ? q.eq("id", scope) : q.eq("role", "owner").eq("access", "approved")).maybeSingle();
+      cfg = readSpendConfig((data?.preferences as { ai_spend?: unknown } | null)?.ai_spend);
+    } catch { /* unreadable: the default (free tier, nothing blocked) */ }
+  }
+  cfgCache.set(scope, { at: Date.now(), cfg });
+  return cfg;
+}
+
+const stateCache = new Map<string, { at: number; day: string; state: SpendState }>();
+/** Month-to-date and today's spend for one scope (two index reads; cached 30 s, added to locally). */
+export async function spendState(scope = scopeId()): Promise<SpendState> {
+  const day = utcDay();
+  const hit = stateCache.get(scope);
+  if (hit && hit.day === day && Date.now() - hit.at < 30_000) return hit.state;
+  const state: SpendState = { month: 0, today: 0, searches: 0 };
+  if (admin) {
+    const { data } = await admin.from("ai_budget").select("route, day, units").gte("day", monthStart()).or("route.like.usd-*,route.like.gsearch*").limit(3000);
+    for (const r of (data || []) as { route: string; day: string; units: number }[]) {
+      const at = r.route.indexOf("@");
+      const owner = at < 0 ? "" : r.route.slice(at + 1);
+      if (owner !== scope) continue;
+      const units = Number(r.units) || 0;
+      if (r.route.startsWith("gsearch")) state.searches += units;
+      else { state.month += units; if (r.day === day) state.today += units; }
+    }
+  }
+  stateCache.set(scope, { at: Date.now(), day, state });
+  return state;
+}
+
+/** May this task use Gemini right now (for the key owner of the work running now)? */
+export async function spendGate(task: SpendTask): Promise<Verdict> {
+  const scope = scopeId();
+  const cfg = await configFor(scope).catch(() => DEFAULT_SPEND);
+  if (!cfg.paid) return { ok: true };
+  return spendVerdict(cfg, await spendState(scope).catch(() => ({ month: 0, today: 0, searches: 0 })), task);
+}
+
+type GeminiBody = { usageMetadata?: Usage; candidates?: { groundingMetadata?: { webSearchQueries?: string[] } }[] } | null;
+/** Record what an answer cost (always — on the free tier it shows what the work would cost on a paid plan). */
+export async function noteSpend(task: SpendTask, model: string, body: GeminiBody): Promise<number> {
+  const scope = scopeId();
+  const queries = (body?.candidates?.[0]?.groundingMetadata?.webSearchQueries || []).length;
+  const s = await spendState(scope).catch(() => ({ month: 0, today: 0, searches: 0 }));
+  const usd = costOf(model, body?.usageMetadata, queries, s.searches);
+  s.month += usd; s.today += usd; s.searches += queries;
+  if (admin) {
+    await Promise.resolve(admin.rpc("ai_budget_use", { p_route: scoped(`usd-${task}`), p_units: usd })).catch(() => null);
+    if (queries) await Promise.resolve(admin.rpc("ai_budget_use", { p_route: scoped("gsearch"), p_units: queries })).catch(() => null);
+  }
+  return usd;
+}
+
+/** For Settings → AI spending: this month by task (USD + calls), today, searches, the ceiling and each task's model. */
+export async function spendReport(cfgValue: unknown) {
+  const scope = scopeId();
+  const cfg = readSpendConfig(cfgValue);
+  const now = new Date();
+  const day = utcDay(now);
+  const tasks: Record<string, { month: number; today: number; calls: number }> = {};
+  const byDay: Record<string, number> = {};
+  let searches = 0;
+  if (admin) {
+    const { data } = await admin.from("ai_budget").select("route, day, units, calls").gte("day", monthStart(now)).or("route.like.usd-*,route.like.gsearch*").limit(3000);
+    for (const r of (data || []) as { route: string; day: string; units: number; calls: number }[]) {
+      const at = r.route.indexOf("@");
+      if ((at < 0 ? "" : r.route.slice(at + 1)) !== scope) continue;
+      const units = Number(r.units) || 0;
+      if (r.route.startsWith("gsearch")) { searches += units; continue; }
+      const task = (at < 0 ? r.route : r.route.slice(0, at)).slice(4);
+      const t = (tasks[task] ||= { month: 0, today: 0, calls: 0 });
+      t.month += units; t.calls += Number(r.calls) || 0;
+      if (r.day === day) t.today += units;
+      byDay[r.day] = (byDay[r.day] || 0) + units;
+    }
+  }
+  const month = Object.values(tasks).reduce((s, t) => s + t.month, 0);
+  const today = Object.values(tasks).reduce((s, t) => s + t.today, 0);
+  const state = { month, today, searches };
+  const days = daysIn(now);
+  const elapsed = now.getUTCDate();
+  return {
+    cfg, month, today, searches, freeSearches: FREE_SEARCHES,
+    ceiling: dailyCeiling(cfg, state, now), days, elapsed,
+    // Straight-line estimate for the whole month from the days so far.
+    projected: elapsed ? Math.round((month / elapsed) * days * 100) / 100 : 0,
+    byDay, tasks,
+    models: Object.fromEntries((Object.keys(SPEND_TASKS) as SpendTask[]).filter((t) => t !== "test").map((t) => [t, { model: geminiModelFor(t), label: SPEND_TASKS[t].label, priority: SPEND_TASKS[t].priority, price: priceOf(geminiModelFor(t), now.toISOString()) }])),
+    blocked: { high: !spendVerdict(cfg, state, "prices", now).ok, low: !spendVerdict(cfg, state, "listen", now).ok },
+  };
+}
+
+/**
+ * On a paid plan the free-tier daily caps (20 sponsor clips, 25 website searches, 12 brand researches) give way:
+ * the spend guard is what limits the work then. Cached per scope like the config.
+ */
+export async function paidPlan(): Promise<boolean> {
+  return (await configFor(scopeId()).catch(() => DEFAULT_SPEND)).paid;
+}

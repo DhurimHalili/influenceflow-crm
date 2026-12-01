@@ -249,6 +249,7 @@ const normalizeContact = (row: Record<string, unknown>, userId: string): BrandCo
   title: text(row.title),
   email: text(row.email),
   linkedin_url: text(row.linkedin_url),
+  country: text(row.country).slice(0, 80),
   pipeline_status: (mapStatus(row.pipeline_status) as BrandContact["pipeline_status"]) || "new",
   date_contacted: dateOrNull(row.date_contacted),
   notes: text(row.notes),

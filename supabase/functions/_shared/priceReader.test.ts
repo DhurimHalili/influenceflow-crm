@@ -121,4 +121,13 @@ eq("yes to where they came down = agreed", readMine("$4,500 works for us, let's 
 eq("shipping cost is not an offer", readMine("We will pay $120 for shipping the product.", { video: 5000 }, { soleKey: "video" }).offer, null);
 eq("moving forward at their price = agreed", pick(readPrices("Happy to move forward at $2,500 for the integration.")), { stated: [], agreed: [["video", 2500, "USD"]] });
 
+// FunkyScott, Nov 2026: "400usd" — the currency written right on the number was never read, so the deal had no price.
+eq("currency glued to the number (400usd)", pick(readPrices("Integrated ad is 400usd on my channel, based off previous collaborations I've done")), { stated: [["video", 400, "USD"]], agreed: [] });
+eq("glued EUR and k (1.5kEUR)", pick(readPrices("A dedicated video is 1.5kEUR.")), { stated: [["dedicated", 1500, "EUR"]], agreed: [] });
+eq("bucks", pick(readPrices("I'd do a short for 300 bucks.")), { stated: [["short", 300, "USD"]], agreed: [] });
+eq("glued counts as a money mention", moneyMentions("Integrated ad is 400usd on my channel"), 1);
+eq("a word ending in usd letters is not money", moneyMentions("I have 400 subscribers in Dusseldorf"), 0);
+eq("yes to their glued price = agreed", readMine("We can work with $400 for an integration. Could you also send the audience metrics so we can review the details?", { video: 400 }).accepted?.amount, 400);
+eq("first collaboration at their only price = agreed", readMine("Thanks for sharing the media kit. We are willing to work at $400 for our first collaboration.", { video: 400 }, { soleKey: "video" }).accepted?.amount, 400);
+
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all price-reader tests pass");
