@@ -1,9 +1,9 @@
-import { ArrowRight, BadgeCheck, ExternalLink, Package, ShoppingBag, Sparkles, Store } from "lucide-react";
+import { ArrowRight, BadgeCheck, ExternalLink, Package, ShoppingBag, Sparkles, Store, TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useMatch } from "../contexts/MatchContext";
 import { sellsOf, sellsSource, type SeenBrand } from "../lib/match";
-import { FAMILIES, familyOf, topicFit, topicLabel } from "../lib/taxonomy";
+import { checksOf, FAMILIES, familyOf, topicFit, topicLabel } from "../lib/taxonomy";
 import { money } from "../lib/utils";
 import type { Brand } from "../types";
 import { topicColor } from "./MatchBits";
@@ -58,6 +58,7 @@ export function BrandSellsSheet({ name, brand, seen, domain, onClose }: { name: 
 
   return <Modal open onClose={onClose} title={`What ${name} sells`} description={nicheLine(sells) || "Not known yet"}>
     <div className="mx-sells">
+      {checksOf(sells).length > 0 && <p className="check-strip mx-sells-check" role="note"><TriangleAlert size={15} aria-hidden="true" /><span><strong>Check before you reach out</strong>{checksOf(sells).map((c) => c.label).join(" · ")}</span></p>}
       <div className="mx-sells-site">
         <Avatar name={name} path={brand?.avatar_path} size="sm" />
         <span>{domain ? <a href={`https://${domain}`} target="_blank" rel="noopener noreferrer">{domain}<ExternalLink size={11} aria-hidden="true" /></a> : <em>No website on file</em>}

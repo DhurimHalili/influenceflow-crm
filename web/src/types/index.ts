@@ -254,6 +254,8 @@ export interface YouTubeFacts {
   emails?: string[]; business_email_hidden?: boolean; at?: string;
   /** What the channel makes, read from its topics, description and latest videos. */
   niche?: string; sub_niche?: string;
+  /** What share of their recent videos each sub-niche takes (top 4), and music / gym content that is most of the channel. */
+  niche_mix?: { label: string; niche: string; share: number }[]; niche_avoid?: string;
   /** Average views included videos younger than a day (Settings choice). */
   includes_recent?: boolean;
   /** The videos behind avg views, newest first; cut = the highest/lowest left out. */

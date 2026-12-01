@@ -261,6 +261,10 @@
 .cf-subniche b { color: var(--text-soft); }
 .yt-facts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 0; }
 .yt-chip { padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; }
+.yt-avoid { padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--warning) 14%, transparent); color: color-mix(in srgb, var(--warning) 70%, var(--text)); border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent); font-size: 12px; font-weight: 650; }
+.yt-mix { display: inline-flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.yt-mix span { padding: 3px 9px; border-radius: 999px; background: var(--bg-soft); color: var(--text-soft); font-size: 11.5px; white-space: nowrap; }
+.yt-mix b { color: var(--text); font-weight: 700; margin-left: 2px; }
 .yt-kept { font-size: 12px; color: var(--muted); }
 
 /* "Emails sent": the total, and what it is made of. The parts add up to it. */
