@@ -180,3 +180,50 @@ export async function braveSite(name: string, key = cred("BRAVE_API_KEY")): Prom
   }
   return out.slice(0, 4);
 }
+
+/** What one web search says about one person (owner, Dec 1 2026: "the real title, the real decision maker"). */
+export type Vetting = { evidence: string; title: string; linkedin: string; location: string; elsewhere: string };
+/**
+ * One Brave search for `"Name" "Company"` (free, inside the monthly credit): the lines a search page shows
+ * about them — their LinkedIn headline when there is one. Rules read it first: a profile whose address
+ * carries their name and says they're at this company gives the CURRENT title; one that names another
+ * company gives `elsewhere`. The lines are kept as evidence for the AI and for you.
+ */
+export async function braveVet(name: string, company: string, domain: string, key = cred("BRAVE_API_KEY")): Promise<Vetting | null> {
+  if (!key || !name.trim() || !(await braveOk(1))) return null;
+  await noteBrave(1);
+  const q = `"${name.replace(/"/g, "").slice(0, 80)}" "${company.replace(/"/g, "").slice(0, 80)}"`;
+  const res = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=6&safesearch=moderate`, { headers: { Accept: "application/json", "X-Subscription-Token": key }, signal: AbortSignal.timeout(12_000) }).catch(() => null);
+  if (!res?.ok) return null;
+  const body = await res.json().catch(() => null) as { web?: { results?: { title?: string; url?: string; description?: string }[] } } | null;
+  return vetFrom(body?.web?.results || [], name, company, domain);
+}
+/** Stricter than slugFits: the profile address carries their first AND last name. */
+const slugHas = (url: string, name: string) => {
+  const slug = slugOf(url), glued = slug.replace(/ /g, "");
+  const parts = fold(name).split(" ").filter((w) => w.length >= 2);
+  return parts.length >= 2 && [parts[0], parts[parts.length - 1]].every((w) => slug.split(" ").includes(w) || glued.includes(w));
+};
+/** The rule part of braveVet, on plain results (tested without a network). */
+export function vetFrom(results: { title?: string; url?: string; description?: string }[], name: string, company: string, domain: string): Vetting {
+  const out: Vetting = { evidence: "", title: "", linkedin: "", location: "", elsewhere: "" };
+  const lines: string[] = [];
+  const first = fold(name).split(" ")[0] || "";
+  for (const r of results.slice(0, 6)) {
+    const line = clip(`${String(r.title || "").replace(/<\/?strong>/gi, "")} · ${String(r.description || "").replace(/<\/?strong>/gi, "")}`, 260);
+    // Only results about this person: their first name is in the result (a company page alone says nothing about them).
+    if (!first || !fold(line).split(" ").includes(first)) continue;
+    lines.push(line);
+    const url = profileUrl(r.url || "");
+    if (!url || !slugHas(url, name) || out.linkedin) continue;
+    // Their own headline: "Jane Doe - CEO - WritingHives | LinkedIn". When its company part is another company,
+    // they work there — even if the text below mentions this brand (a freelancer writing for them).
+    const head = clip(r.title, 200).replace(/<\/?strong>/gi, "").replace(/\s*[|·]\s*LinkedIn\s*$/i, "").split(/\s+[-–—|]\s+/).slice(1);
+    const other = head.length >= 2 ? head[head.length - 1] : (/\b(?:at|@)\s+([^,·|]{2,60})/i.exec(head.join(" ")) || [])[1] || "";
+    if (other && !/,|\b(area|region|greater|metropolitan|remote)\b/i.test(other) && !atCompany(other, company, domain)) { out.linkedin = url; out.elsewhere = clip(other, 80); continue; }
+    const p = parseResult(r, company, domain);
+    if (p) { out.linkedin = url; out.title = p.title; out.location = p.location; }
+  }
+  out.evidence = clip(lines.join(" ¶ "), 900);
+  return out;
+}

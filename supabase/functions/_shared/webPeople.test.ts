@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/webPeople.test.ts
-import { atCompany, parseResult, profileUrl, slugFits } from "./webPeople.ts";
+import { atCompany, parseResult, profileUrl, slugFits, vetFrom } from "./webPeople.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -23,5 +23,13 @@ eq("a company page result is dropped", parseResult({ title: "Logitech | LinkedIn
 eq("former employee is dropped", atCompany("Former Logitech marketing lead, now at Razer · Experience: Razer", "Logitech", "logitech.com"), false);
 eq("present employee kept", atCompany("Brand Manager at Logitech", "Logitech", "logitech.com"), true);
 eq("domain label counts", atCompany("Growth Lead · Experience: Logi", "Logi Tech Inc", "logi.com"), true);
+
+// vetFrom: one "Name" "Company" search read by rules
+const usama = vetFrom([{ title: "Muhammad Usama - CEO - WritingHives | LinkedIn", url: "https://pk.linkedin.com/in/muhammad-usama-123", description: "Writing for EaseUS and others. Location: Lahore" }], "Muhammad Usama", "EaseUS", "easeus.com");
+eq("profile at another company → elsewhere", usama.elsewhere, "WritingHives");
+const dolly = vetFrom([{ title: "Dolly Wong - Chief Marketing Officer - EaseUS Software | LinkedIn", url: "https://www.linkedin.com/in/dolly-wong-9", description: "Experience: EaseUS Software · Location: Los Angeles" }], "Dolly Wong", "EaseUS", "easeus.com");
+eq("own profile at this company → current title", [dolly.title, dolly.elsewhere, dolly.linkedin], ["Chief Marketing Officer", "", "https://www.linkedin.com/in/dolly-wong-9"]);
+eq("results about someone else are not evidence", vetFrom([{ title: "EaseUS Data Recovery review", url: "https://x.com/a", description: "Great tool" }], "Sara Liu", "EaseUS", "easeus.com").evidence, "");
+eq("a profile that isn't theirs proves nothing", vetFrom([{ title: "Sara Kim - CEO - Acme | LinkedIn", url: "https://www.linkedin.com/in/sara-kim", description: "" }], "Sara Liu", "EaseUS", "easeus.com").elsewhere, "");
 
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all web-people tests pass");

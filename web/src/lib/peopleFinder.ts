@@ -89,12 +89,18 @@ export function rankOf(personTitle: string, titles: string[]): { rank: number; f
   return { rank: titles.length, fit: 0 };
 }
 
-export type Ranked<T> = T & { rank: number; fit: number; level: number; clout: Power };
-const cloutOf = (p: { title: string; power?: string }): Power => (POWER_ORDER as string[]).includes(p.power || "") ? p.power as Power : powerOf(p.title).power;
+export type Ranked<T> = T & { rank: number; fit: number; level: number; clout: Power; cloutWhy?: string };
+// The stored verdict wins, except where today's rules know better: someone at another company, SEO / editors,
+// sales (those were "decides" before the Dec 1 2026 rules).
+const cloutOf = (p: { title: string; power?: string }, company = ""): { clout: Power; cloutWhy?: string } => {
+  const rule = powerOf(p.title, company);
+  if (rule.power === "other" && /^(Works at |Blog and search|Sales —)/.test(rule.why)) return { clout: "other", cloutWhy: rule.why };
+  return (POWER_ORDER as string[]).includes(p.power || "") ? { clout: p.power as Power } : { clout: rule.power, cloutWhy: rule.why };
+};
 /** Your #1 title first; inside it who holds the budget, then the most senior, the closest title, those with an email. */
-export function rankPeople<T extends { title: string; has_email?: boolean; seniority?: number; power?: string }>(list: T[], titles: string[]): Ranked<T>[] {
+export function rankPeople<T extends { title: string; has_email?: boolean; seniority?: number; power?: string }>(list: T[], titles: string[], company = ""): Ranked<T>[] {
   return list
-    .map((p) => ({ ...p, ...rankOf(p.title, titles), level: typeof p.seniority === "number" && p.seniority > 0 ? p.seniority : seniorityOf(p.title), clout: cloutOf(p) }))
+    .map((p) => ({ ...p, ...rankOf(p.title, titles), level: typeof p.seniority === "number" && p.seniority > 0 ? p.seniority : seniorityOf(p.title), ...cloutOf(p, company) }))
     .sort((a, b) => a.rank - b.rank || POWER_ORDER.indexOf(a.clout) - POWER_ORDER.indexOf(b.clout) || b.level - a.level || b.fit - a.fit || Number(!!b.has_email) - Number(!!a.has_email) || a.title.localeCompare(b.title));
 }
 /**
@@ -108,8 +114,8 @@ export function bestFirst<T extends { rank: number; clout: Power; level: number 
 }
 
 /** One lane per title you ranked (in your order, empty ones left out) + "Other matches" last. */
-export function groupPeople<T extends { title: string; has_email?: boolean; seniority?: number; power?: string }>(list: T[], titles: string[]) {
-  const ranked = rankPeople(list, titles);
+export function groupPeople<T extends { title: string; has_email?: boolean; seniority?: number; power?: string }>(list: T[], titles: string[], company = "") {
+  const ranked = rankPeople(list, titles, company);
   const lanes: { rank: number; label: string; people: Ranked<T>[] }[] = [];
   for (const p of ranked) {
     let lane = lanes.find((l) => l.rank === p.rank);
@@ -147,8 +153,21 @@ export const linkedinSearch = (p: { first_name: string; last_name: string; title
 export type Power = "budget" | "decides" | "hands_on" | "routes" | "other";
 export const POWER_ORDER: Power[] = ["budget", "decides", "hands_on", "routes", "other"];
 export const POWER_LABEL: Record<Power, string> = { budget: "Holds the budget", decides: "Decides on creators", hands_on: "Runs it day to day", routes: "Passes you on", other: "Not their area" };
-const AREA = /\b(marketing|brand|brands|partnership|partnerships|partner|influencer|influencers|creator|creators|affiliate|affiliates|social|community|growth|pr|communication|communications|comms|content|ecommerce|digital|media|sponsorship|sponsorships|ambassador|campaign|campaigns|cmo|advertising|demand gen)\b/;
-const DEAL_AREA = /\b(influencer|influencers|creator|creators|partnership|partnerships|affiliate|affiliates|sponsorship|sponsorships|ambassador|talent)\b/;
+const AREA = /\b(marketing|marketer|brand|brands|partnership|partnerships|partner|influencer|influencers|creator|creators|affiliate|affiliates|social|community|growth|pr|communication|communications|comms|content|ecommerce|digital|media|sponsorship|sponsorships|ambassador|campaign|campaigns|cmo|advertising|demand gen)\b/;
+const DEAL_AREA = /\b(influencer|influencers|creator|creators|partnership|partnerships|affiliate|affiliates|sponsorship|sponsorships|ambassador|talent|business development|bizdev|bd|kol)\b/;
+// Blog / search traffic work — not YouTube creator deals (owner's EaseUS list, Dec 1 2026: SEO, backlinks, editors).
+const NOT_YOUTUBE = /\b(seo|search engine|backlinks?|link build(er|ing)?|link-building|guest post|outreach specialist|content editor|editor|writer|columnist|copywriter|translator|adwords|ppc|sem|paid search|search marketing)\b/;
+const SALES = /\b(sales|channel sales|reseller|account executive|account manager|software trade)\b/;
+/** "CEO @WritingHives", "SEO Outreach at Animus Webs" — the title names ANOTHER company: not someone at this brand. */
+export function worksElsewhere(title: string, company: string): string {
+  const m = /(?:\s(?:at|@|\[at\])\s*|@)([A-Za-z0-9][\w&.' -]{1,40})/.exec(String(title || ""));
+  if (!m || !company) return "";
+  const fold = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const there = fold(m[1].split(/\s*[|,·]\s*/)[0]);
+  const here = fold(company);
+  if (!there || !here) return "";
+  return there.includes(here) || here.includes(there) || there.startsWith(here.slice(0, 5)) ? "" : m[1].split(/\s*[|,·]\s*/)[0].trim().slice(0, 40);
+}
 const ROUTES = /\b(assistant|coordinator|intern|internship|trainee|apprentice|junior|jr|student|receptionist|administrator|admin|representative|rep|support|office manager|working student|werkstudent)\b/;
 const OTHER = /\b(engineer|engineering|developer|software|accountant|accounting|finance|financial|controller|payroll|hr|human resources|people partner|recruiter|recruiting|talent acquisition|legal|counsel|lawyer|it|devops|security|data scientist|logistics|supply chain|warehouse|procurement|purchasing|customer service|customer success|qa|quality|production|manufacturing|research and development|r&d|hardware|firmware|technician)\b/;
 const COMPANY_TOP = /\b(ceo|founder|cofounder|co founder|owner|president|managing director|general manager|country manager|chief executive)\b/;
@@ -160,12 +179,16 @@ const COMPANY_TOP = /\b(ceo|founder|cofounder|co founder|owner|president|managin
  * executives who run the programme day to day; routes = assistants, coordinators, interns (they pass you on);
  * other = a role outside marketing.
  */
-export function powerOf(title: string): { power: Power; why: string } {
+export function powerOf(title: string, company = ""): { power: Power; why: string } {
   const t = ` ${String(title || "").toLowerCase().replace(/co-founder/g, "cofounder").replace(/[^a-z0-9&]+/g, " ").trim()} `;
   if (!t.trim()) return { power: "other", why: "No title on file" };
+  const away = worksElsewhere(title, company);
+  if (away) return { power: "other", why: `Works at ${away}, not ${company}` };
   const level = seniorityOf(title);
-  const area = AREA.test(t);
   const deals = DEAL_AREA.test(t);
+  const area = AREA.test(t) || deals;
+  if (NOT_YOUTUBE.test(t) && !deals) return { power: "other", why: "Blog and search work (SEO, links, writing) — not YouTube deals" };
+  if (SALES.test(t) && !deals && !/\bmarketing\b/.test(t)) return { power: "other", why: "Sales — sells their product, doesn't buy creators" };
   // "Assistant to the CMO", "Marketing Coordinator", "Influencer Marketing Intern": they forward you.
   if (ROUTES.test(t) && !/\b(associate (director|vp|vice president)|assistant (director|vp|vice president|general manager))\b/.test(t)) return { power: "routes", why: "Assistants, coordinators and interns usually pass you on" };
   if (/\bcmo\b|chief marketing|chief brand|chief growth|chief commercial/.test(t)) return { power: "budget", why: "Owns the marketing budget" };
@@ -176,6 +199,39 @@ export function powerOf(title: string): { power: Power; why: string } {
   if (level >= 3) return { power: "other", why: "Senior, but outside marketing" };
   if (area) return { power: "hands_on", why: deals ? "Works on creator deals day to day" : "Works in marketing day to day" };
   return { power: "other", why: "A role outside marketing" };
+}
+
+// ---- the web's word on a person (owner, Dec 1 2026: "the real title, the real decision maker") ------------------
+export type VetRead = { power?: string; title_now?: string; at_company?: "yes" | "no" | "unclear"; why?: string };
+const foldWords = (s: string) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9&]+/g, " ").trim();
+/**
+ * Merge what the web says (a current title read by rules from their own profile, and/or an AI read of the search
+ * lines) into the rule verdict. Guarded so the AI can never invent a decision maker:
+ *  - a title is only replaced by one that is literally in the evidence;
+ *  - "works elsewhere" needs evidence; the rules' own "works at X" is never undone;
+ *  - assistants never move up; a VP / C-suite with the budget never moves down;
+ *  - the AI moves a verdict one step at most, never up out of "other", to "decides" only from a manager up,
+ *    to "budget" only from a head / director up.
+ */
+export function mergeVet(person: { title: string }, company: string, web: { title?: string; elsewhere?: string; evidence?: string }, ai?: VetRead | null): { title: string; power: Power; why: string; elsewhere: boolean } {
+  const ev = foldWords(web.evidence || "");
+  let title = person.title;
+  const inEvidence = (t: string) => { const f = foldWords(t); return f.length >= 3 && !!ev && ev.includes(f); };
+  if (web.title && web.title.trim() && foldWords(web.title) !== foldWords(title)) title = web.title.trim();
+  else if (ai?.title_now && inEvidence(ai.title_now) && foldWords(ai.title_now) !== foldWords(title)) title = ai.title_now.trim().slice(0, 160);
+  const rule = powerOf(title, company);
+  if (rule.why.startsWith("Works at ")) return { title, ...rule, elsewhere: true };
+  if (web.elsewhere) return { title, power: "other", why: `Their profile says ${web.elsewhere}, not ${company}`.slice(0, 160), elsewhere: true };
+  if (ai?.at_company === "no" && ev) return { title, power: "other", why: (ai.why ? `Web: ${ai.why}` : `The web shows them elsewhere, not at ${company}`).slice(0, 160), elsewhere: true };
+  const want = ai?.power as Power | undefined;
+  if (!want || !POWER_ORDER.includes(want) || want === rule.power) return { title, ...rule, elsewhere: false };
+  const level = seniorityOf(title);
+  const from = POWER_ORDER.indexOf(rule.power), to = POWER_ORDER.indexOf(want);
+  const up = to < from;
+  const blocked = rule.power === "routes" || rule.power === "other" && up || (rule.power === "budget" && level >= 5) || Math.abs(to - from) > 1
+    || (up && want === "decides" && level < 2) || (up && want === "budget" && level < 3) || want === "routes" && level >= 2;
+  if (blocked) return { title, ...rule, elsewhere: false };
+  return { title, power: want, why: (ai?.why || rule.why).slice(0, 160), elsewhere: false };
 }
 
 // ---- names and email guesses --------------------------------------------------------------------------------
@@ -261,7 +317,7 @@ export function shortlist<T extends { title: string; rank: number; clout: Power;
 
 // ---- people pasted from LinkedIn / Apollo (works with no keys at all) -----------------------------------------
 export type Pasted = { name: string; title: string; location: string };
-const JUNK = /^(connect|message|follow|following|pending|view profile|send inmail|save|more|see all|show more|linkedin member|·|•|\d+(st|nd|rd|th)\+?|1st|2nd|3rd\+?|degree connection|\d+ mutual connections?|.*mutual connection.*|.*followers?$|status is .*|open to work|hiring|premium|access email|save contact|add to sequence|request phone( number)?|.*connections?$)$/i;
+const JUNK = /^(job title|name|company|emails?|phone numbers?|actions|links|location|people auto-score|qualify contact|add column|default view|show filters|search people|results updated|research with ai|save as new view|view options|access email|access mobile|click to run|excellent|good|fair|not a fit|connect|message|follow|following|pending|view profile|send inmail|save|more|see all|show more|linkedin member|·|•|\d+(st|nd|rd|th)\+?|1st|2nd|3rd\+?|degree connection|\d+ mutual connections?|.*mutual connection.*|.*followers?$|status is .*|open to work|hiring|premium|access email|save contact|add to sequence|request phone( number)?|.*connections?$)$/i;
 const looksName = (s: string) => { const w = s.split(/\s+/); return w.length >= 2 && w.length <= 5 && /^[\p{Lu}][\p{L}'’.-]*(\s+[\p{L}'’.(),-]+){1,4}$/u.test(s) && !/\d|@|https?:|\b(at|of|and|the|for|&|manager|director|head|marketing|lead|ceo|vp|inc|ltd|gmbh|area|region|metropolitan|greater|county|city)\b/i.test(s); };
 const looksTitle = (s: string) => /\b(manager|director|head|lead|chief|officer|vp|vice president|president|founder|owner|ceo|cmo|coo|specialist|executive|coordinator|assistant|intern|strategist|partner|marketing|brand|social|influencer|creator|partnership|communications?|pr\b|growth|sales|engineer|designer|developer|analyst|consultant|associate|producer|editor|content|community|e-?commerce|account|business)\b/i.test(s);
 const looksPlace = (s: string) => s.split(/,\s*/).some((p) => !!p && /^[\p{L} .'-]{2,40}$/u.test(p)) && /,|\b(area|region|metropolitan|greater)\b/i.test(s) && !looksTitle(s);
@@ -288,7 +344,8 @@ export function parsePasted(text: string, company = ""): Pasted[] {
   if (lines.filter((l) => l.includes("\t")).length >= Math.max(2, lines.length * 0.5)) {
     for (const l of lines) {
       const cells = l.split("\t").map((c) => c.trim()).filter(Boolean);
-      if (!cells.length) continue;
+      // A header row ("Name · Job title · Company") or a row of UI words is not a person.
+      if (!cells.length || cells.filter((c) => JUNK.test(c)).length >= Math.min(2, cells.length)) continue;
       let name = cells[0];
       let i = 1;
       if (!looksName(name) && cells[1] && looksName(`${cells[0]} ${cells[1]}`)) { name = `${cells[0]} ${cells[1]}`; i = 2; }
