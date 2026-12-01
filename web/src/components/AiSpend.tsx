@@ -24,7 +24,7 @@ type Report = {
 const usd = (n: number) => (n === 0 ? "$0" : n < 0.01 ? "<$0.01" : n < 10 ? `$${n.toFixed(2)}` : `$${Math.round(n).toLocaleString("en-US")}`);
 const PRESETS = [5, 10, 20, 50];
 // One hue per task family, from the theme's chart colours.
-const TONE: Record<string, string> = { prices: "c1", kits: "c1", replies: "c2", followups: "c2", import: "c2", people: "c3", family: "c3", verify: "c4", brand_research: "c4", site_find: "c4", listen: "c5" };
+const TONE: Record<string, string> = { prices: "c1", kits: "c1", replies: "c2", followups: "c2", import: "c2", people: "c3", family: "c3", verify: "c4", brand_research: "c4", site_find: "c4", listen: "c5", decide: "c2" };
 
 export function AiSpendSettings() {
   const data = useData();
@@ -112,7 +112,7 @@ export function AiSpendSettings() {
                 <span role="cell" className="aisp-num"><b>{usd(t.month)}</b>{t.today > 0 && <small>{usd(t.today)} today</small>}</span>
               </div>)}
             </div>
-            <p className="aisp-note">Money and files (prices in an email, media kits) use the smarter Flash model; sorting and short checks use Flash-Lite, the cheapest. Background work — listening to sponsor clips, researching what brands sell, checking found brands — stops at half of today's ceiling and at 80% of the month, so what you do by hand always has room. Past the cap, Groq, Cloudflare and OpenRouter (free) take over, or the work waits and nothing is lost. Searches never cost extra: Google Search through Gemini stops before the free 5,000 a month, Brave before its free credit. Sponsor clips are read from captions first (the free helper, transcript services) — Gemini only listens to videos with no captions, 20 a day.</p>
+            <p className="aisp-note">Money and files (prices in an email, media kits) use the smarter Flash model; sorting and short checks use Flash-Lite, the cheapest. Background work — listening to sponsor clips, researching what brands sell, checking found brands — stops at half of today's ceiling and at 80% of the month, so what you do by hand always has room. Past the cap, Groq, Cloudflare and OpenRouter (free) take over, or the work waits and nothing is lost. Searches never cost extra: Google Search through Gemini stops before the free 5,000 a month, Brave before its free credit. Sponsor clips are read from captions first (the free helper, transcript services) — Gemini only listens to videos with no captions, 20 a day. Quick yes / no checks use Gemini's decision model only with billing on — Google may use free-tier data to train, the paid tier it doesn't — and stop at $3 a month; otherwise Cloudflare's free decision model answers them.</p>
             <button type="button" className="text-link aisp-reload" onClick={() => void load()} disabled={busy}><RefreshCw size={12} aria-hidden="true" /> {busy ? "Refreshing…" : "Refresh"}</button>
           </>}
     </>}

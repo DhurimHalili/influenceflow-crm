@@ -184,15 +184,15 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     const min = MIN_LEVEL[seniority];
     const q = filter.trim().toLowerCase();
     const shown = (rows || []).filter((p) => p.seniority >= min && (!emailOnly || p.has_email || !!p.email) && (!q || `${p.first_name} ${p.last_name} ${p.title}`.toLowerCase().includes(q)));
-    const grouped = groupPeople(shown, titles);
+    const grouped = groupPeople(shown, titles, brand.name);
     return deciders ? grouped.map((l) => ({ ...l, people: l.people.filter((p) => p.clout === "budget" || p.clout === "decides") })).filter((l) => l.people.length) : grouped;
-  }, [rows, titles, seniority, filter, emailOnly, deciders]);
+  }, [rows, titles, seniority, filter, emailOnly, deciders, brand.name]);
   const count = lanes.reduce((n, l) => n + l.people.length, 0);
   // Company size decides who comes first: the founder / CEO at a small company, the marketing heads at a big one.
   const companies = useCompanies(useMemo(() => [brand], [brand]));
   const view = companies.get(brand.id);
   const employees = view?.employees?.v ?? view?.estimate?.v ?? null;
-  const short = useMemo(() => shortlist(groupPeople(rows || [], titles).flatMap((l) => l.people), employees), [rows, titles, employees]);
+  const short = useMemo(() => shortlist(groupPeople(rows || [], titles, brand.name).flatMap((l) => l.people), employees), [rows, titles, employees, brand.name]);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
   const [pasting, setPasting] = useState(false);
@@ -208,7 +208,7 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     toast(`${r.data.added} new ${r.data.added === 1 ? "person" : "people"}${r.data.updated ? ` · ${r.data.updated} updated` : ""}${r.data.skipped ? ` · ${r.data.skipped} already on file` : ""} · ranked by ${r.data.ai ? "the AI and the rules" : "the rules"}`, "success");
   };
   const keyless = !apollo?.configured && !m.status?.hunter?.configured;
-  const deciderCount = useMemo(() => groupPeople(rows || [], titles).reduce((n, l) => n + l.people.filter((p) => p.clout === "budget" || p.clout === "decides").length, 0), [rows, titles]);
+  const deciderCount = useMemo(() => groupPeople(rows || [], titles, brand.name).reduce((n, l) => n + l.people.filter((p) => p.clout === "budget" || p.clout === "decides").length, 0), [rows, titles, brand.name]);
   const searchedAt = (rows || []).reduce((m0, r) => (r.found_at > m0 ? r.found_at : m0), "");
   const changed = !!last && (last.titles.join("|") !== titles.join("|") || last.seniority !== seniority);
 
@@ -360,9 +360,14 @@ function Level({ n }: { n: number }) {
 }
 
 /** Who they are for a creator deal: holds the budget / decides / runs it / passes you on / not their area. */
-function Clout({ p }: { p: { clout: Power; power_why?: string } }) {
-  if (p.clout === "other") return null;
-  return <span className={`pf-clout c-${p.clout}`} title={p.power_why || POWER_LABEL[p.clout]}>{p.clout === "budget" && <Crown size={10} aria-hidden="true" />}{POWER_LABEL[p.clout]}</span>;
+function Clout({ p }: { p: { clout: Power; power_why?: string; cloutWhy?: string } }) {
+  if (p.clout === "other") {
+    // Someone at another company (their title or their own profile says so) — say it, so nobody emails them by mistake.
+    const why = p.cloutWhy || p.power_why || "";
+    const away = /^(Works at (.+?), not |Their profile says (.+?), not )/.exec(why);
+    return away ? <span className="pf-clout c-away" title={why}>At {(away[2] || away[3]).slice(0, 40)}</span> : null;
+  }
+  return <span className={`pf-clout c-${p.clout}`} title={p.cloutWhy || p.power_why || POWER_LABEL[p.clout]}>{p.clout === "budget" && <Crown size={10} aria-hidden="true" />}{POWER_LABEL[p.clout]}</span>;
 }
 
 /** An address that wraps at its natural points (after "@" and dots), never in the middle of a name. */
@@ -420,7 +425,7 @@ function Shortlist({ short, brand, added, onAdd, unlocking, onUnlock, keyless, e
     <span className="pf-who">
       <strong>{shownName(p)}</strong>
       <small>{p.title || "Role not listed"} <Clout p={p} />{regional && <span className="pf-region">{regionOf(p.title)}</span>}</small>
-      {p.power_why && <em className="pf-why">{p.power_why}</em>}
+      {(p.cloutWhy || p.power_why) && <em className="pf-why">{p.cloutWhy || p.power_why}</em>}
       <Where p={p} />
       <EmailBit p={p} />
       {!p.email && (p.unlocked_at || keyless) && <FindYourself p={p} brand={brand} keyless={keyless} />}

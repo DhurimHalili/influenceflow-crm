@@ -16,7 +16,7 @@
 
 import { currentRing, scoped } from "./keyring.ts";
 
-export type SpendTask = "prices" | "kits" | "replies" | "followups" | "import" | "brand_research" | "site_find" | "listen" | "verify" | "people" | "family" | "test";
+export type SpendTask = "prices" | "kits" | "replies" | "followups" | "import" | "brand_research" | "site_find" | "listen" | "verify" | "people" | "family" | "decide" | "test";
 
 /** Which model family each task uses, and whether it may run on the last part of the budget. */
 export const SPEND_TASKS: Record<SpendTask, { label: string; tier: "lite" | "smart"; priority: "high" | "low" }> = {
@@ -31,6 +31,7 @@ export const SPEND_TASKS: Record<SpendTask, { label: string; tier: "lite" | "sma
   brand_research: { label: "What brands sell", tier: "lite", priority: "low" },
   site_find: { label: "Finding official websites", tier: "lite", priority: "low" },
   listen: { label: "Listening to sponsor clips", tier: "smart", priority: "low" },
+  decide: { label: "Quick yes / no checks", tier: "lite", priority: "low" },
   test: { label: "Provider tests", tier: "lite", priority: "high" },
 };
 
@@ -41,10 +42,12 @@ const cleanModel = (m: string) => m.replace(/[^\w.:@/-]/g, "");
  * Lite = sorting and short checks: the cheapest current model. Both overridable by secrets.
  */
 export function geminiModelFor(task: SpendTask): string {
-  // Listening to YouTube clips stays on the model proven to take video URLs (a refusal reads as "heard nothing").
-  if (task === "listen") return cleanModel(env("GEMINI_LISTEN_MODEL") || "gemini-3.5-flash");
-  // "gemini-3.5-flash" is Google's alias for the current Flash (3.6 since Nov 2026): proven here, same price as 3.8.
-  if (SPEND_TASKS[task].tier === "smart") return cleanModel(env("GEMINI_MODEL") || "gemini-3.5-flash");
+  // Typed yes / no / choice / score answers: Gemini's decision model ($0.10 per 1M input, no output tokens).
+  if (task === "decide") return cleanModel(env("GEMINI_DECIDE_MODEL") || "gemini-decision-1");
+  // 3.8 Flash (owner, Dec 1 2026: "the best quality and cheapest"): same price as the 3.6 that "gemini-3.5-flash"
+  // pointed to, and smarter. Listening falls back to the proven alias if 3.8 refuses a YouTube link (listen.ts).
+  if (task === "listen") return cleanModel(env("GEMINI_LISTEN_MODEL") || "gemini-3.8-flash");
+  if (SPEND_TASKS[task].tier === "smart") return cleanModel(env("GEMINI_MODEL") || "gemini-3.8-flash");
   return cleanModel(env("GEMINI_LITE_MODEL") || "gemini-3.5-flash-lite");
 }
 
@@ -52,6 +55,8 @@ export function geminiModelFor(task: SpendTask): string {
 type Price = { in: number; out: number; audio?: number };
 const ERA = (until: string, before: Price, after: Price) => (at: string) => (at < until ? before : after);
 const PRICES: [RegExp, (at: string) => Price][] = [
+  // Decision models bill input only (answers are probabilities, no output tokens).
+  [/^gemini-decision/, () => ({ in: 0.10, out: 0 })],
   [/^gemini-3\.5-flash-lite/, () => ({ in: 0.30, out: 2.50 })],
   [/^gemini-3\.1-flash-lite/, () => ({ in: 0.25, out: 1.50, audio: 0.50 })],
   [/^gemini-2\.5-flash-lite/, () => ({ in: 0.10, out: 0.40, audio: 0.30 })],
@@ -263,3 +268,22 @@ export async function spendReport(cfgValue: unknown) {
 export async function paidPlan(): Promise<boolean> {
   return (await configFor(scopeId()).catch(() => DEFAULT_SPEND)).paid;
 }
+
+// ---- one task's own monthly cap (Gemini Decision: owner, Dec 1 2026 — "if it's no more than $5 a month") -------
+const taskCache = new Map<string, { at: number; usd: number }>();
+/** This month's spend on one task for the key owner of the work running now (cached 60 s, added to locally). */
+export async function taskMonth(task: SpendTask): Promise<number> {
+  const route = scoped(`usd-${task}`);
+  const hit = taskCache.get(route);
+  if (hit && Date.now() - hit.at < 60_000) return hit.usd;
+  let usd = 0;
+  if (admin) {
+    const { data } = await admin.from("ai_budget").select("units").eq("route", route).gte("day", monthStart()).limit(40);
+    usd = ((data || []) as { units: number }[]).reduce((n, r) => n + (Number(r.units) || 0), 0);
+  }
+  taskCache.set(route, { at: Date.now(), usd });
+  return usd;
+}
+export function addTaskSpend(task: SpendTask, usd: number) { const hit = taskCache.get(scoped(`usd-${task}`)); if (hit) hit.usd += usd; }
+/** Gemini Decision stops here each month (then Cloudflare's Clef answers). */
+export const DECIDE_MONTHLY = () => Math.max(0, Number(env("GEMINI_DECIDE_MONTHLY")) || 3);

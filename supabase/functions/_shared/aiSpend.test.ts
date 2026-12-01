@@ -24,8 +24,11 @@ near("tool tokens (url context) billed as input", costOf("gemini-3.5-flash-lite"
 near("audio billed at audio rate on 3.1 lite", costOf("gemini-3.1-flash-lite", { promptTokenCount: 5000, promptTokensDetails: [{ modality: "AUDIO", tokenCount: 4000 }] }, 0, 0), (1000 * 0.25 + 4000 * 0.50) / 1e6);
 
 // Models per task
-eq("money reads on the smart model", geminiModelFor("prices"), "gemini-3.5-flash");
-eq("listening stays on the proven video model", geminiModelFor("listen"), "gemini-3.5-flash");
+eq("money reads on 3.8 Flash", geminiModelFor("prices"), "gemini-3.8-flash");
+eq("listening on 3.8 Flash (falls back to the proven alias in listen.ts)", geminiModelFor("listen"), "gemini-3.8-flash");
+eq("decisions on Gemini's decision model", geminiModelFor("decide"), "gemini-decision-1");
+eq("decision model: input only", priceOf("gemini-decision-1"), { in: 0.10, out: 0 });
+near("1M decision tokens = 10 cents", costOf("gemini-decision-1", { promptTokenCount: 1_000_000 }, 0, 0), 0.10);
 eq("sorting on the lite model", geminiModelFor("people"), "gemini-3.5-flash-lite");
 
 // Settings

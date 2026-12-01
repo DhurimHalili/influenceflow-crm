@@ -169,6 +169,7 @@
 .pf-clout.c-budget { color: color-mix(in srgb, var(--warning) 75%, var(--text)); border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); background: color-mix(in srgb, var(--warning) 12%, var(--surface-solid)); }
 .pf-clout.c-decides { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 9%, var(--surface-solid)); }
 .pf-clout.c-routes { color: var(--muted); border-style: dashed; }
+.pf-clout.c-away { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 8%, transparent); max-width: 100%; overflow-wrap: anywhere; }
 .pf-why { font-style: normal; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .pf-where { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11.5px; color: var(--muted); min-width: 0; }
 .pf-where > span { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow-wrap: anywhere; }

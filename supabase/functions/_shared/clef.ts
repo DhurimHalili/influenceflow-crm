@@ -1,5 +1,6 @@
 // Cloudflare's Clef decision models (Workers AI): typed answers — yes/no
 import { cred, scoped } from "./keyring.ts";
+import { addTaskSpend, DECIDE_MONTHLY, geminiModelFor, noteSpend, paidPlan, spendGate, taskMonth } from "./aiSpend.ts";
 // probabilities, a choice among named options, an ordered score — instead of
 // free text. Fast (tens of ms) and cheap: clef-flash ≈ $0.038 per million
 // input tokens, so Cloudflare's free 10,000 neurons/day cover ≈ 2.9M tokens.
@@ -109,7 +110,62 @@ export function readAnswer(raw: unknown, q: ClefQuestion): ClefAnswer | null {
  */
 export async function decide(state: unknown, questions: Record<string, ClefQuestion>, opts: { model?: ClefModel } = {}): Promise<Record<string, ClefAnswer> | null> {
   const ids = Object.keys(questions).filter((k) => /^[\w.-]{1,100}$/.test(k)).slice(0, 64);
-  if (!ids.length || !clefConfigured()) return null;
+  if (!ids.length) return null;
+  // Gemini's decision model first — ONLY on a pay-as-you-go key (Google trains on free-tier data; the paid tier
+  // doesn't), inside its own monthly cap. Anything else, or any failure: Cloudflare's Clef, as before.
+  const g = await geminiDecide(state, Object.fromEntries(ids.map((id) => [id, questions[id]]))).catch(() => null);
+  if (g) return g;
+  return clefDecide(state, questions, ids, opts);
+}
+
+// ---- Gemini Decision (gemini-decision-1): same typed questions, $0.10 per 1M input tokens, no output tokens ----
+const gPause = new Map<string, number>();
+const geminiKeys = () => Array.from(new Set(`${cred("GEMINI_API_KEYS")} ${cred("GEMINI_API_KEY")}`.split(/[\s,;]+/).map((k) => k.trim().replace(/^["']+|["']+$/g, "")).filter((k) => /^[\w.-]{20,300}$/.test(k))));
+/** The request body Google's Decisions API takes (exported for tests). */
+export function geminiDecisionBody(model: string, state: unknown, questions: Record<string, ClefQuestion>) {
+  const input = typeof state === "string" ? state : JSON.stringify(state);
+  return { model, input, questions: Object.fromEntries(Object.entries(questions).map(([k, q]) => [k, q.type === "noul" ? { type: q.type, instructions: q.instructions } : { type: q.type, instructions: q.instructions, criteria: q.criteria }])) };
+}
+async function geminiDecide(state: unknown, questions: Record<string, ClefQuestion>): Promise<Record<string, ClefAnswer> | null> {
+  const keys = geminiKeys();
+  if (!keys.length) return null;
+  const scope = scoped("gdecide");
+  if ((gPause.get(scope) || 0) > Date.now()) return null;
+  if (!(await paidPlan())) return null; // free tier: Google may use the data — never for this
+  if (!(await spendGate("decide")).ok) return null;
+  if (await taskMonth("decide") >= DECIDE_MONTHLY()) return null;
+  const model = geminiModelFor("decide");
+  const body = JSON.stringify(geminiDecisionBody(model, state, questions));
+  if (body.length > 900_000) return null; // ~262k-token context
+  for (const key of keys) {
+    let res: Response | null = null;
+    try {
+      res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body, signal: AbortSignal.timeout(20_000) });
+    } catch { continue; }
+    const text = await res.text().catch(() => "");
+    if (res.status === 429 || res.status === 401 || res.status === 403) continue; // next key
+    if (!res.ok) {
+      // Unknown model / endpoint / a request shape it refuses: leave it to Clef for a day (10 min for anything else).
+      gPause.set(scope, Date.now() + (res.status === 404 || res.status === 400 ? 24 * 3600_000 : 10 * 60_000));
+      return null;
+    }
+    let data: { answers?: Record<string, unknown>; usage?: Record<string, unknown> } | null = null;
+    try { data = JSON.parse(text); } catch { return null; }
+    const input = num(data?.usage?.total_input_tokens) ?? num(data?.usage?.total_tokens) ?? Math.ceil(body.length / 3.6);
+    const usd = await noteSpend("decide", model, { usageMetadata: { promptTokenCount: input } }).catch(() => 0);
+    addTaskSpend("decide", usd);
+    const answers = data?.answers;
+    if (!answers || typeof answers !== "object") return null;
+    const out: Record<string, ClefAnswer> = {};
+    for (const [id, q] of Object.entries(questions)) { const a = readAnswer(answers[id], q); if (a) out[id] = a; }
+    return Object.keys(out).length ? out : null;
+  }
+  gPause.set(scope, Date.now() + 10 * 60_000);
+  return null;
+}
+
+async function clefDecide(state: unknown, questions: Record<string, ClefQuestion>, ids: string[], opts: { model?: ClefModel }): Promise<Record<string, ClefAnswer> | null> {
+  if (!clefConfigured()) return null;
   const model: ClefModel = opts.model || (env("CLEF_MODEL") === "clef" ? "clef" : "clef-flash");
   const body = JSON.stringify({ model, state, questions: Object.fromEntries(ids.map((id) => [id, questions[id]])) });
   // Rough size check before spending: ~4 characters per token.

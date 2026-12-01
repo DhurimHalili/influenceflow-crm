@@ -15,9 +15,9 @@ import { companyCountry, duckSite, officialSite } from "../_shared/officialSite.
 import { clayCompany, clayPeople, hunterCompany, hunterEmail, hunterPeople, hunterVerify, mergePeople, siteLinkedin, wikidataFacts, wikidataLinkedin, type CompanyFacts, type People, type Person } from "../_shared/companyInfo.ts";
 import { withSite, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
 import { apolloCompany, apolloPeople, apolloUnlock, type FoundPerson } from "../_shared/apollo.ts";
-import { emailGuesses, powerOf, readFinder, seniorityOf, splitName, foldName } from "../../../web/src/lib/peopleFinder.ts";
-import { bravePeople, braveSite, geminiPeople, profileUrl } from "../_shared/webPeople.ts";
-import { rankTitles, useKeyStore } from "../_shared/ai.ts";
+import { emailGuesses, mergeVet, powerOf, readFinder, seniorityOf, splitName, foldName } from "../../../web/src/lib/peopleFinder.ts";
+import { bravePeople, braveSite, braveVet, geminiPeople, profileUrl, type Vetting } from "../_shared/webPeople.ts";
+import { useKeyStore, vetPeople } from "../_shared/ai.ts";
 import { checkKey, cleanAccount, cleanKey, hintOf, keyFor, openKey, sealKey, SERVICE_NAME, SERVICES, SLOTS, vaultKey, type KeyChoice, type Lookup, type Service } from "../_shared/memberKeys.ts";
 
 // Brand ⇄ creator matching and "who works with whom" (see the migration
@@ -1395,6 +1395,59 @@ async function lookupStatus(admin: SupabaseClient, userId: string) {
   };
 }
 
+// ---- who to email at a brand: rules, then the web, then the AI (owner, Dec 1 2026) ------------------------------
+type Vettable = { first_name: string; middle_name?: string; last_name: string; title: string; location?: string; power?: string; power_why?: string; evidence?: string; linkedin_url: string; seniority: number; found_via?: string };
+const VET_MAX = 8;
+const VET_DAYS = 30;
+/**
+ * 1. Rules on every title (other company, SEO / editors, sales, assistants…).
+ * 2. One free Brave search `"Name" "Company"` for the best ≤ 8 (full names only, not checked in 30 days): their
+ *    own LinkedIn headline gives the CURRENT title or shows they moved on.
+ * 3. The AI reads name + title + place + those lines for everyone (≤ 40), with the company's size and home.
+ * 4. `mergeVet` keeps it honest (titles only from the evidence, one step at most, assistants never up).
+ * Mutates the list; returns how many web checks ran and whether an AI answered.
+ */
+async function vetAt(admin: SupabaseClient, userId: string, brandId: string, company: string, domain: string, wanted: string[], list: Vettable[], vettedRecently: Set<string>): Promise<{ checked: Set<string>; ai: boolean }> {
+  const nameOf = (p: Vettable) => [p.first_name, p.middle_name, p.last_name].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const keyOf = (p: Vettable) => foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ");
+  for (const p of list) { const r = powerOf(p.title, company); p.power = r.power; p.power_why = r.why; }
+  const ORDER = ["budget", "decides", "hands_on"];
+  const pick = list.map((p, i) => ({ p, i }))
+    .filter((x) => ORDER.includes(x.p.power || "") && (x.p.last_name || "").replace(/\./g, "").length >= 2 && !vettedRecently.has(keyOf(x.p)))
+    .sort((a, b) => ORDER.indexOf(a.p.power || "") - ORDER.indexOf(b.p.power || "") || b.p.seniority - a.p.seniority)
+    .slice(0, VET_MAX);
+  const web = new Map<number, Vetting>();
+  const checked = new Set<string>();
+  if (cred("BRAVE_API_KEY")) {
+    for (const x of pick) {
+      const v = await braveVet(nameOf(x.p), company, domain).catch(() => null);
+      if (!v) break; // out of the free credit, or Brave is down — the rest stay with the rules
+      web.set(x.i, v); checked.add(keyOf(x.p));
+    }
+  }
+  const { data: ir } = await admin.from("brand_intel").select("company:intel->company").eq("brand_id", brandId).eq("user_id", userId).maybeSingle();
+  const co = ((ir as { company?: Record<string, unknown> } | null)?.company || {}) as Record<string, unknown>;
+  const employees = Number(co.employees) || null;
+  const country = typeof co.country === "string" ? co.country : "";
+  // Everyone the rules didn't already rule out, the checked ones first.
+  const order = list.map((p, i) => ({ p, i })).filter((x) => !String(x.p.power_why || "").startsWith("Works at "))
+    .sort((a, b) => Number(web.has(b.i)) - Number(web.has(a.i)) || ORDER.indexOf(a.p.power || "x") - ORDER.indexOf(b.p.power || "x")).slice(0, 40);
+  const read = order.length ? await vetPeople({ company, domain, employees, country, wanted, people: order.map((x) => ({ i: x.i, name: nameOf(x.p), title: x.p.title, location: x.p.location || "", evidence: web.get(x.i)?.evidence || x.p.evidence || "" })) }).catch(() => null) : null;
+  const ai = new Map((read || []).map((r) => [r.i, r]));
+  list.forEach((p, i) => {
+    const w = web.get(i);
+    const m = mergeVet(p, company, { title: w?.title, elsewhere: w?.elsewhere, evidence: w?.evidence || p.evidence || "" }, ai.get(i));
+    if (m.title !== p.title) { p.title = m.title.slice(0, 160); p.seniority = seniorityOf(p.title); }
+    p.power = m.power; p.power_why = m.why.slice(0, 160);
+    if (w) {
+      if (w.linkedin && !p.linkedin_url) p.linkedin_url = w.linkedin;
+      if (w.location && !p.location) p.location = w.location.slice(0, 120);
+      if (w.evidence) p.evidence = w.evidence.slice(0, 300);
+    }
+  });
+  return { checked, ai: !!read };
+}
+
 Deno.serve(async (req) => {
   const origin = req.headers.get("Origin") || "";
   const cors = { "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : new URL(APP_URL).origin, "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS", Vary: "Origin" };
@@ -1893,20 +1946,23 @@ Deno.serve(async (req) => {
         const r = powerOf(p.title);
         fresh.push({ first_name: nm.first.slice(0, 80), middle_name: nm.middle.join(" ").slice(0, 80), last_name: nm.last.slice(0, 80), title: p.title, location: p.location, power: r.power, power_why: r.why });
       }
-      const read = fresh.length ? await rankTitles({ company, wanted: readFinder((await admin.from("profiles").select("preferences").eq("id", userId).maybeSingle()).data?.preferences?.people_finder).titles, people: fresh.map((p, i) => ({ i, title: p.title })) }).catch(() => null) : null;
-      for (const x of read || []) { const p = fresh[x.i]; if (!p || p.power === "routes" || (p.power === "budget" && seniorityOf(p.title) >= 5)) continue; p.power = x.power; p.power_why = (x.why || p.power_why).slice(0, 160); }
-      const rows = fresh.map((p) => ({
+      const wanted = readFinder((await admin.from("profiles").select("preferences").eq("id", userId).maybeSingle()).data?.preferences?.people_finder).titles;
+      const vet = fresh.map((p) => ({ ...p, linkedin_url: "", seniority: seniorityOf(p.title), evidence: "" }));
+      const v = vet.length ? await vetAt(admin, userId, id, company, domain || "", wanted, vet, new Set()) : { checked: new Set<string>(), ai: false };
+      const read = v.ai;
+      const rows = vet.map((p) => ({
         user_id: userId, brand_id: id, source: "web", ext_id: `paste|${foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, "-")}`.slice(0, 200),
-        first_name: p.first_name, middle_name: p.middle_name, last_name: p.last_name, last_hint: "", title: p.title, seniority: seniorityOf(p.title), has_email: false, email: "", email_status: "",
-        linkedin_url: "", location: p.location, power: p.power, power_why: p.power_why, found_via: "paste", evidence: "Pasted by you", guesses: [], found_at: now, unlocked_at: null, unlock_via: "",
+        first_name: p.first_name, middle_name: p.middle_name, last_name: p.last_name, last_hint: "", title: p.title, seniority: p.seniority, has_email: false, email: "", email_status: "",
+        linkedin_url: p.linkedin_url, location: p.location || "", power: p.power || "", power_why: p.power_why || "", found_via: "paste", evidence: p.evidence || "Pasted by you", guesses: [], found_at: now, unlocked_at: null, unlock_via: "",
+        vetted_at: v.checked.has(foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ")) ? now : null,
       }));
       for (let i = 0; i < rows.length; i += 200) {
         const { error } = await admin.from("brand_people").upsert(rows.slice(i, i + 200), { onConflict: "user_id,brand_id,source,ext_id", ignoreDuplicates: true });
         if (error) return json({ error: "Couldn't save them — try again." }, 500);
       }
-      for (const t of touch.slice(0, 200)) await admin.from("brand_people").update({ ...(t.title ? { title: t.title, seniority: seniorityOf(t.title), power: powerOf(t.title).power, power_why: powerOf(t.title).why } : {}), ...(t.location ? { location: t.location } : {}) }).eq("id", t.id).eq("user_id", userId);
+      for (const t of touch.slice(0, 200)) await admin.from("brand_people").update({ ...(t.title ? { title: t.title, seniority: seniorityOf(t.title), power: powerOf(t.title, company).power, power_why: powerOf(t.title, company).why } : {}), ...(t.location ? { location: t.location } : {}) }).eq("id", t.id).eq("user_id", userId);
       const list = await listOf(id).catch(() => null);
-      return json({ ok: true, people: list || [], added: rows.length, updated: touch.length, skipped: people.length - rows.length - touch.length, ai: !!read });
+      return json({ ok: true, people: list || [], added: rows.length, updated: touch.length, skipped: people.length - rows.length - touch.length, ai: !!read, checked: v.checked.size });
     }
 
     // people_search
@@ -1990,13 +2046,13 @@ Deno.serve(async (req) => {
     if (!source) return json({ error: `No search ran — ${notes.join("; ") || "no lookups left right now"}.`, notes }, 502);
     // Who holds the budget: rules on every title, then the AI's read of the titles (never names). An assistant
     // never becomes a decision maker, and a VP / C-suite never drops below "holds the budget".
-    for (const p of found) { const r = powerOf(p.title); p.power = r.power; p.power_why = r.why; if (!p.found_via) p.found_via = p.source === "web" ? "" : p.source; }
-    const read = await rankTitles({ company, wanted: asked.titles, people: found.map((p, i) => ({ i, title: p.title })) }).catch(() => null);
-    for (const x of read || []) {
-      const p = found[x.i];
-      if (!p || p.power === "routes" || (p.power === "budget" && p.seniority >= 5)) continue;
-      p.power = x.power; p.power_why = x.why || p.power_why;
-    }
+    for (const p of found) if (!p.found_via) p.found_via = p.source === "web" ? "" : p.source;
+    // People checked on the web in the last 30 days keep that check (their title / evidence) — no second search.
+    const { data: vr } = await admin.from("brand_people").select("first_name, last_name, title, evidence, vetted_at").eq("user_id", userId).eq("brand_id", id).gte("vetted_at", new Date(Date.now() - VET_DAYS * 86_400_000).toISOString()).limit(200);
+    const recent = new Map(((vr || []) as { first_name: string; last_name: string; title: string; evidence: string; vetted_at: string }[]).map((r) => [foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " "), r]));
+    const recentAt = new Map([...recent].map(([k, r]) => [k, r.vetted_at]));
+    for (const p of found) { const r = recent.get(foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ")); if (r) { if (r.title) p.title = r.title; if (r.evidence) p.evidence = r.evidence; } }
+    const vet = await vetAt(admin, userId, id, company, domain, asked.titles, found as Vettable[], new Set(recent.keys()));
     // The company's email pattern is kept with its research, for "Get email" guesses later.
     if (pattern) {
       const { data: ir } = await admin.from("brand_intel").select("intel").eq("brand_id", id).eq("user_id", userId).maybeSingle();
@@ -2019,6 +2075,7 @@ Deno.serve(async (req) => {
         location: p.location || old?.location || "", power: p.power || "", power_why: (p.power_why || "").slice(0, 160), found_via: p.found_via || "", evidence: p.evidence || old?.evidence || "",
         guesses: old?.guesses || [], found_at: now,
         unlocked_at: keep ? old!.unlocked_at : p.email ? now : null, unlock_via: keep ? old!.unlock_via : p.email ? p.source === "web" ? "search" : p.source : "",
+        vetted_at: vet.checked.has(foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ")) ? now : recentAt.get(foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ")) || null,
       };
     });
     for (let i = 0; i < rows.length; i += 200) {
@@ -2031,7 +2088,7 @@ Deno.serve(async (req) => {
     const stale = before.filter((r) => sources.includes(r.source) && !now_.has(key(r)) && !r.contact_id && !r.unlocked_at).map((r) => r.id);
     for (let i = 0; i < stale.length; i += 200) await admin.from("brand_people").delete().eq("user_id", userId).in("id", stale.slice(i, i + 200));
     const list = await listOf(id).catch(() => null);
-    return json({ ok: true, people: list || [], total: Math.max(total, found.length), source, titles: asked.titles, seniority: asked.seniority, notes });
+    return json({ ok: true, people: list || [], total: Math.max(total, found.length), source, titles: asked.titles, seniority: asked.seniority, notes, checked: vet.checked.size, ai: vet.ai });
   }
 
   return json({ error: "Unknown action" }, 400);

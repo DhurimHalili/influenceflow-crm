@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/peopleFinder.power.test.ts
-import { emailGuesses, foldName, isExec, parsePasted, powerOf, rankPeople, regionOf, shortlist, splitName } from "./peopleFinder.ts";
+import { mergeVet, emailGuesses, foldName, isExec, parsePasted, powerOf, rankPeople, regionOf, shortlist, splitName, worksElsewhere } from "./peopleFinder.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -90,5 +90,36 @@ eq("Apollo / table paste", parsePasted(ap, "Logitech"), [
   { name: "Kai Müller", title: "VP Marketing", location: "Berlin, Germany" },
 ]);
 eq("junk only → nothing", parsePasted("Connect\nMessage\n· 2nd\n500+ connections"), []);
+
+// EaseUS, Dec 1 2026 (owner compared the CRM with a hand-made Gemini list)
+eq("CEO of another company is not theirs", powerOf("CEO @WritingHives | SEO Content Writer", "EaseUS").power, "other");
+eq("why names the other company", powerOf("CEO [at]WritingHives", "EaseUS").why, "Works at WritingHives, not EaseUS");
+eq("their own company is fine", worksElsewhere("Growth & Marketing Manager at EaseUS", "EaseUS Software"), "");
+eq("SEO is not a YouTube deal", powerOf("Search Engine Optimization Specialist", "EaseUS").power, "other");
+eq("editors are not", powerOf("Senior Editor", "EaseUS").power, "other");
+eq("channel sales is not", powerOf("Channel Sales Manager", "EaseUS").power, "other");
+eq("marketer runs it, doesn't decide", powerOf("Marketer", "EaseUS").power, "hands_on");
+eq("business development manager decides", powerOf("Business Development Manager", "EaseUS").power, "decides");
+eq("partnership manager decides", powerOf("Partnership Manager at EaseUS - Global Digital Software", "EaseUS").power, "decides");
+eq("affiliate marketing manager decides", powerOf("Affiliate Marketing Manager", "EaseUS").power, "decides");
+eq("social media marketing manager decides", powerOf("Social Media Marketing Manager", "EaseUS").power, "decides");
+eq("marketing director holds the budget", powerOf("Marketing Director", "EaseUS").power, "budget");
+eq("Apollo header row is not a person", parsePasted("Name\tJob title\tCompany\nJulie Zhu\tGrowth & Marketing Manager\tEaseUS\tChengdu, China").map((p) => p.name), ["Julie Zhu"]);
+
+// The web's word (mergeVet): guarded so the AI can't invent a decision maker
+const ev = "Julie Zhu - Head of Growth Marketing - EaseUS Software | LinkedIn · Chengdu";
+eq("profile title wins over the stale one", mergeVet({ title: "Growth & Marketing Manager" }, "EaseUS", { title: "Head of Growth Marketing", evidence: ev }).power, "budget");
+eq("AI title only when it's in the evidence", mergeVet({ title: "Marketing" }, "EaseUS", { evidence: ev }, { title_now: "Chief Marketing Officer", power: "budget" }).title, "Marketing");
+eq("AI title from the evidence is taken", mergeVet({ title: "Marketing" }, "EaseUS", { evidence: ev }, { title_now: "Head of Growth Marketing" }).title, "Head of Growth Marketing");
+eq("their profile names another company", mergeVet({ title: "Marketing Manager" }, "EaseUS", { elsewhere: "WritingHives", evidence: "x" }).power, "other");
+eq("AI 'elsewhere' needs evidence", mergeVet({ title: "Marketing Manager" }, "EaseUS", { evidence: "" }, { at_company: "no" }).power, "decides");
+eq("AI 'elsewhere' with evidence", mergeVet({ title: "Marketing Manager" }, "EaseUS", { evidence: "Jane Doe - Growth at Acme" }, { at_company: "no", why: "Now at Acme" }).power, "other");
+eq("marketer can't jump to decides", mergeVet({ title: "Marketer" }, "EaseUS", {}, { power: "decides" }).power, "hands_on");
+eq("assistant never moves up", mergeVet({ title: "Marketing Assistant" }, "EaseUS", {}, { power: "hands_on" }).power, "routes");
+eq("SEO never moves up", mergeVet({ title: "SEO Specialist" }, "EaseUS", {}, { power: "hands_on" }).power, "other");
+eq("VP keeps the budget", mergeVet({ title: "VP Marketing" }, "EaseUS", {}, { power: "decides" }).power, "budget");
+eq("manager may move down one step", mergeVet({ title: "Marketing Manager" }, "EaseUS", {}, { power: "hands_on", why: "Runs SEO campaigns per the web" }).power, "hands_on");
+eq("never two steps", mergeVet({ title: "Head of Brand" }, "EaseUS", {}, { power: "hands_on" }).power, "budget");
+eq("manager may move up to budget? no", mergeVet({ title: "Partnership Manager" }, "EaseUS", {}, { power: "budget" }).power, "decides");
 
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all people-power tests pass");
