@@ -8,7 +8,7 @@ import { brandTopics, contentProfile, TOPIC, TOPICS, topicLabel, videoTopics, ty
 import { marketsOf, parseHtml, parseShopify, parseShopifyCollections, parseWoo, priceStats, readProgram, siteIsBrand, siteName, type Product, type SiteFacts } from "../_shared/brandSite.ts";
 import { clefStatus, decide, useClefBudget, type ClefQuestion } from "../_shared/clef.ts";
 import { listenConfigured, listenLeft, listenPaid, listenTo, useListenBudget } from "../_shared/listen.ts";
-import { fetchTranscript, txConfigured, txLeft, txProviders } from "../_shared/transcriptApis.ts";
+import { fetchTranscript, txConfigured, txLeft, txOut, txProviders } from "../_shared/transcriptApis.ts";
 import { askBrand, askFamily, brandAskConfigured, searchSite, useBrandAskBudget } from "../_shared/brandAsk.ts";
 import { asMember, cred, forgetRing, ringFor, runInRing, scoped, type Ring } from "../_shared/keyring.ts";
 import { companyCountry, duckSite, officialSite } from "../_shared/officialSite.ts";
@@ -1502,7 +1502,7 @@ Deno.serve(async (req) => {
     const { data: vcRow } = await admin.rpc("match_video_counts", { p_user: userId, p_since: year });
     const vcs = (vcRow || {}) as Record<string, number>;
     const [videos, paidVideos, transcripts, noCaptions, waiting, listened, listenQueue] = ["videos", "paid", "transcripts", "none", "waiting", "listened", "queue"].map((k) => Number(vcs[k]) || 0);
-    return json({ ok: true, stamp, creators, read, failed, backfilling, videos, paidVideos, transcripts, noCaptions, transcriptWaiting: waiting, listened, listenQueue, noYoutube: (people || []).length - creators, lastRead, everyMin: 3, perRun: 4, rescanDays: RESCAN_DAYS, brandDays: BRAND_DAYS, brands: brands || 0, researched: researched || 0, youtube: youtubeConfigured(), clef, listen: { configured: listenConfigured(), secondsLeft: await listenLeft() }, tx: { services: txProviders().map((p) => p.name), left: await txLeft(admin).catch(() => 0) }, ...(await lookupStatus(admin, userId)) });
+    return json({ ok: true, stamp, creators, read, failed, backfilling, videos, paidVideos, transcripts, noCaptions, transcriptWaiting: waiting, listened, listenQueue, noYoutube: (people || []).length - creators, lastRead, everyMin: 3, perRun: 4, rescanDays: RESCAN_DAYS, brandDays: BRAND_DAYS, brands: brands || 0, researched: researched || 0, youtube: youtubeConfigured(), clef, listen: { configured: listenConfigured(), secondsLeft: await listenLeft() }, tx: { services: txProviders().map((p) => p.name), left: await txLeft(admin).catch(() => 0), out: await txOut(admin).catch(() => []) }, ...(await lookupStatus(admin, userId)) });
   }
 
   // ---- transcripts from the browser helper (the member's own connection; YouTube blocks servers) ----

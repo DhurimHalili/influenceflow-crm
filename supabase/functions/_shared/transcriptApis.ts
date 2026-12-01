@@ -147,6 +147,20 @@ export async function txLeft(admin: Admin): Promise<number> {
   return n;
 }
 
+/** Services stopped because their credits ran out (402) or the key was refused — the app tells the owner. */
+export async function txOut(admin: Admin): Promise<{ name: string; why: "credits" | "key"; until: string }[]> {
+  const out: { name: string; why: "credits" | "key"; until: string }[] = [];
+  for (const p of txProviders()) {
+    const { data } = await admin.from("ai_budget").select("paused_until, note").eq("route", `tx:${p.name}`).not("paused_until", "is", null).order("day", { ascending: false }).limit(1).maybeSingle();
+    const until = data?.paused_until ? new Date(data.paused_until).getTime() : 0;
+    if (until <= Date.now()) continue;
+    const note = String(data?.note || "");
+    if (/quota 402/.test(note)) out.push({ name: p.name, why: "credits", until: new Date(until).toISOString() });
+    else if (/key refused/.test(note)) out.push({ name: p.name, why: "key", until: new Date(until).toISOString() });
+  }
+  return out;
+}
+
 /**
  * Captions of one video from the first service with free allowance left. null = none could answer
  * right now (keep the video queued); {status: "none"} = the video has no captions (final).
