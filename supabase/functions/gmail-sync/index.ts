@@ -1494,8 +1494,12 @@ async function scanInbound(admin: Admin, row: TokenRow, token: string, own: Set<
   const seen = new Set(((seenRows || []) as { gmail_id: string }[]).map((r) => r.gmail_id));
   const metas = await fetchMetas(token, ids.filter((id) => !seen.has(id)).slice(0, 40), deadline - 5_000).catch(() => [] as Meta[]);
   const ownList = Array.from(own);
-  const { data: me } = await admin.from("profiles").select("preferences").eq("id", row.user_id).maybeSingle();
-  const agency = String(((me?.preferences || {}) as { agency_name?: string }).agency_name || "");
+  // Only the agency name, and only once an email goes to the AI (never the whole settings blob).
+  let agency: string | null = null;
+  const agencyName = async () => {
+    if (agency === null) { const { data: me } = await admin.from("profiles").select("agency:preferences->>agency_name").eq("id", row.user_id).maybeSingle(); agency = String((me as { agency?: string } | null)?.agency || ""); }
+    return agency;
+  };
   let bodies = 8, asks = 4, saved = 0;
   const found: Record<string, unknown>[] = [];
   for (const m of metas) {
@@ -1510,7 +1514,7 @@ async function scanInbound(admin: Admin, row: TokenRow, token: string, own: Set<
     const input: ScanInput = { ...base, body: full ? bodyOf(full).text.slice(0, 20_000) : "" };
     const rules = readInbound(input);
     let ai: Awaited<ReturnType<typeof classifyInbound>> = null;
-    if ((rules || worthAsking(input)) && asks > 0 && aiEnabled()) { asks--; ai = await classifyInbound({ from, subject: base.subject, body: input.body || base.snippet, agency }).catch(() => null); }
+    if ((rules || worthAsking(input)) && asks > 0 && aiEnabled()) { asks--; ai = await classifyInbound({ from, subject: base.subject, body: input.body || base.snippet, agency: await agencyName() }).catch(() => null); }
     const keep = mergeInbound(rules, ai);
     if (!keep) continue;
     const email = (rules?.email || sender).toLowerCase();
