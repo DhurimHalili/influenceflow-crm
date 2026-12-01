@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, Copy, Crown, Inbox, Linkedin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, Copy, Crown, Inbox, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
@@ -6,6 +6,7 @@ import { useChase } from "../hooks/useChase";
 import { copyText } from "../lib/clipboard";
 import { brandLanes, flagFor, leadLane, type Lane } from "../lib/followupEngine";
 import { seniorityOf } from "../lib/peopleFinder";
+import { findCountry } from "../lib/countries";
 import { brandRulesOf } from "../lib/prefs";
 import { dateLabel, daysAgoLabel } from "../lib/utils";
 import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EmailEvent, type EntityStatus } from "../types";
@@ -129,6 +130,7 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave }: { brand: Brand
           {lead && <em className="bpl-tag lead">Next up</em>}
           {senior >= 5 && <em className="bpl-tag senior" title="C-level or founder"><Crown size={10} aria-hidden="true" /> Decision-maker</em>}
           {deals && <em className="bpl-tag deals" title="Their role covers creator deals"><ShieldCheck size={10} aria-hidden="true" /> Creator deals</em>}
+          {c?.country && <em className="bpl-tag place" title={`Based in ${placeName(c.country)}`}><MapPin size={10} aria-hidden="true" /> {placeName(c.country)}</em>}
           {c && !["new", "contacted"].includes(c.pipeline_status) && <StatusBadge status={c.pipeline_status} />}
         </span>
       </div>
@@ -170,6 +172,9 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave }: { brand: Brand
 }
 
 const names = (list: string[]) => (list.length <= 2 ? list.join(" and ") : `${list.slice(0, 2).join(", ")} and ${list.length - 2} more`);
+
+/** "germany" / "Deutschland" → "Germany"; free text stays as typed. */
+const placeName = (value: string) => findCountry(value)?.name || value;
 
 export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; contacts: BrandContact[]; onAdd: (prefill?: { email?: string }) => void; onEdit: (c: BrandContact) => void }) {
   const data = useData();

@@ -89,16 +89,26 @@ export function rankOf(personTitle: string, titles: string[]): { rank: number; f
   return { rank: titles.length, fit: 0 };
 }
 
-export type Ranked<T> = T & { rank: number; fit: number; level: number };
-/** Your #1 title first; inside it the most senior, then the closest title, then those with an email. */
-export function rankPeople<T extends { title: string; has_email?: boolean; seniority?: number }>(list: T[], titles: string[]): Ranked<T>[] {
+export type Ranked<T> = T & { rank: number; fit: number; level: number; clout: Power };
+const cloutOf = (p: { title: string; power?: string }): Power => (POWER_ORDER as string[]).includes(p.power || "") ? p.power as Power : powerOf(p.title).power;
+/** Your #1 title first; inside it who holds the budget, then the most senior, the closest title, those with an email. */
+export function rankPeople<T extends { title: string; has_email?: boolean; seniority?: number; power?: string }>(list: T[], titles: string[]): Ranked<T>[] {
   return list
-    .map((p) => ({ ...p, ...rankOf(p.title, titles), level: typeof p.seniority === "number" && p.seniority > 0 ? p.seniority : seniorityOf(p.title) }))
-    .sort((a, b) => a.rank - b.rank || b.level - a.level || b.fit - a.fit || Number(!!b.has_email) - Number(!!a.has_email) || a.title.localeCompare(b.title));
+    .map((p) => ({ ...p, ...rankOf(p.title, titles), level: typeof p.seniority === "number" && p.seniority > 0 ? p.seniority : seniorityOf(p.title), clout: cloutOf(p) }))
+    .sort((a, b) => a.rank - b.rank || POWER_ORDER.indexOf(a.clout) - POWER_ORDER.indexOf(b.clout) || b.level - a.level || b.fit - a.fit || Number(!!b.has_email) - Number(!!a.has_email) || a.title.localeCompare(b.title));
+}
+/**
+ * The one person to reach first: whoever holds the budget (else decides) within your top 3 titles, the
+ * earliest title first; else the top of your #1 title.
+ */
+export function bestFirst<T extends { rank: number; clout: Power; level: number }>(ranked: T[], titles: string[]): T | undefined {
+  const top = ranked.filter((p) => p.rank < Math.min(3, titles.length));
+  for (const want of ["budget", "decides"] as Power[]) { const hit = top.filter((p) => p.clout === want).sort((a, b) => a.rank - b.rank || b.level - a.level)[0]; if (hit) return hit; }
+  return ranked[0];
 }
 
 /** One lane per title you ranked (in your order, empty ones left out) + "Other matches" last. */
-export function groupPeople<T extends { title: string; has_email?: boolean; seniority?: number }>(list: T[], titles: string[]) {
+export function groupPeople<T extends { title: string; has_email?: boolean; seniority?: number; power?: string }>(list: T[], titles: string[]) {
   const ranked = rankPeople(list, titles);
   const lanes: { rank: number; label: string; people: Ranked<T>[] }[] = [];
   for (const p of ranked) {
@@ -131,3 +141,177 @@ export const shownName = (p: { first_name: string; last_name: string; last_hint?
 /** A LinkedIn people search for someone you can't see the full name of yet — to check them before you spend a credit. */
 export const linkedinSearch = (p: { first_name: string; last_name: string; title: string }, company: string) =>
   `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent([p.first_name, p.last_name, company].filter(Boolean).join(" "))}${p.last_name ? "" : `&titleFreeText=${encodeURIComponent(p.title.slice(0, 60))}`}`;
+
+// ---- who holds the budget (owner, Nov 30 2026: "the decision makers who hold the budget — not assistants who
+// redirect me to someone higher") -------------------------------------------------------------------------------
+export type Power = "budget" | "decides" | "hands_on" | "routes" | "other";
+export const POWER_ORDER: Power[] = ["budget", "decides", "hands_on", "routes", "other"];
+export const POWER_LABEL: Record<Power, string> = { budget: "Holds the budget", decides: "Decides on creators", hands_on: "Runs it day to day", routes: "Passes you on", other: "Not their area" };
+const AREA = /\b(marketing|brand|brands|partnership|partnerships|partner|influencer|influencers|creator|creators|affiliate|affiliates|social|community|growth|pr|communication|communications|comms|content|ecommerce|digital|media|sponsorship|sponsorships|ambassador|campaign|campaigns|cmo|advertising|demand gen)\b/;
+const DEAL_AREA = /\b(influencer|influencers|creator|creators|partnership|partnerships|affiliate|affiliates|sponsorship|sponsorships|ambassador|talent)\b/;
+const ROUTES = /\b(assistant|coordinator|intern|internship|trainee|apprentice|junior|jr|student|receptionist|administrator|admin|representative|rep|support|office manager|working student|werkstudent)\b/;
+const OTHER = /\b(engineer|engineering|developer|software|accountant|accounting|finance|financial|controller|payroll|hr|human resources|people partner|recruiter|recruiting|talent acquisition|legal|counsel|lawyer|it|devops|security|data scientist|logistics|supply chain|warehouse|procurement|purchasing|customer service|customer success|qa|quality|production|manufacturing|research and development|r&d|hardware|firmware|technician)\b/;
+const COMPANY_TOP = /\b(ceo|founder|cofounder|co founder|owner|president|managing director|general manager|country manager|chief executive)\b/;
+
+/**
+ * Who this person is for a creator deal, from the title alone (rules; the AI may refine it on the server):
+ * budget = heads / directors / VPs / C-suite of marketing, brand or partnerships, and the founder / CEO;
+ * decides = managers and leads of influencer, creator, partnership or brand work; hands_on = specialists and
+ * executives who run the programme day to day; routes = assistants, coordinators, interns (they pass you on);
+ * other = a role outside marketing.
+ */
+export function powerOf(title: string): { power: Power; why: string } {
+  const t = ` ${String(title || "").toLowerCase().replace(/co-founder/g, "cofounder").replace(/[^a-z0-9&]+/g, " ").trim()} `;
+  if (!t.trim()) return { power: "other", why: "No title on file" };
+  const level = seniorityOf(title);
+  const area = AREA.test(t);
+  const deals = DEAL_AREA.test(t);
+  // "Assistant to the CMO", "Marketing Coordinator", "Influencer Marketing Intern": they forward you.
+  if (ROUTES.test(t) && !/\b(associate (director|vp|vice president)|assistant (director|vp|vice president|general manager))\b/.test(t)) return { power: "routes", why: "Assistants, coordinators and interns usually pass you on" };
+  if (/\bcmo\b|chief marketing|chief brand|chief growth|chief commercial/.test(t)) return { power: "budget", why: "Owns the marketing budget" };
+  if (COMPANY_TOP.test(t) && level >= 6) return { power: "budget", why: "Runs the company — signs off on spend" };
+  if (OTHER.test(t) && !area) return { power: "other", why: "A role outside marketing" };
+  if (level >= 3 && area) return { power: "budget", why: `${LEVELS[level]} of ${deals ? "creator / partnership" : "marketing"} work — sets the budget` };
+  if (level === 2 && area) return { power: "decides", why: deals ? "Runs creator or partnership deals" : "Manages marketing — often picks creators" };
+  if (level >= 3) return { power: "other", why: "Senior, but outside marketing" };
+  if (area) return { power: "hands_on", why: deals ? "Works on creator deals day to day" : "Works in marketing day to day" };
+  return { power: "other", why: "A role outside marketing" };
+}
+
+// ---- names and email guesses --------------------------------------------------------------------------------
+const PARTICLES = new Set(["van", "von", "de", "der", "den", "da", "di", "du", "del", "della", "le", "la", "dos", "das", "ter", "ten", "mac", "st", "bin", "ibn", "al", "el"]);
+/** "Jan Pieter van der Berg" → first Jan, middle [Pieter], last "van der Berg". Titles / suffixes are dropped. */
+export function splitName(full: string): { first: string; middle: string[]; last: string } {
+  const parts = String(full || "").replace(/\(.*?\)|,.*$/g, " ").replace(/\b(dr|mr|mrs|ms|prof|jr|sr|ii|iii|iv|mba|phd|cpa)\b\.?/gi, " ").replace(/(^|\s)\.(?=\s|$)/g, " ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (!parts.length) return { first: "", middle: [], last: "" };
+  if (parts.length === 1) return { first: parts[0], middle: [], last: "" };
+  let at = parts.length - 1;
+  while (at > 1 && PARTICLES.has(parts[at - 1].toLowerCase())) at--;
+  return { first: parts[0], middle: parts.slice(1, at), last: parts.slice(at).join(" ") };
+}
+/** "José", "Müller", "Øster" → "jose", "muller", "oster" (email addresses are plain a–z). */
+export const foldName = (s: string) => String(s || "").toLowerCase().replace(/ß/g, "ss").replace(/æ/g, "ae").replace(/œ/g, "oe").replace(/ø/g, "o").replace(/ł/g, "l").replace(/đ/g, "d").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z\s-]/g, "").trim();
+
+/**
+ * The addresses worth checking for one person, best first: the brand's own pattern (from Hunter, e.g.
+ * "{first}.{last}") with every spelling of the name — middle names, double and particle surnames
+ * ("van der Berg" → vanderberg / berg), hyphens kept or dropped — then the common company patterns.
+ */
+export function emailGuesses(name: { first: string; middle?: string[]; last: string }, domain: string, pattern = "", max = 8): string[] {
+  const d = String(domain || "").toLowerCase().replace(/^www\./, "");
+  const first = foldName(name.first).split(/\s+/)[0] || "";
+  const lastRaw = foldName(name.last);
+  if (!first || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)) return [];
+  const glue = (s: string) => s.replace(/[\s-]+/g, "");
+  const lasts = Array.from(new Set([glue(lastRaw), lastRaw.replace(/\s+/g, "-"), lastRaw.split(/[\s-]+/).filter((w) => !PARTICLES.has(w)).pop() || "", lastRaw.split(/[\s-]+/)[0] || "", ...(name.middle || []).map((m) => `${glue(foldName(m))}${glue(lastRaw)}`)].filter((x) => x.length >= 2)));
+  const firsts = Array.from(new Set([first.replace(/-/g, ""), first].filter(Boolean)));
+  const fill = (p: string, f: string, l: string) => p.replace(/\{first\}/g, f).replace(/\{last\}/g, l).replace(/\{f\}/g, f.charAt(0)).replace(/\{l\}/g, l.charAt(0));
+  const common = ["{first}.{last}", "{first}", "{f}{last}", "{first}{last}", "{f}.{last}", "{first}_{last}", "{first}{l}", "{first}-{last}", "{last}.{first}", "{last}"];
+  const patterns = /\{(first|last|f|l)\}/.test(pattern) ? [pattern, ...common.filter((c) => c !== pattern)] : common;
+  const out: string[] = [];
+  const add = (local: string) => { if (/^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$/.test(local) && !/[._-]{2}/.test(local)) { const e = `${local}@${d}`; if (!out.includes(e)) out.push(e); } };
+  // The known pattern with every spelling first; then each common pattern with the main spelling.
+  if (/\{(first|last|f|l)\}/.test(pattern)) for (const l of lasts) for (const f of firsts) add(fill(pattern, f, l));
+  for (const p of patterns) { if (!/\{(last|l)\}/.test(p) || lasts[0]) add(fill(p, firsts[0], lasts[0] || "")); }
+  return out.slice(0, max);
+}
+
+// ---- regional leads and company size (owner, Nov 30 2026: "a regional title like NAM influencer marketing goes in
+// a second list below the top heads, as backups — and a small company needs the CEO, a big one the right titles") --
+const REGIONS: [RegExp, string][] = [
+  [/\b(nam|north america|northern america|na)\b/, "North America"], [/\b(latam|latin america|south america)\b/, "Latin America"],
+  [/\b(emea)\b/, "EMEA"], [/\b(apac|asia pacific|asia-pacific)\b/, "APAC"], [/\b(anz|australia new zealand)\b/, "ANZ"],
+  [/\b(dach)\b/, "DACH"], [/\b(benelux)\b/, "Benelux"], [/\b(nordics?|scandinavia)\b/, "Nordics"], [/\b(uk ?& ?i|uki|uk and ireland)\b/, "UK & Ireland"],
+  [/\b(americas)\b/, "Americas"], [/\b(europe|european|eu)\b/, "Europe"], [/\b(asia|sea|southeast asia|mena|middle east|africa|india|china|japan|korea|greater china)\b/, "Asia / other"],
+  [/\b(us|usa|united states|uk|united kingdom|germany|france|italy|spain|canada|brazil|mexico|poland|netherlands|sweden|australia)\b/, "Country"],
+];
+/** "NAM Influencer Marketing Lead" → "North America"; "Head of Marketing, DACH" → "DACH"; "" for a global role. */
+export function regionOf(title: string): string {
+  const t = ` ${String(title || "").toLowerCase().replace(/[^a-z&-]+/g, " ")} `;
+  if (/\b(global|worldwide|international|group)\b/.test(t)) return "";
+  for (const [re, label] of REGIONS) if (re.test(t)) {
+    if (label === "Country") { const m = /\b(us|usa|united states|uk|united kingdom|germany|france|italy|spain|canada|brazil|mexico|poland|netherlands|sweden|australia)\b/.exec(t); return m ? m[1].toUpperCase().replace("UNITED STATES", "US").replace("UNITED KINGDOM", "UK").replace(/^(\w)(\w+)$/, (_, a: string, b: string) => (a + b).length <= 3 ? (a + b) : a + b.toLowerCase()) : ""; }
+    return label;
+  }
+  return "";
+}
+/** Company size class from an employee count: small ≤ 50 (the founder / CEO decides), big ≥ 500 (they have the right titles). */
+export const sizeClass = (employees?: number | null): "small" | "mid" | "big" | "" => (!employees || employees <= 0 ? "" : employees <= 50 ? "small" : employees >= 500 ? "big" : "mid");
+const EXEC = /\b(ceo|founder|cofounder|co founder|owner|president|managing director|chief executive)\b/;
+/** The founder / CEO / owner — the right person at a small company, too high up at a big one. */
+export const isExec = (title: string) => EXEC.test(` ${String(title || "").toLowerCase().replace(/co-founder/g, "cofounder").replace(/[^a-z0-9&]+/g, " ")} `) && !/\bcmo\b|chief marketing/.test(String(title || "").toLowerCase());
+
+/**
+ * The people to email, best first, in two lists: `top` = global decision makers (who holds the budget, then who
+ * decides), with the founder / CEO first at a small company and after the marketing heads at a big one;
+ * `regional` = the same kind of people with a regional title (NAM, EMEA, DACH…) — backups.
+ */
+export function shortlist<T extends { title: string; rank: number; clout: Power; level: number }>(ranked: T[], employees?: number | null, max = 6) {
+  const size = sizeClass(employees);
+  const deciders = ranked.filter((p) => p.clout === "budget" || p.clout === "decides");
+  const score = (p: T) => {
+    const exec = isExec(p.title);
+    // Small company: the founder / CEO first. Big company: the founder / CEO after every marketing head.
+    const execAdj = exec ? (size === "small" ? -10 : size === "big" ? 6 : 1) : 0;
+    return (p.clout === "budget" ? 0 : 3) + Math.min(p.rank, 4) * 0.5 - p.level * 0.1 + execAdj;
+  };
+  const sorted = [...deciders].sort((a, b) => score(a) - score(b));
+  return { top: sorted.filter((p) => !regionOf(p.title)).slice(0, max), regional: sorted.filter((p) => !!regionOf(p.title)).slice(0, max), size };
+}
+
+// ---- people pasted from LinkedIn / Apollo (works with no keys at all) -----------------------------------------
+export type Pasted = { name: string; title: string; location: string };
+const JUNK = /^(connect|message|follow|following|pending|view profile|send inmail|save|more|see all|show more|linkedin member|·|•|\d+(st|nd|rd|th)\+?|1st|2nd|3rd\+?|degree connection|\d+ mutual connections?|.*mutual connection.*|.*followers?$|status is .*|open to work|hiring|premium|access email|save contact|add to sequence|request phone( number)?|.*connections?$)$/i;
+const looksName = (s: string) => { const w = s.split(/\s+/); return w.length >= 2 && w.length <= 5 && /^[\p{Lu}][\p{L}'’.-]*(\s+[\p{L}'’.(),-]+){1,4}$/u.test(s) && !/\d|@|https?:|\b(at|of|and|the|for|&|manager|director|head|marketing|lead|ceo|vp|inc|ltd|gmbh|area|region|metropolitan|greater|county|city)\b/i.test(s); };
+const looksTitle = (s: string) => /\b(manager|director|head|lead|chief|officer|vp|vice president|president|founder|owner|ceo|cmo|coo|specialist|executive|coordinator|assistant|intern|strategist|partner|marketing|brand|social|influencer|creator|partnership|communications?|pr\b|growth|sales|engineer|designer|developer|analyst|consultant|associate|producer|editor|content|community|e-?commerce|account|business)\b/i.test(s);
+const looksPlace = (s: string) => s.split(/,\s*/).some((p) => !!p && /^[\p{L} .'-]{2,40}$/u.test(p)) && /,|\b(area|region|metropolitan|greater)\b/i.test(s) && !looksTitle(s);
+
+/**
+ * People copied from LinkedIn (company → People, or a people search) or from Apollo's results, as plain text:
+ * names, their titles ("Head of Brand at Logitech" → "Head of Brand"), places. Tab-separated rows (Apollo /
+ * a sheet) are read as columns. Buttons, degrees and "mutual connections" lines are skipped.
+ */
+export function parsePasted(text: string, company = ""): Pasted[] {
+  const out: Pasted[] = [];
+  const seen = new Set<string>();
+  const strip = (t: string) => t.replace(new RegExp(`\\s+(at|@)\\s+${company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*$`, "i"), "").replace(/\s+(at|@)\s+[^,]{2,60}$/i, "").replace(/\s*[|·•]\s*$/, "").trim();
+  const push = (name: string, title: string, location: string) => {
+    const n = name.replace(/\s*\(.*?\)\s*/g, " ").replace(/\s+/g, " ").replace(/,.*$/, "").trim();
+    if (!looksName(n)) return;
+    const key = n.toLowerCase();
+    if (seen.has(key)) { const had = out.find((p) => p.name.toLowerCase() === key); if (had && !had.title && title) had.title = strip(title).slice(0, 160); return; }
+    seen.add(key);
+    out.push({ name: n.slice(0, 80), title: strip(title).slice(0, 160), location: location.slice(0, 120) });
+  };
+  const lines = String(text || "").replace(/\r/g, "").split("\n").map((l) => l.replace(/ /g, " ").trim()).filter(Boolean).slice(0, 6000);
+  // Table rows (Apollo, a spreadsheet): name in the first cell(s), a title cell, a place cell.
+  if (lines.filter((l) => l.includes("\t")).length >= Math.max(2, lines.length * 0.5)) {
+    for (const l of lines) {
+      const cells = l.split("\t").map((c) => c.trim()).filter(Boolean);
+      if (!cells.length) continue;
+      let name = cells[0];
+      let i = 1;
+      if (!looksName(name) && cells[1] && looksName(`${cells[0]} ${cells[1]}`)) { name = `${cells[0]} ${cells[1]}`; i = 2; }
+      const title = cells.slice(i).find((c) => looksTitle(c)) || "";
+      const place = cells.slice(i).find((c) => c !== title && looksPlace(c)) || "";
+      push(name, title, place);
+    }
+    return out.slice(0, 400);
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/^(view|see)\s+/i, "").replace(/['’]s profile$/i, "");
+    if (JUNK.test(line) || !looksName(line)) continue;
+    // The next real lines: a title, then maybe a place (LinkedIn repeats the name once — skip the repeat).
+    let title = "", place = "";
+    for (let j = i + 1; j < Math.min(lines.length, i + 7); j++) {
+      const l = lines[j];
+      if (JUNK.test(l) || l.toLowerCase() === line.toLowerCase()) continue;
+      if (title && !place && looksPlace(l)) { place = l; break; }
+      if (looksName(l) && !looksTitle(l)) break;
+      if (!title && looksTitle(l)) { title = l; continue; }
+      if (title) break;
+    }
+    push(line, title, place);
+  }
+  return out.slice(0, 400);
+}

@@ -1,3 +1,4 @@
+import { NoTemplateCard } from "./NoTemplate";
 import { ArrowRight, Building2, CheckCircle2, Clock3, Hourglass, Layers, MailPlus, PlaneTakeoff, Reply, Send, ShieldCheck, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -89,7 +90,8 @@ function BrandAutopilot({ zone }: { zone: string }) {
     setPlan(null);
     toast(`${r.data.queued} brand follow-up${r.data.queued === 1 ? "" : "s"} on autopilot${r.data.rejected.length ? ` · ${r.data.rejected.length} changed meanwhile and stayed out` : ""}`, "success", { label: "Undo", run: () => void auto.cancel({ batch: r.data.batch }).then((x) => toast(x.ok ? "Undone — nothing will be sent" : x.message, x.ok ? "success" : "error")) });
   };
-  const held = pool.held.reduce((m, h) => m.set(h.why, (m.get(h.why) || 0) + 1), new Map<string, number>());
+  // "No template" gets its own card (who, which follow-up, write it or follow up yourself) once brand templates exist.
+  const held = pool.held.filter((h) => h.why !== "no-template" || !templates).reduce((m, h) => m.set(h.why, (m.get(h.why) || 0) + 1), new Map<string, number>());
   const HELD: Record<string, string> = { "no-template": "no brand template for that follow-up", unsaved: "not saved as a person", "new-thread": "need a new thread", mailbox: "mailbox can't send", "no-thread": "no email thread", "other-channel": "on another channel", bounced: "email bounced", paused: "a no-follow-up day", "past-4": "past the 4th follow-up", "no-answer": "no template answers their last question" };
 
   return <section className={`bd-auto${ap.brands ? " on" : ""}`} aria-label="Autopilot for brands">
@@ -100,6 +102,7 @@ function BrandAutopilot({ zone }: { zone: string }) {
     </header>
     {!ap.brands ? <p className="bd-off">Off — nothing is ever sent to a brand by itself. Turn it on, then you pick how many to send and see who, which words and when before anything is queued.</p> : <>
       {!templates && <p className="bd-warn"><Layers size={14} aria-hidden="true" /> No brand templates yet — brands never get your influencer words. <Link to="/app/settings#follow-templates-brands">Write brand templates <ArrowRight size={13} /></Link></p>}
+      {templates > 0 && <NoTemplateCard held={pool.held} kind="brand" />}
       <div className="bd-auto-row">
         <div className="bd-auto-num"><b>{pool.ready.length}</b><span>ready to send</span></div>
         <div className="bd-auto-why">{pool.byHand.length > 0 && <span>{pool.byHand.length} answered — yours to write</span>}{[...held.entries()].map(([k, v]) => <span key={k}>{v} {HELD[k] || k}</span>)}{templates > 0 && <Link to="/app/settings#follow-templates-brands"><Layers size={12} aria-hidden="true" /> {templates} brand template{templates === 1 ? "" : "s"}</Link>}</div>

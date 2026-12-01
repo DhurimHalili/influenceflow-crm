@@ -1,0 +1,94 @@
+// Run: node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/peopleFinder.power.test.ts
+import { emailGuesses, foldName, isExec, parsePasted, powerOf, rankPeople, regionOf, shortlist, splitName } from "./peopleFinder.ts";
+
+let fail = 0;
+const eq = (name: string, got: unknown, want: unknown) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) fail++;
+  console.log(ok ? "ok  " : "FAIL", name, ok ? "" : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+};
+const p = (t: string) => powerOf(t).power;
+
+eq("CMO holds the budget", p("Chief Marketing Officer"), "budget");
+eq("Head of Influencer Marketing", p("Head of Influencer Marketing"), "budget");
+eq("Director of Brand Partnerships", p("Director, Brand Partnerships"), "budget");
+eq("VP Marketing", p("VP Marketing EMEA"), "budget");
+eq("Co-founder", p("Co-Founder & CEO"), "budget");
+eq("Influencer Marketing Manager decides", p("Influencer Marketing Manager"), "decides");
+eq("Partnerships Lead decides", p("Creator Partnerships Lead"), "decides");
+eq("Marketing Manager decides", p("Marketing Manager"), "decides");
+eq("specialist runs it", p("Influencer Marketing Specialist"), "hands_on");
+eq("social media executive runs it", p("Social Media Executive"), "hands_on");
+eq("assistant passes you on", p("Executive Assistant to the CMO"), "routes");
+eq("marketing coordinator passes you on", p("Marketing Coordinator"), "routes");
+eq("intern passes you on", p("Influencer Marketing Intern"), "routes");
+eq("associate director is not an assistant", p("Associate Director, Brand Marketing"), "budget");
+eq("software engineer is outside", p("Senior Software Engineer"), "other");
+eq("HR director is outside", p("Director of Human Resources"), "other");
+eq("empty title", p(""), "other");
+
+eq("split simple", splitName("Jane Doe"), { first: "Jane", middle: [], last: "Doe" });
+eq("split middle", splitName("Jane Marie Doe"), { first: "Jane", middle: ["Marie"], last: "Doe" });
+eq("split particles", splitName("Jan Pieter van der Berg"), { first: "Jan", middle: ["Pieter"], last: "van der Berg" });
+eq("split drops titles", splitName("Dr. Anna Schmidt, PhD"), { first: "Anna", middle: [], last: "Schmidt" });
+eq("fold accents", foldName("José Müller-Øster"), "jose muller-oster");
+
+const g = emailGuesses({ first: "Jane", middle: ["Marie"], last: "Doe" }, "logitech.com", "{first}.{last}");
+eq("pattern first", g[0], "jane.doe@logitech.com");
+eq("middle name tried with the pattern", g.includes("jane.mariedoe@logitech.com"), true);
+eq("common patterns after", g.includes("jdoe@logitech.com"), true);
+const h = emailGuesses({ first: "Jan", last: "van der Berg" }, "example.nl", "{first}.{last}");
+eq("particle surname glued", h[0], "jan.vanderberg@example.nl");
+eq("particle surname without particles", h.includes("jan.berg@example.nl"), true);
+const k = emailGuesses({ first: "Ana", last: "García-López" }, "brand.es", "{f}{last}");
+eq("double surname, pattern f+last", k[0], "agarcialopez@brand.es");
+eq("double surname hyphen kept", k.includes("agarcia-lopez@brand.es"), true);
+eq("no domain → nothing", emailGuesses({ first: "A", last: "B" }, "", ""), []);
+eq("max 8", emailGuesses({ first: "Jane", middle: ["Ann", "Lee"], last: "Smith-Jones" }, "x.com", "{first}.{last}").length <= 8, true);
+
+eq("NAM is regional", regionOf("NAM Influencer Marketing Lead"), "North America");
+eq("EMEA head is regional", regionOf("Head of Marketing, EMEA"), "EMEA");
+eq("DACH", regionOf("Influencer Marketing Manager DACH"), "DACH");
+eq("global is not regional", regionOf("Global Head of Influencer Marketing"), "");
+eq("plain title not regional", regionOf("Head of Brand Partnerships"), "");
+eq("CEO is an exec", isExec("Co-Founder & CEO"), true);
+eq("CMO is not the company exec", isExec("Chief Marketing Officer"), false);
+
+const team = rankPeople([
+  { title: "CEO" }, { title: "Head of Influencer Marketing" }, { title: "NAM Influencer Marketing Lead" }, { title: "Marketing Coordinator" }, { title: "Influencer Marketing Manager" }, { title: "Software Engineer" },
+], ["Influencer marketing", "Marketing", "Founder"]);
+const big = shortlist(team, 5000);
+eq("big company: marketing head first, CEO after", big.top.map((p) => p.title), ["Head of Influencer Marketing", "Influencer Marketing Manager", "CEO"]);
+eq("big company: regional lead is a backup", big.regional.map((p) => p.title), ["NAM Influencer Marketing Lead"]);
+const small = shortlist(team, 12);
+eq("small company: the CEO first", small.top[0].title, "CEO");
+eq("assistants and engineers never shortlisted", [...big.top, ...big.regional].some((p) => /Coordinator|Engineer/.test(p.title)), false);
+
+const li = `Jane Doe
+Jane Doe
+· 2nd
+Head of Influencer Marketing at Logitech
+Lausanne, Vaud, Switzerland
+Connect
+Mark Lee
+3rd+
+NAM Creator Partnerships Lead
+San Francisco Bay Area
+Message
+12 mutual connections
+Ann-Marie O'Neil
+Marketing Coordinator at Logitech
+Follow`;
+eq("LinkedIn paste", parsePasted(li, "Logitech"), [
+  { name: "Jane Doe", title: "Head of Influencer Marketing", location: "Lausanne, Vaud, Switzerland" },
+  { name: "Mark Lee", title: "NAM Creator Partnerships Lead", location: "San Francisco Bay Area" },
+  { name: "Ann-Marie O'Neil", title: "Marketing Coordinator", location: "" },
+]);
+const ap = "Jane Doe\tHead of Influencer Marketing\tLogitech\tLausanne, Switzerland\nKai\tMüller\tVP Marketing\tLogitech\tBerlin, Germany";
+eq("Apollo / table paste", parsePasted(ap, "Logitech"), [
+  { name: "Jane Doe", title: "Head of Influencer Marketing", location: "Lausanne, Switzerland" },
+  { name: "Kai Müller", title: "VP Marketing", location: "Berlin, Germany" },
+]);
+eq("junk only → nothing", parsePasted("Connect\nMessage\n· 2nd\n500+ connections"), []);
+
+if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all people-power tests pass");

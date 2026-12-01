@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, CircleAlert, Cloud, Crosshair, ExternalLink, Eye, EyeOff, KeyRound, Layers, LockKeyhole, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, Waypoints, Youtube, Zap } from "lucide-react";
+import { AlertTriangle, Check, CircleAlert, Cloud, Crosshair, ExternalLink, Eye, EyeOff, Globe, KeyRound, Layers, LockKeyhole, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, Waypoints, Youtube, Zap } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -24,7 +24,8 @@ const INFO: Record<Service, Info> = {
   openrouter: { name: "OpenRouter", icon: Waypoints, gives: "Backup reader · reads PDFs", free: "Free models available", keyUrl: "https://openrouter.ai/settings/keys", where: <>OpenRouter → Settings → <b>Keys</b> → Create</>, placeholder: "sk-or-…" },
   apollo: { name: "Apollo", icon: Rocket, gives: "Everyone at a brand by the job titles you rank · their LinkedIn and work email", free: "Free plan: searching costs nothing; 1 credit per email you unlock", keyUrl: "https://app.apollo.io/#/settings/integrations/api_keys", where: <>Apollo (signed up with your work email) → Settings → Integrations → API → <b>Create new key</b> with <b>Set as master key</b> on</>, placeholder: "Paste your API key" },
   clay: { name: "Clay", icon: Layers, gives: "Company facts and the people at a brand, by job title", free: "Free: 100 results every 30 days", keyUrl: "https://app.clay.com/workspaces/~/api-and-cli?tab=api-keys", where: <>Clay → API and CLI → API keys → <b>Add API key</b></>, placeholder: "clay_scoped_…" },
-  hunter: { name: "Hunter", icon: Crosshair, gives: "Work emails of the people who decide · company facts", free: "Free: 50 credits a month", keyUrl: "https://hunter.io/api-keys", where: <>Hunter → <b>API</b> → copy your key</>, placeholder: "Paste your API key" },
+  hunter: { name: "Hunter", icon: Crosshair, gives: "Work emails of the people who decide · checks likely addresses (first.last@…)", free: "Free: 50 credits a month", keyUrl: "https://hunter.io/api-keys", where: <>Hunter → <b>API</b> → copy your key</>, placeholder: "Paste your API key" },
+  brave: { name: "Brave Search", icon: Globe, gives: "Public LinkedIn profiles of the people at a brand, by your titles — exact names and titles, even with no email", free: "Free: $5 of searches every month (≈ 1,000)", keyUrl: "https://api-dashboard.search.brave.com/app/keys", where: <>Brave Search API → choose the <b>Search</b> plan (free monthly credit) → <b>API Keys</b> → Add</>, placeholder: "Paste your API key" },
 };
 
 /** "just now", "12 min ago", "3 h ago", else the date. */
@@ -61,9 +62,9 @@ export function ApiKeysSettings() {
             <Group title="AI reading" note="Any one is enough — Gemini is free. Add more and the CRM moves to the next when one is busy. Without any: rules still read prices, but media kits and unclear replies wait.">
               <div className="lk-grid">{(["gemini", "groq", "cloudflare", "openrouter"] as Service[]).map((s) => <ServiceCard key={s} row={row(s)!} owner={status.owner} onChanged={reload} backup={s !== "gemini"} />)}</div>
             </Group>
-            <Group title="Finding people" note="Apollo finds everyone at a brand by the titles you rank (Settings → Finding people) and unlocks their email; Hunter steps in when Apollo has no email; Clay is an optional extra. Without any: LinkedIn pages still come from brands' own sites.">
+            <Group title="Finding people" note="Apollo finds everyone at a brand by the titles you rank (Settings → Finding people) and unlocks their email; Hunter steps in when Apollo has no email and checks likely addresses; Brave Search finds public LinkedIn profiles (Gemini's Google Search does it when there's no Brave key). With no keys at all: paste the people you copy from LinkedIn or Apollo on a brand — they're ranked the same way.">
               <ServiceCard row={row("apollo")!} owner={status.owner} onChanged={reload} wide />
-              <div className="lk-grid">{(["hunter", "clay"] as Service[]).map((s) => <ServiceCard key={s} row={row(s)!} owner={status.owner} onChanged={reload} backup={s === "clay"} />)}</div>
+              <div className="lk-grid">{(["hunter", "brave", "clay"] as Service[]).filter((s) => row(s)).map((s) => <ServiceCard key={s} row={row(s)!} owner={status.owner} onChanged={reload} backup={s === "clay"} />)}</div>
             </Group>
           </>}
   </div></section>;

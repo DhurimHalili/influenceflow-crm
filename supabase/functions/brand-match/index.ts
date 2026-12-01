@@ -1,3 +1,4 @@
+import { spendReport, useSpendStore } from "../_shared/aiSpend.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { channelIdOf, flushYoutubeMeter, uploadsPage, useYoutubeMeter, videoDetails, youtubeBackgroundOk, youtubeConfigured, youtubeUsage, YouTubeQuota, type FullVideo } from "../_shared/youtube.ts";
@@ -8,13 +9,15 @@ import { marketsOf, parseHtml, parseShopify, parseShopifyCollections, parseWoo, 
 import { clefStatus, decide, useClefBudget, type ClefQuestion } from "../_shared/clef.ts";
 import { listenConfigured, listenLeft, listenTo, useListenBudget } from "../_shared/listen.ts";
 import { fetchTranscript, txConfigured, txLeft, txProviders } from "../_shared/transcriptApis.ts";
-import { askBrand, brandAskConfigured, searchSite, useBrandAskBudget } from "../_shared/brandAsk.ts";
+import { askBrand, askFamily, brandAskConfigured, searchSite, useBrandAskBudget } from "../_shared/brandAsk.ts";
 import { asMember, cred, forgetRing, ringFor, runInRing, scoped, type Ring } from "../_shared/keyring.ts";
 import { companyCountry, duckSite, officialSite } from "../_shared/officialSite.ts";
-import { clayCompany, clayPeople, hunterCompany, hunterEmail, hunterPeople, mergePeople, siteLinkedin, wikidataFacts, wikidataLinkedin, type CompanyFacts, type People, type Person } from "../_shared/companyInfo.ts";
+import { clayCompany, clayPeople, hunterCompany, hunterEmail, hunterPeople, hunterVerify, mergePeople, siteLinkedin, wikidataFacts, wikidataLinkedin, type CompanyFacts, type People, type Person } from "../_shared/companyInfo.ts";
 import { withSite, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
 import { apolloCompany, apolloPeople, apolloUnlock, type FoundPerson } from "../_shared/apollo.ts";
-import { readFinder, seniorityOf } from "../../../web/src/lib/peopleFinder.ts";
+import { emailGuesses, powerOf, readFinder, seniorityOf, splitName, foldName } from "../../../web/src/lib/peopleFinder.ts";
+import { bravePeople, geminiPeople, profileUrl } from "../_shared/webPeople.ts";
+import { rankTitles, useKeyStore } from "../_shared/ai.ts";
 import { checkKey, cleanAccount, cleanKey, hintOf, keyFor, openKey, sealKey, SERVICE_NAME, SERVICES, SLOTS, vaultKey, type KeyChoice, type Lookup, type Service } from "../_shared/memberKeys.ts";
 
 // Brand ⇄ creator matching and "who works with whom" (see the migration
@@ -1381,6 +1384,8 @@ async function lookupStatus(admin: SupabaseClient, userId: string) {
   return {
     hunter: { configured: !!h, own: !!h?.own, left: hs?.left ?? 0 }, clay: { configured: !!c, own: !!c?.own, left: cs?.left ?? 0 },
     apollo: { configured: !!a, own: !!a?.own, used: aps?.used ?? 0, paused: !!aps && aps.paused > Date.now() },
+    // The open-web people search: Brave (exact LinkedIn results) or Gemini's Google Search. Read inside the member's key ring.
+    web: { brave: !!cred("BRAVE_API_KEY"), gemini: !!(cred("GEMINI_API_KEYS") || cred("GEMINI_API_KEY")) },
   };
 }
 
@@ -1394,6 +1399,8 @@ Deno.serve(async (req) => {
   useClefBudget(admin);
   useListenBudget(admin);
   useBrandAskBudget(admin);
+  useSpendStore(admin);
+  useKeyStore(admin);
   useYoutubeMeter(admin);
   let input: Record<string, unknown> = {};
   try { input = await req.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
@@ -1561,6 +1568,26 @@ Deno.serve(async (req) => {
   // ---- Your own Clay / Hunter keys ----------------------------------------------------------------
   // The key is checked with the service (free call) BEFORE anything is stored; only then sealed and saved.
   // Nothing about a key ever comes back except its last 4 characters, the account label and credits.
+  // ---- Same company? (Brands → "Part of another brand?"): one Google search through Gemini ------------------------
+  if (input.action === "brand_family") {
+    const a = typeof input.parent === "string" && UUID.test(input.parent) ? input.parent : "";
+    const c = typeof input.child === "string" && UUID.test(input.child) ? input.child : "";
+    if (!a || !c || a === c) return json({ error: "Which two brands? Nothing was checked." }, 400);
+    const { data: two } = await admin.from("brands").select("id, name, domain").eq("user_id", userId).in("id", [a, c]);
+    const parent = (two || []).find((x: { id: string }) => x.id === a), child = (two || []).find((x: { id: string }) => x.id === c);
+    if (!parent || !child) return json({ error: "One of those brands isn't in your CRM any more." }, 404);
+    if (!brandAskConfigured()) return json({ error: "Add a Gemini key in Settings → Your API keys to check this with a Google search.", setup: true }, 400);
+    const v = await askFamily({ name: String(parent.name || ""), domain: normalizeDomain(String(parent.domain || "")) }, { name: String(child.name || ""), domain: normalizeDomain(String(child.domain || "")) }).catch(() => null);
+    if (!v) return json({ error: "Gemini couldn't check it right now (busy, out of quota or today's AI budget) — try again later." }, 502);
+    return json({ ok: true, verdict: v });
+  }
+
+  // ---- AI spending (Settings): what Gemini cost this month by task, the cap and today's ceiling ----------------
+  if (input.action === "ai_spend") {
+    const { data: me } = await admin.from("profiles").select("preferences").eq("id", userId).maybeSingle();
+    return json({ ok: true, ...(await spendReport((me?.preferences as { ai_spend?: unknown } | null)?.ai_spend)) });
+  }
+
   if (input.action === "keys_status") {
     const { data: rows } = await admin.from("member_keys").select("service, slot, hint, label, status, checked_at, updated_at").eq("user_id", userId).order("slot", { ascending: true });
     const { data: me } = await admin.from("profiles").select("role, access").eq("id", userId).maybeSingle();
@@ -1570,7 +1597,7 @@ Deno.serve(async (req) => {
     const ws: Record<Service, boolean> = {
       youtube: !!(Deno.env.get("YOUTUBE_API_KEYS") || Deno.env.get("YOUTUBE_API_KEY")), gemini: !!(Deno.env.get("GEMINI_API_KEYS") || Deno.env.get("GEMINI_API_KEY")),
       groq: !!(Deno.env.get("GROQ_API_KEYS") || Deno.env.get("GROQ_API_KEY")), cloudflare: !!(Deno.env.get("CLOUDFLARE_ACCOUNT_ID") && (Deno.env.get("CLOUDFLARE_AI_TOKENS") || Deno.env.get("CLOUDFLARE_AI_TOKEN"))),
-      openrouter: !!(Deno.env.get("OPENROUTER_API_KEYS") || Deno.env.get("OPENROUTER_API_KEY")), apollo: !!Deno.env.get("APOLLO_API_KEY"), hunter: !!Deno.env.get("HUNTER_API_KEY"), clay: !!Deno.env.get("CLAY_API_KEY"),
+      openrouter: !!(Deno.env.get("OPENROUTER_API_KEYS") || Deno.env.get("OPENROUTER_API_KEY")), apollo: !!Deno.env.get("APOLLO_API_KEY"), hunter: !!Deno.env.get("HUNTER_API_KEY"), clay: !!Deno.env.get("CLAY_API_KEY"), brave: !!Deno.env.get("BRAVE_API_KEY"),
     };
     // A workspace key the service refused / ran dry: shown on its card so the owner pastes their own instead.
     const { data: wsRows } = owner ? await admin.from("ai_budget").select("route, paused_until, note").in("route", ["apollo", "hunter", "clay"]).gte("day", new Date(Date.now() - 31 * DAY).toISOString().slice(0, 10)) : { data: [] };
@@ -1731,9 +1758,11 @@ Deno.serve(async (req) => {
   // people_list: what's on file for one brand (read when its profile opens). people_mark: the contact you made
   //   from a person. people_unlock: full name, LinkedIn profile and work email — Apollo (1 credit), then
   //   Hunter's Email Finder (1 credit) when Apollo has no email.
-  if (input.action === "people_search" || input.action === "people_list" || input.action === "people_mark" || input.action === "people_unlock") {
-    const COLS = "id, brand_id, source, ext_id, first_name, last_name, last_hint, title, seniority, has_email, email, email_status, linkedin_url, contact_id, found_at, unlocked_at, unlock_via";
-    type Row = FoundPerson & { id: string; brand_id: string; source: "apollo" | "hunter" | "clay"; contact_id: string | null; found_at: string; unlocked_at: string | null; unlock_via: string };
+  if (input.action === "people_search" || input.action === "people_list" || input.action === "people_mark" || input.action === "people_unlock" || input.action === "people_paste") {
+    const COLS = "id, brand_id, source, ext_id, first_name, middle_name, last_name, last_hint, title, seniority, has_email, email, email_status, linkedin_url, location, power, power_why, found_via, evidence, guesses, contact_id, found_at, unlocked_at, unlock_via";
+    type Extra = { middle_name?: string; location?: string; power?: string; power_why?: string; found_via?: string; evidence?: string };
+    type Guess = { email: string; status: string; at: string };
+    type Row = FoundPerson & Extra & { id: string; brand_id: string; source: "apollo" | "hunter" | "clay" | "web"; guesses: Guess[]; contact_id: string | null; found_at: string; unlocked_at: string | null; unlock_via: string };
     const listOf = async (brandId: string) => {
       const { data, error } = await admin.from("brand_people").select(COLS).eq("user_id", userId).eq("brand_id", brandId).order("found_at", { ascending: false }).limit(600);
       if (error) throw new Error("people");
@@ -1783,8 +1812,32 @@ Deno.serve(async (req) => {
         else if (r.why !== "none") { await keyStop(admin, hk, "hunter", r.why); notes.push(`Hunter: ${said(r.why)}`); }
         else notes.push("Hunter: no email found");
       }
+      // Still no email: the brand's own address pattern (from Hunter's domain search), every spelling of the name —
+      // middle names, double / particle surnames — checked one by one with Hunter's Email Verifier (≤ 3 checks).
+      // A "valid" answer is a real inbox; a catch-all server takes anything, so that guess is kept but flagged.
+      if (!next.email && hk && (next.last_name || r0.last_name)) {
+        const st = await hunterState(admin, hk);
+        if (st.left > 0) {
+          const { data: ir } = await admin.from("brand_intel").select("intel").eq("brand_id", r0.brand_id).eq("user_id", userId).maybeSingle();
+          const pattern = String(((ir?.intel as { email_pattern?: { pattern?: string } } | null)?.email_pattern?.pattern) || "");
+          const tried: Guess[] = Array.isArray(r0.guesses) ? [...r0.guesses] : [];
+          const done = new Set(tried.map((g) => g.email));
+          const list = emailGuesses({ first: next.first_name || r0.first_name, middle: String(r0.middle_name || "").split(/\s+/).filter(Boolean), last: next.last_name || r0.last_name }, domain, pattern).filter((g) => !done.has(g));
+          let checks = 0;
+          for (const g of list) {
+            if (checks >= Math.min(3, st.left)) break;
+            const v = await hunterVerify(g, domain, undefined, hk.key);
+            if (!v.ok) { if (v.why !== "none") { await keyStop(admin, hk, "hunter", v.why); notes.push(`Hunter: ${said(v.why)}`); } break; }
+            checks++;
+            await hunterUse(admin, hk);
+            tried.push({ email: g, status: v.value.status, at: new Date().toISOString() });
+            if (v.value.status === "valid" || v.value.status === "accept_all") { next.email = g; next.email_status = v.value.status === "valid" ? "verified" : "accept_all"; via = "guess"; break; }
+          }
+          if (checks) { next.guesses = tried.slice(-12); if (!next.email) notes.push(`${checks} likely address${checks === 1 ? "" : "es"} checked — none is a real inbox`); }
+        }
+      }
       if (!Object.keys(next).length) return json({ error: notes.length ? `Nothing unlocked — ${notes.join("; ")}.` : "Nothing unlocked — no lookups left right now.", notes }, 502);
-      const { data: saved, error } = await admin.from("brand_people").update({ ...next, unlocked_at: new Date().toISOString(), unlock_via: via || (next.linkedin_url || next.last_name ? "apollo" : "search") }).eq("id", r0.id).eq("user_id", userId).select(COLS).maybeSingle();
+      const { data: saved, error } = await admin.from("brand_people").update({ ...next, ...(next.email ? { has_email: true } : {}), unlocked_at: new Date().toISOString(), unlock_via: via || (next.linkedin_url || next.last_name ? "apollo" : "search") }).eq("id", r0.id).eq("user_id", userId).select(COLS).maybeSingle();
       if (error || !saved) return json({ error: "Found it, but couldn't save it — try again." }, 500);
       return json({ ok: true, person: saved, notes, apollo: ak ? { used: a.used + (via === "apollo" || next.last_name ? 1 : 0) } : undefined });
     }
@@ -1810,6 +1863,46 @@ Deno.serve(async (req) => {
       return json({ ok: true, people: rows });
     }
 
+    // people_paste: people you copied from LinkedIn / Apollo (the app parsed them) — works with no keys at all.
+    // Saved like any other find (source "web", via "paste"), ranked by who holds the budget (rules, then the AI
+    // on the titles only when there's an AI key). Nobody already on file is added twice.
+    if (input.action === "people_paste") {
+      const raw = Array.isArray(input.people) ? (input.people as unknown[]).slice(0, 400) : [];
+      const clean = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u001f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+      const people = raw.map((x) => x as Record<string, unknown>).map((x) => ({ name: clean(x.name, 80), title: clean(x.title, 160), location: clean(x.location, 120) }))
+        .filter((x) => /^[\p{L}][\p{L}'’ .-]{2,79}$/u.test(x.name) && x.name.split(" ").length >= 2);
+      if (!people.length) return json({ error: "No names found in what you pasted — copy the people list from LinkedIn (company → People) or Apollo's results." }, 400);
+      const before = await listOf(id).catch(() => [] as Row[]);
+      const byName = new Map(before.map((r) => [foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " "), r]));
+      const now = new Date().toISOString();
+      const company = String((b as BrandRow).name || "");
+      type New = { first_name: string; middle_name: string; last_name: string; title: string; location: string; power: string; power_why: string };
+      const fresh: New[] = [];
+      const touch: { id: string; title?: string; location?: string }[] = [];
+      for (const p of people) {
+        const nm = splitName(p.name);
+        const had = byName.get(foldName(`${nm.first} ${nm.last}`).replace(/\s+/g, " "));
+        if (had) { if ((!had.title && p.title) || (!had.location && p.location)) touch.push({ id: had.id, ...(!had.title && p.title ? { title: p.title } : {}), ...(!had.location && p.location ? { location: p.location } : {}) }); continue; }
+        if (fresh.some((f) => foldName(`${f.first_name} ${f.last_name}`) === foldName(`${nm.first} ${nm.last}`))) continue;
+        const r = powerOf(p.title);
+        fresh.push({ first_name: nm.first.slice(0, 80), middle_name: nm.middle.join(" ").slice(0, 80), last_name: nm.last.slice(0, 80), title: p.title, location: p.location, power: r.power, power_why: r.why });
+      }
+      const read = fresh.length ? await rankTitles({ company, wanted: readFinder((await admin.from("profiles").select("preferences").eq("id", userId).maybeSingle()).data?.preferences?.people_finder).titles, people: fresh.map((p, i) => ({ i, title: p.title })) }).catch(() => null) : null;
+      for (const x of read || []) { const p = fresh[x.i]; if (!p || p.power === "routes" || (p.power === "budget" && seniorityOf(p.title) >= 5)) continue; p.power = x.power; p.power_why = (x.why || p.power_why).slice(0, 160); }
+      const rows = fresh.map((p) => ({
+        user_id: userId, brand_id: id, source: "web", ext_id: `paste|${foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, "-")}`.slice(0, 200),
+        first_name: p.first_name, middle_name: p.middle_name, last_name: p.last_name, last_hint: "", title: p.title, seniority: seniorityOf(p.title), has_email: false, email: "", email_status: "",
+        linkedin_url: "", location: p.location, power: p.power, power_why: p.power_why, found_via: "paste", evidence: "Pasted by you", guesses: [], found_at: now, unlocked_at: null, unlock_via: "",
+      }));
+      for (let i = 0; i < rows.length; i += 200) {
+        const { error } = await admin.from("brand_people").upsert(rows.slice(i, i + 200), { onConflict: "user_id,brand_id,source,ext_id", ignoreDuplicates: true });
+        if (error) return json({ error: "Couldn't save them — try again." }, 500);
+      }
+      for (const t of touch.slice(0, 200)) await admin.from("brand_people").update({ ...(t.title ? { title: t.title, seniority: seniorityOf(t.title), power: powerOf(t.title).power, power_why: powerOf(t.title).why } : {}), ...(t.location ? { location: t.location } : {}) }).eq("id", t.id).eq("user_id", userId);
+      const list = await listOf(id).catch(() => null);
+      return json({ ok: true, people: list || [], added: rows.length, updated: touch.length, skipped: people.length - rows.length - touch.length, ai: !!read });
+    }
+
     // people_search
     if (!domain) return json({ error: "Add their website first — people are found by the company's website, never by name." }, 400);
     const tries = `finder@${userId}`;
@@ -1823,9 +1916,10 @@ Deno.serve(async (req) => {
     const [ak, hk, ck] = await Promise.all([keyFor(admin, userId, "apollo", memo), keyFor(admin, userId, "hunter", memo), keyFor(admin, userId, "clay", memo)]);
     if (!ak && !hk && !ck) return json({ error: "Connect Apollo in Settings → Your API keys — searching is free with it.", setup: true }, 400);
     const notes: string[] = [];
-    let found: (FoundPerson & { source: "apollo" | "hunter" | "clay" })[] = [];
+    let found: (FoundPerson & Extra & { source: "apollo" | "hunter" | "clay" | "web" })[] = [];
+    let pattern = "";
     let total = 0;
-    let source: "apollo" | "hunter+clay" | "" = "";
+    let source: "apollo" | "hunter+clay" | "web" | "" = "";
     let apolloOk = false;
     if (ak) {
       const st = await apolloState(admin, ak);
@@ -1843,7 +1937,7 @@ Deno.serve(async (req) => {
       const people: Person[][] = [[], []];
       if (hk && h.left > 0) {
         const r = await hunterPeople(domain, undefined, hk.key);
-        if (r.ok) { await hunterUse(admin, hk); people[0] = r.value.list; total = Math.max(total, r.value.total); }
+        if (r.ok) { await hunterUse(admin, hk); people[0] = r.value.list; total = Math.max(total, r.value.total); pattern = r.value.pattern; }
         else if (r.why !== "none") { await keyStop(admin, hk, "hunter", r.why); if (r.why === "error") await hunterUse(admin, hk); notes.push(`Hunter: ${said(r.why)}`); }
         else await hunterUse(admin, hk);
       }
@@ -1860,7 +1954,48 @@ Deno.serve(async (req) => {
         has_email: !!p.email, email: p.email, email_status: p.email ? (p.confidence >= 90 ? "verified" : "likely") : "", linkedin_url: p.linkedin,
       })).filter((p) => p.ext_id.trim());
     }
+    // The open web: public LinkedIn profiles at this company with your titles (Brave, else Gemini + Google Search) —
+    // the people Apollo's free plan and Hunter can't list, shown even with no email so you can find it yourself.
+    const company = String((b as BrandRow).name || "");
+    let webRan = false;
+    if (input.web !== false && (!apolloOk || found.length < 8)) {
+      const brave = cred("BRAVE_API_KEY") ? await bravePeople(company, domain, asked.titles).catch(() => null) : null;
+      if (brave && !brave.ok && brave.why !== "none") notes.push(`Brave: ${brave.why === "quota" ? "this month's free searches are used up" : brave.why === "bad_key" ? "the key was refused" : "it didn't answer"}`);
+      let web = brave?.ok ? brave : null;
+      if (!web) {
+        const g = await geminiPeople(company, domain, asked.titles).catch(() => null);
+        if (g?.ok) web = g;
+        else if (g && g.why === "budget") notes.push("Web search: today's AI budget is used up");
+        if (g) webRan = webRan || g.ok || g.why === "none";
+      }
+      if (brave?.ok || brave?.why === "none") webRan = true;
+      if (web?.ok) {
+        webRan = true;
+        for (const w of web.list) {
+          const nm = splitName(w.name);
+          const same = found.find((f) => (w.linkedin && f.linkedin_url && profileUrl(f.linkedin_url) === w.linkedin) || (foldName(f.first_name) === foldName(nm.first) && !!f.last_name && foldName(f.last_name) === foldName(nm.last)));
+          if (same) { if (!same.linkedin_url && w.linkedin) same.linkedin_url = w.linkedin; if (!same.location && w.location) same.location = w.location; if (!same.title && w.title) same.title = w.title; continue; }
+          found.push({ source: "web", ext_id: (w.linkedin || `${foldName(w.name)}|${domain}`).toLowerCase().slice(0, 200), first_name: nm.first.slice(0, 80), middle_name: nm.middle.join(" ").slice(0, 80), last_name: nm.last.slice(0, 80), last_hint: "", title: w.title.slice(0, 160), seniority: seniorityOf(w.title), has_email: false, email: "", email_status: "", linkedin_url: w.linkedin, location: w.location.slice(0, 120), found_via: w.via, evidence: w.evidence.slice(0, 300) });
+        }
+        total = Math.max(total, found.length);
+      }
+      if (webRan && !source) source = "web";
+    }
     if (!source) return json({ error: `No search ran — ${notes.join("; ") || "no lookups left right now"}.`, notes }, 502);
+    // Who holds the budget: rules on every title, then the AI's read of the titles (never names). An assistant
+    // never becomes a decision maker, and a VP / C-suite never drops below "holds the budget".
+    for (const p of found) { const r = powerOf(p.title); p.power = r.power; p.power_why = r.why; if (!p.found_via) p.found_via = p.source === "web" ? "" : p.source; }
+    const read = await rankTitles({ company, wanted: asked.titles, people: found.map((p, i) => ({ i, title: p.title })) }).catch(() => null);
+    for (const x of read || []) {
+      const p = found[x.i];
+      if (!p || p.power === "routes" || (p.power === "budget" && p.seniority >= 5)) continue;
+      p.power = x.power; p.power_why = x.why || p.power_why;
+    }
+    // The company's email pattern is kept with its research, for "Get email" guesses later.
+    if (pattern) {
+      const { data: ir } = await admin.from("brand_intel").select("intel").eq("brand_id", id).eq("user_id", userId).maybeSingle();
+      if (ir?.intel && typeof ir.intel === "object") await admin.from("brand_intel").update({ intel: { ...(ir.intel as Record<string, unknown>), email_pattern: { pattern, at: new Date().toISOString() } } }).eq("brand_id", id).eq("user_id", userId);
+    }
     // Save: what a search can't know (an unlocked name / email / LinkedIn, the contact you made) is never overwritten.
     const before = await listOf(id).catch(() => [] as Row[]);
     const key = (r: { source: string; ext_id: string }) => `${r.source}|${r.ext_id}`;
@@ -1868,8 +2003,17 @@ Deno.serve(async (req) => {
     const now = new Date().toISOString();
     const rows = found.map((p) => {
       const old = had.get(key(p));
-      const kept = old?.unlocked_at ? { first_name: old.first_name, last_name: old.last_name, last_hint: old.last_hint, email: old.email, email_status: old.email_status, linkedin_url: old.linkedin_url, unlocked_at: old.unlocked_at, unlock_via: old.unlock_via } : {};
-      return { user_id: userId, brand_id: id, ...p, ...kept, found_at: now, ...(p.email && !old?.unlocked_at ? { unlocked_at: now, unlock_via: p.source } : {}) };
+      const keep = !!old?.unlocked_at;
+      // Every row carries exactly the same columns (a batch mixing key sets is refused or nulls the missing ones).
+      return {
+        user_id: userId, brand_id: id, source: p.source, ext_id: p.ext_id,
+        first_name: keep ? old!.first_name : p.first_name, middle_name: p.middle_name || old?.middle_name || "", last_name: keep ? old!.last_name : p.last_name, last_hint: keep ? old!.last_hint : p.last_hint,
+        title: p.title, seniority: p.seniority, has_email: keep ? old!.has_email || !!old!.email : p.has_email,
+        email: keep ? old!.email : p.email, email_status: keep ? old!.email_status : p.email_status, linkedin_url: keep && old!.linkedin_url ? old!.linkedin_url : p.linkedin_url,
+        location: p.location || old?.location || "", power: p.power || "", power_why: (p.power_why || "").slice(0, 160), found_via: p.found_via || "", evidence: p.evidence || old?.evidence || "",
+        guesses: old?.guesses || [], found_at: now,
+        unlocked_at: keep ? old!.unlocked_at : p.email ? now : null, unlock_via: keep ? old!.unlock_via : p.email ? p.source === "web" ? "search" : p.source : "",
+      };
     });
     for (let i = 0; i < rows.length; i += 200) {
       const { error } = await admin.from("brand_people").upsert(rows.slice(i, i + 200), { onConflict: "user_id,brand_id,source,ext_id" });
@@ -1877,7 +2021,7 @@ Deno.serve(async (req) => {
     }
     // People the new search no longer returns go, unless you added them or unlocked them.
     const now_ = new Set(rows.map(key));
-    const sources = source === "apollo" ? ["apollo"] : ["hunter", "clay"];
+    const sources = [...(source === "apollo" ? ["apollo"] : source === "hunter+clay" ? ["hunter", "clay"] : []), ...(webRan ? ["web"] : [])];
     const stale = before.filter((r) => sources.includes(r.source) && !now_.has(key(r)) && !r.contact_id && !r.unlocked_at).map((r) => r.id);
     for (let i = 0; i < stale.length; i += 200) await admin.from("brand_people").delete().eq("user_id", userId).in("id", stale.slice(i, i + 200));
     const list = await listOf(id).catch(() => null);

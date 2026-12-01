@@ -15,13 +15,16 @@
 
 import { cleanName, normalizeDomain, type DealKind } from "./sponsors.ts";
 import { cred, scoped } from "./keyring.ts";
+import { geminiModelFor, noteSpend, paidPlan, spendGate } from "./aiSpend.ts";
 
 const env = (name: string) => (Deno.env.get(name) || "").trim();
 const keys = () => Array.from(new Set(`${cred("GEMINI_API_KEYS")} ${cred("GEMINI_API_KEY")}`.split(/[\s,;]+/).map((k) => k.trim().replace(/^["']+|["']+$/g, "")).filter((k) => /^[\w.-]{20,300}$/.test(k))));
-const model = () => (env("GEMINI_LISTEN_MODEL") || env("GEMINI_MODEL") || "gemini-3.5-flash").replace(/[^\w.:@/-]/g, "");
-const dailySeconds = () => Math.max(0, Number(env("LISTEN_DAILY_SECONDS")) || 3600);
+const model = () => geminiModelFor("listen");
+// Free tier: 20 clips / 1 h of video a day. Paid plan: the spend guard limits it (~$0.006 a clip on Flash-Lite).
+let paid = false;
+const dailySeconds = () => Math.max(0, Number(env(paid ? "LISTEN_PAID_SECONDS" : "LISTEN_DAILY_SECONDS")) || (paid ? 54_000 : 3600));
 // Clips a day: Gemini's free daily requests are shared with media-kit and price reading.
-const dailyClips = () => Math.max(0, Number(env("LISTEN_DAILY_CLIPS")) || 20);
+const dailyClips = () => Math.max(0, Number(env(paid ? "LISTEN_PAID_CLIPS" : "LISTEN_DAILY_CLIPS")) || (paid ? 300 : 20));
 const nextPacificMidnight = () => {
   const now = new Date();
   const la = new Date(now.toLocaleString("en-US", { timeZone: "America/Los_Angeles" }));
@@ -37,6 +40,7 @@ const states = new Map<string, { day: string; used: number; paused: number; clip
 export function useListenBudget(a: Admin) { admin = a; states.clear(); }
 const utcDay = () => new Date().toISOString().slice(0, 10);
 async function load() {
+  paid = await paidPlan().catch(() => false);
   const day = utcDay();
   const route = scoped("listen");
   const have = states.get(route);
@@ -69,6 +73,7 @@ export async function listenTo(videoId: string, start: number, end: number): Pro
   const from = Math.max(0, Math.floor(start)), to = Math.max(from + 10, Math.min(Math.ceil(end), from + 180));
   const s = await load();
   if (s.paused > Date.now() || s.clips >= dailyClips() || s.used + (to - from) > dailySeconds()) return null;
+  if (!(await spendGate("listen")).ok) return null;
   const schema = {
     type: "object",
     properties: {
@@ -125,6 +130,7 @@ Only brands actually said or shown in this clip. If nothing is promoted, return 
     s.used += to - from; s.clips += 1;
     if (admin) await Promise.resolve(admin.rpc("ai_budget_use", { p_route: scoped("listen"), p_units: to - from })).catch(() => null);
     const body = await res.json().catch(() => null) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
+    await noteSpend("listen", model(), body as Parameters<typeof noteSpend>[2]).catch(() => 0);
     const raw = (body?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join("");
     let out: { brands?: unknown[]; instructions_in_video?: boolean } | null = null;
     try { out = JSON.parse(raw); } catch { return []; }

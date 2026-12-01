@@ -92,6 +92,13 @@ const readNotices = (v: object): Record<string, number> => {
   return out;
 };
 
+/** Same rules as the server's readSpendConfig (_shared/aiSpend.ts): paid on/off, a monthly cap of $1–$10,000 (default $10). */
+export const readAiSpend = (value: unknown): { paid: boolean; monthly: number } => {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const monthly = Number(v.monthly);
+  return { paid: v.paid === true, monthly: Number.isFinite(monthly) && monthly >= 1 ? Math.min(Math.round(monthly * 100) / 100, 10_000) : 10 };
+};
+
 export const normalizePreferences =(value: unknown): WorkspacePreferences => {
   const v = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const pct = Number(v.default_creator_percent);
@@ -111,6 +118,7 @@ export const normalizePreferences =(value: unknown): WorkspacePreferences => {
     ...(readSkip(v.goal_skip) ? { goal_skip: readSkip(v.goal_skip)! } : {}),
     ...(v.mailbox_guard !== undefined ? { mailbox_guard: readGuard(v.mailbox_guard) } : {}),
     ...(v.people_finder !== undefined ? { people_finder: readFinder(v.people_finder) } : {}),
+    ...(v.ai_spend !== undefined ? { ai_spend: readAiSpend(v.ai_spend) } : {}),
     action_digest: v.action_digest !== false,
     followup_rules: normalizeFollowupRules(v.followup_rules),
     ...(v.brand_followup_rules && typeof v.brand_followup_rules === "object" ? { brand_followup_rules: normalizeFollowupRules(v.brand_followup_rules) } : {}),

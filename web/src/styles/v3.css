@@ -878,6 +878,12 @@ body:has(.kit-page) { background: #fbfaf7; }
 .np-row s { color: var(--muted); }
 .np-row em { font-style: normal; font-size: 12px; color: var(--success); font-weight: 700; }
 .np-row.kind-auto em { color: var(--accent); }
+.rate-unpriced { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 11px; margin-bottom: 12px; padding: 12px 13px; border: 1px solid color-mix(in srgb, var(--warning, #c98a12) 40%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--warning, #c98a12) 9%, var(--surface-solid)); }
+.rate-unpriced > svg { margin-top: 2px; color: var(--warning, #c98a12); }
+.rate-unpriced strong, .rate-unpriced small { display: block; overflow-wrap: anywhere; }
+.rate-unpriced strong { font-size: 13.5px; }
+.rate-unpriced small { margin-top: 2px; color: var(--text-soft); font-size: 12.5px; }
+.rate-unpriced .ru-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .rate-last { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 9px 11px; border-radius: 11px; background: var(--surface-alt); font-size: 12.5px; }
 .rate-last > svg { flex: none; color: var(--muted); }
 .rate-last span { flex: 1; min-width: 0; }

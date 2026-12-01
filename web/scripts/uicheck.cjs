@@ -51,7 +51,34 @@ const events = [
 ];
 const profile = { id: U, display_name: 'Dhurim', access: 'approved', role: 'owner', theme: process.env.THEME || 'agency', preferences: { timezone: 'Europe/Belgrade', daily_email_goal: 40, followup_rules: {}, weekend: { saturday: 'normal', sunday: 'normal' }, notices: { 'sauce-drop': 9, 'keys-notice': 9 }, autopilot: { brands: !!process.env.APB }, brand_followup_templates: { 1: [{ id: 'bt-001', name: 'Nudge', text: 'Hi {first_name}, did this reach the right person at {company}?' }], 2: [], 3: [], 4: [] } }, onboarded: true, email_templates: [], rating_weights: null };
 if (process.env.BIG) { for (let i = 0; i < 530; i++) { brands.push(brand(`x${i}`, `Brand ${i}`, `brand${i}.com`, { contact_email: `hi@brand${i}.com` })); for (let k = 0; k < 2; k++) contacts.push(contact(`c${i}-${k}`, `x${i}`, 'P', `${i}-${k}`, 'Marketing', `p${k}@brand${i}.com`)); events.push(ev('out', 5, `x${i}`, `hi@brand${i}.com`, `t${i}`)); } }
-const tables = { profiles: [profile], brands, brand_contacts: contacts, email_events: events, creators: [], campaigns: [{ id: 'k1', user_id: U, brand_id: 'b8', name: 'Atlas Q1', status: 'active', agreed_payment: 12000, archived_at: null, created_at: iso(now - 5 * day), start_date: '', due_date: '', creator_ids: [] }], meetings: [], activities, followups: [] };
+// FIX=1: fixtures for the people finder, Autopilot "no template", AI spending, same-company and the rate card.
+const creators = [];
+const people = [];
+if (process.env.FIX) {
+  brands.push(brand('b11', 'Logitech', 'logitech.com', { pipeline_status: 'contacted' }), brand('b12', 'Logitech G', 'logitechg.com/en-us', { pipeline_status: 'new', date_contacted: null }), brand('b13', 'LG', 'lg.com'), brand('b14', 'LG Display', 'lgdisplay.com'));
+  contacts[0].country = 'Germany'; contacts[1].country = 'Bosnia and Herzegovina';
+  profile.preferences.followup_templates = { 1: [{ id: 'tpl-001', name: '1st · A', text: 'Just checking this reached you, {first_name}.' }], 2: [], 3: [], 4: [] };
+  profile.preferences.ai_spend = { paid: true, monthly: 10 };
+  profile.preferences.daily_email_goal = 30; profile.preferences.goal_skip = { week: new Date(now - ((new Date(now).getDay() + 6) % 7) * day).toISOString().slice(0, 10), total: 30 };
+  const cr = (id, name, st, extra = {}) => ({ id, user_id: U, name, contact_email: `${id}@mail.com`, channel_link: `https://youtube.com/@${id}`, niche: 'Tech', avg_views: 42000, platform: 'YouTube', pipeline_status: st, on_roster: false, date_contacted: iso(now - 12 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 30 * day), updated_at: iso(now - day), status_updated_at: iso(now - 12 * day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'United States', ...extra });
+  creators.push(cr('c1', 'Pixel Forge Reviews', 'contacted'), cr('c2', 'Benchmark Bros — Ultra Long Channel Name For Wrapping Tests', 'contacted'), cr('c3', 'Ana Tech', 'no_reply'));
+  creators.push(cr('c4', 'FunkyScott47', 'roster', { status_source: 'manual', rate_history: [{ at: iso(now - 3 * day), id: 'rh1', offer: { key: 'video', amount: 400 }, source: 'email', changes: [], summary: 'You offered 400 for Integrated', evidence: '“We can work with $400 for an integration.”' }] }));
+  for (const c of ['c1', 'c2', 'c3']) {
+    const th = `th-${c}`;
+    events.push({ ...ev('out', 12, c, `${c}@mail.com`, th), entity_type: 'creator', subject: 'Brand deals for you?' });
+    events.push({ ...ev('out', 7, c, `${c}@mail.com`, th), entity_type: 'creator', subject: 'Re: Brand deals for you?', snippet: 'Just checking this reached you.' });
+  }
+  const bp = (id, first, last, title, extra = {}) => ({ id, brand_id: 'b1', source: 'web', ext_id: id, first_name: first, middle_name: '', last_name: last, last_hint: '', title, seniority: 0, has_email: false, email: '', email_status: '', linkedin_url: `https://www.linkedin.com/in/${first.toLowerCase()}-${last.toLowerCase()}`, location: '', power: '', power_why: '', found_via: 'brave', evidence: '', guesses: [], contact_id: null, found_at: iso(now - day), unlocked_at: null, unlock_via: '', ...extra });
+  people.push(
+    bp('q1', 'Jane', 'Doe', 'Head of Influencer Marketing', { power: 'budget', power_why: 'Head of creator / partnership work — sets the budget', location: 'Lausanne, Vaud, Switzerland', seniority: 4 }),
+    bp('q2', 'Mark', 'Lee', 'NAM Creator Partnerships Lead', { power: 'decides', power_why: 'Runs creator deals for North America', location: 'San Francisco Bay Area', seniority: 2 }),
+    bp('q3', 'Ben', 'Okafor', 'CEO & Co-founder', { power: 'budget', power_why: 'Runs the company — signs off on spend', seniority: 6, source: 'hunter', found_via: 'hunter', email: 'ben@northstarlabs.com', has_email: true, email_status: 'verified', unlocked_at: iso(now - day), unlock_via: 'hunter' }),
+    bp('q4', 'Maximilian-Alexander', 'von Hohenzollern-Sigmaringen', 'Senior Influencer Marketing Manager, Global Partnerships & Ambassador Programmes', { power: 'decides', power_why: 'Runs creator or partnership deals', seniority: 2, unlocked_at: iso(now - day), guesses: [{ email: 'maximilian.vonhohenzollern@northstarlabs.com', status: 'invalid', at: iso(now - day) }] }),
+    bp('q5', 'Lia', 'Park', 'Marketing Coordinator', { power: 'routes', power_why: 'Assistants, coordinators and interns usually pass you on', found_via: 'paste', evidence: 'Pasted by you' }),
+  );
+}
+const spendReport = { ok: true, cfg: { paid: true, monthly: 10 }, month: 3.4217, today: 0.2135, searches: 1240, freeSearches: 5000, ceiling: 0.88, days: 31, elapsed: 1, projected: 7.9, byDay: {}, tasks: { listen: { month: 1.92, today: 0.11, calls: 312 }, prices: { month: 0.71, today: 0.05, calls: 88 }, kits: { month: 0.44, today: 0.02, calls: 12 }, site_find: { month: 0.21, today: 0.02, calls: 140 }, people: { month: 0.1, today: 0.01, calls: 9 }, replies: { month: 0.04, today: 0, calls: 1203 } }, models: Object.fromEntries([['prices', 'Prices in emails', 'high', 'gemini-3.8-flash', 0.75, 3.75], ['kits', 'Media kits & rate cards', 'high', 'gemini-3.8-flash', 0.75, 3.75], ['replies', 'Reading replies (yes / no)', 'high', 'gemini-3.5-flash-lite', 0.3, 2.5], ['people', 'Finding & ranking people', 'high', 'gemini-3.5-flash-lite', 0.3, 2.5], ['listen', 'Listening to sponsor clips', 'low', 'gemini-3.5-flash-lite', 0.3, 2.5], ['site_find', 'Finding official websites', 'low', 'gemini-3.5-flash-lite', 0.3, 2.5]].map(([k, label, priority, model, i, o]) => [k, { model, label, priority, price: { in: i, out: o } }])), blocked: { high: false, low: !!process.env.SLOW } };
+const tables = { profiles: [profile], brands, brand_contacts: contacts, email_events: events, creators, brand_people: people, campaigns: [{ id: 'k1', user_id: U, brand_id: 'b8', name: 'Atlas Q1', status: 'active', agreed_payment: 12000, archived_at: null, created_at: iso(now - 5 * day), start_date: '', due_date: '', creator_ids: [] }], meetings: [], activities, followups: [] };
 
 (async () => {
   const browser = await chromium.launch();
@@ -82,15 +109,28 @@ const tables = { profiles: [profile], brands, brand_contacts: contacts, email_ev
         const off = Number(url.searchParams.get('offset') || 0);
         return json(rows.slice(off, off + 1000));
       }
-      if (p.startsWith('/functions/v1/')) return json({ connected: false, mailboxes: [] });
+      if (p.startsWith('/functions/v1/')) {
+        let body = {}; try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* */ }
+        if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }], maxMailboxes: 5, ai: true });
+        if (process.env.FIX && p.endsWith('/brand-match')) {
+          if (body.action === 'ai_spend') return json(spendReport);
+          if (body.action === 'scan_creator') return json({ ok: true, videos: 24, newVideos: 0, links: 2, status: 'ok' });
+          if (body.action === 'status') return json({ ok: true, creators: 3, read: 3, brands: brands.length, researched: 2, youtube: true, clef: { configured: true, left: 5000, cap: 8000, pausedUntil: null }, listen: { configured: true, secondsLeft: 3000 }, hunter: { configured: !process.env.NOKEYS, left: 40 }, clay: { configured: false, left: 0 }, apollo: { configured: false, used: 0, paused: false }, web: { brave: false, gemini: !process.env.NOKEYS } });
+          if (body.action === 'keys_status') return json({ ok: true, owner: true, keys: ['youtube', 'gemini', 'groq', 'cloudflare', 'openrouter', 'apollo', 'hunter', 'clay', 'brave'].map((service) => ({ service, max: service === 'youtube' ? 3 : 1, keys: service === 'hunter' ? [{ slot: 0, hint: 'a1b2', label: 'Free plan', status: 'ok', checked_at: iso(now - day), saved_at: iso(now - 9 * day) }] : [], workspace: service === 'gemini' || service === 'youtube', left: service === 'hunter' ? 38 : null, paused_until: null })) });
+        }
+        return json({ connected: false, mailboxes: [] });
+      }
       return json({});
     });
     for (const t of targets) {
       const t0 = Date.now();
       await page.goto(`http://localhost:4199${t.path}`, { waitUntil: 'networkidle' }).catch(() => {});
+      // Smooth scrolling animates: measure and click only after a jump, never mid-scroll.
+      await page.addStyleTag({ content: '*, html { scroll-behavior: auto !important; }' }).catch(() => {});
       if (t.wait) { await page.waitForFunction((n) => document.querySelectorAll('.data-table tbody tr').length >= n, t.wait, { timeout: 60000 }).catch(() => {}); console.log('rendered', t.name, w, Date.now() - t0, 'ms'); const lt = await page.evaluate(async () => { const box = document.querySelector('.entity-toolbar input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; const s = performance.now(); set.call(box, 'Brand 1'); box.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); const a = performance.now() - s; const s2 = performance.now(); set.call(box, ''); box.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); return [Math.round(a), Math.round(performance.now() - s2)]; }); console.log('search', w, JSON.stringify(lt)); if (process.env.PROF && w === 1440) { const cdp = await page.context().newCDPSession(page); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 200 }); await cdp.send('Profiler.start'); await page.evaluate(async () => { const box = document.querySelector('.entity-toolbar input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; for (const v of ['Brand 1', '']) { set.call(box, v); box.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 400)); } }); const { profile } = await cdp.send('Profiler.stop'); const self = new Map(); const dt = profile.timeDeltas; const byId = new Map(profile.nodes.map((n) => [n.id, n])); profile.samples.forEach((id, i) => { const n = byId.get(id); const k = n.callFrame.functionName + ' ' + n.callFrame.url.split('/').pop() + ':' + n.callFrame.lineNumber; self.set(k, (self.get(k) || 0) + (dt[i] || 0)); }); const parent = new Map(); for (const n of profile.nodes) for (const c of (n.children || [])) parent.set(c, n); const qs = new Map(); profile.samples.forEach((id, i) => { const n = byId.get(id); if (n.callFrame.functionName !== 'querySelector') return; let p = parent.get(n.id); const chain = []; while (p && chain.length < 4) { chain.push(p.callFrame.functionName + '@' + p.callFrame.url.split('/').pop() + ':' + p.callFrame.lineNumber + ':' + p.callFrame.columnNumber); p = parent.get(p.id); } const k = chain.join(' < '); qs.set(k, (qs.get(k) || 0) + (dt[i] || 0)); }); console.log('QS', [...qs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => Math.round(v / 1000) + 'ms ' + k).join('\n')); console.log([...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => Math.round(v / 1000) + 'ms ' + k).join('\n')); } }
       await page.waitForTimeout(1500);
-      if (t.click) { await page.click(t.click).catch((e) => errors.push('click ' + e.message.slice(0, 80))); await page.waitForTimeout(500); }
+      for (const c of [].concat(t.click || [])) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), c); await page.click(c).catch((e) => errors.push('click ' + e.message.slice(0, 80))); await page.waitForTimeout(500); }
+      if (t.fill) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), t.fill.sel); await page.fill(t.fill.sel, t.fill.text).catch((e) => errors.push('fill ' + e.message.slice(0, 80))); await page.waitForTimeout(300); }
       if (t.scroll) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView(), t.scroll); await page.waitForTimeout(300); }
       const over = await page.evaluate(() => { const W = document.documentElement.clientWidth; const bad = []; for (const el of document.querySelectorAll('body *')) { const r = el.getBoundingClientRect(); if (r.width && r.right > W + 1 && getComputedStyle(el).position !== 'fixed') { bad.push((el.className && el.className.baseVal === undefined ? el.className : el.tagName).toString().slice(0, 60)); if (bad.length > 5) break; } } return { scrollW: document.documentElement.scrollWidth, W, bad }; });
       if (t.check) { const issues = await page.evaluate((sel) => {
@@ -103,9 +143,10 @@ const tables = { profiles: [profile], brands, brand_contacts: contacts, email_ev
           const textual = leaves.filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || el.matches('svg,img,input,select'));
           for (let a = 0; a < textual.length; a++) for (let b = a + 1; b < textual.length; b++) {
             const A = textual[a], B = textual[b]; if (A.contains(B) || B.contains(A)) continue; if (A.closest('.bpp-stack, .avatar-btn-badge') && B.closest('.bpp-stack, .avatar-btn-badge, .avatar')) continue; if (B.closest('.avatar-btn-badge') || A.closest('.avatar-btn-badge')) continue;
-            const r1 = A.getBoundingClientRect(), r2 = B.getBoundingClientRect();
-            const x = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left), y = Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top);
-            if (x > 2 && y > 2) found.push('overlap: ' + label(A) + ' × ' + label(B));
+            // Each line box on its own: a phrase that wraps is two boxes, not one box spanning both lines.
+            const boxes = (el) => { const list = getComputedStyle(el).display === 'inline' ? [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : []; return list.length ? list : [el.getBoundingClientRect()]; };
+            const hit = boxes(A).some((r1) => boxes(B).some((r2) => { const x = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left), y = Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top); return x > 2 && y > 2; }));
+            if (hit) found.push('overlap: ' + label(A) + ' × ' + label(B));
           }
           for (const el of textual) { for (const n of el.childNodes) { if (n.nodeType !== 3) continue; const txt = n.textContent; const re = /[A-Za-z\u00C0-\u024F]{4,}/g; let m; while ((m = re.exec(txt))) { const rg = document.createRange(); rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length); const rs = [...rg.getClientRects()].filter((r) => r.width > 0); if (rs.length > 1 && Math.abs(rs[0].top - rs[rs.length - 1].top) > 2) found.push('split word: ' + m[0] + ' in ' + label(el)); } } }
           for (const el of textual) { const cs = getComputedStyle(el); if (el.scrollWidth > el.clientWidth + 1 && cs.overflow !== 'visible' && cs.textOverflow !== 'ellipsis' && el.clientWidth > 0) found.push('clipped: ' + label(el)); }
@@ -114,7 +155,7 @@ const tables = { profiles: [profile], brands, brand_contacts: contacts, email_ev
         }
         return [...new Set(found)].slice(0, 12);
       }, t.check); console.log('CHECK', w, t.name, issues.length ? JSON.stringify(issues) : 'clean'); }
-      if (t.el) { for (const [k, sel] of Object.entries(t.el)) { const loc = page.locator(sel).first(); if (await loc.count()) { await page.evaluate(() => document.querySelectorAll('.coach-slide,.coach-pop,[class*="coach"]').forEach((e) => { if (getComputedStyle(e).position === 'fixed') e.style.display = 'none'; })); await loc.screenshot({ path: `${out}/${t.name}-${k}-${w}.png` }).catch((e) => console.log('shot fail', k, e.message.slice(0, 80))); } } } else
+      if (t.el) { for (const [k, sel] of Object.entries(t.el)) { const loc = page.locator(sel).first(); if (await loc.count()) { await page.evaluate(() => document.querySelectorAll('.coach-slide,.coach-pop,[class*="coach"],[class*="toast"]').forEach((e) => { if (getComputedStyle(e).position === 'fixed') e.style.display = 'none'; })); await loc.screenshot({ path: `${out}/${t.name}-${k}-${w}.png` }).catch((e) => console.log('shot fail', k, e.message.slice(0, 80))); } } } else
       await page.screenshot({ path: `${out}/${t.name}-${w}.png`, fullPage: !!t.full });
       console.log(w, t.name, JSON.stringify(over));
     }
