@@ -1654,7 +1654,7 @@ Deno.serve(async (req) => {
     const saved = ((rows || []) as { service: Service; slot: number; hint: string; label: string; status: string; checked_at: string | null; updated_at: string }[]);
     // What the workspace (owner-only) secrets cover, so the owner sees "Workspace key" instead of "Not connected".
     const ws: Record<Service, boolean> = {
-      youtube: !!(Deno.env.get("YOUTUBE_API_KEYS") || Deno.env.get("YOUTUBE_API_KEY")), gemini: !!(Deno.env.get("GEMINI_API_KEYS") || Deno.env.get("GEMINI_API_KEY")),
+      youtube: !!(Deno.env.get("YOUTUBE_API_KEYS") || Deno.env.get("YOUTUBE_API_KEY")), gemini: !!(Deno.env.get("GEMINI_API_KEYS") || Deno.env.get("GEMINI_API_KEY")), gemini_paid: !!Deno.env.get("GEMINI_PAID_API_KEY"),
       groq: !!(Deno.env.get("GROQ_API_KEYS") || Deno.env.get("GROQ_API_KEY")), cloudflare: !!(Deno.env.get("CLOUDFLARE_ACCOUNT_ID") && (Deno.env.get("CLOUDFLARE_AI_TOKENS") || Deno.env.get("CLOUDFLARE_AI_TOKEN"))),
       openrouter: !!(Deno.env.get("OPENROUTER_API_KEYS") || Deno.env.get("OPENROUTER_API_KEY")), apollo: !!Deno.env.get("APOLLO_API_KEY"), hunter: !!Deno.env.get("HUNTER_API_KEY"), clay: !!Deno.env.get("CLAY_API_KEY"), brave: !!Deno.env.get("BRAVE_API_KEY"),
     };
@@ -1722,6 +1722,13 @@ Deno.serve(async (req) => {
       }
       // The same key twice (e.g. pasted into a second YouTube slot) adds nothing.
       for (const r of taken) if (r.slot !== slot && (await openKey(vaultKey(admin), userId, service, r.sealed, r.slot)) === plain) return json({ error: "That key is already saved.", field: "key" }, 400);
+      // One key can't be both free and paid: a key belongs to ONE Google project, and a project with billing is billed
+      // for every key in it. The free slot only takes keys from a project with no billing.
+      if (service === "gemini" || service === "gemini_paid") {
+        const other: Service = service === "gemini" ? "gemini_paid" : "gemini";
+        const { data: o } = await admin.from("member_keys").select("slot, sealed").eq("user_id", userId).eq("service", other);
+        for (const r of (o || []) as { slot: number; sealed: string }[]) if ((await openKey(vaultKey(admin), userId, other, r.sealed, r.slot)) === plain) return json({ error: service === "gemini" ? "That's your pay-as-you-go key — the free slot needs a key from a project with NO billing." : "That key is already your free key — the pay-as-you-go slot needs a key from your project WITH billing.", field: "key" }, 400);
+      }
       if (target < 0) { target = [...Array(SLOTS[service]).keys()].find((i) => !taken.some((r) => r.slot === i)) ?? -1; }
       if (target < 0) return json({ error: `You already have ${SLOTS[service]} ${name} keys — replace or remove one first.` }, 400);
       // A second / third YouTube key is only for a project with its own approved quota (YouTube's rules).
@@ -1818,8 +1825,8 @@ Deno.serve(async (req) => {
   //   from a person. people_unlock: full name, LinkedIn profile and work email — Apollo (1 credit), then
   //   Hunter's Email Finder (1 credit) when Apollo has no email.
   if (input.action === "people_search" || input.action === "people_list" || input.action === "people_mark" || input.action === "people_unlock" || input.action === "people_paste") {
-    const COLS = "id, brand_id, source, ext_id, first_name, middle_name, last_name, last_hint, title, seniority, has_email, email, email_status, linkedin_url, location, power, power_why, found_via, evidence, guesses, contact_id, found_at, unlocked_at, unlock_via";
-    type Extra = { middle_name?: string; location?: string; power?: string; power_why?: string; found_via?: string; evidence?: string };
+    const COLS = "id, brand_id, source, ext_id, first_name, middle_name, last_name, last_hint, title, seniority, has_email, email, email_status, linkedin_url, location, power, power_why, found_via, evidence, guesses, contact_id, found_at, unlocked_at, unlock_via, vetted_at";
+    type Extra = { middle_name?: string; location?: string; power?: string; power_why?: string; found_via?: string; evidence?: string; vetted_at?: string | null };
     type Guess = { email: string; status: string; at: string };
     type Row = FoundPerson & Extra & { id: string; brand_id: string; source: "apollo" | "hunter" | "clay" | "web"; guesses: Guess[]; contact_id: string | null; found_at: string; unlocked_at: string | null; unlock_via: string };
     const listOf = async (brandId: string) => {
@@ -1828,6 +1835,15 @@ Deno.serve(async (req) => {
       return (data || []) as Row[];
     };
     const said = (why?: string) => why === "quota" ? "your credits are used up" : why === "bad_key" ? "the key was refused" : why === "plan" ? "your Apollo plan doesn't allow API search" : why === "busy" ? "it's busy — try again in a minute" : "it didn't answer";
+    /** Write back what re-ranking changed on people already on file (only rows that changed — Disk IO). */
+    const saveVetted = async (rows: Row[], vetted: Vettable[], vettedAt: (r: { first_name: string; last_name: string }) => string | null) => {
+      for (let i = 0; i < rows.length && i < 300; i++) {
+        const r = rows[i], v = vetted[i];
+        const next = { title: v.title, seniority: v.seniority, power: v.power || "", power_why: (v.power_why || "").slice(0, 160), evidence: (v.evidence || "").slice(0, 300), linkedin_url: r.linkedin_url || v.linkedin_url || "", location: r.location || v.location || "", vetted_at: vettedAt(r) || r.vetted_at || null };
+        const same = next.title === r.title && next.power === (r.power || "") && next.power_why === (r.power_why || "") && next.evidence === (r.evidence || "") && next.linkedin_url === (r.linkedin_url || "") && next.location === (r.location || "") && next.vetted_at === (r.vetted_at || null);
+        if (!same) await admin.from("brand_people").update(next).eq("id", r.id).eq("user_id", userId);
+      }
+    };
 
     if (input.action === "people_mark") {
       const person = typeof input.person === "string" && UUID.test(input.person) ? input.person : "";
@@ -1948,7 +1964,12 @@ Deno.serve(async (req) => {
       }
       const wanted = readFinder((await admin.from("profiles").select("preferences").eq("id", userId).maybeSingle()).data?.preferences?.people_finder).titles;
       const vet = fresh.map((p) => ({ ...p, linkedin_url: "", seniority: seniorityOf(p.title), evidence: "" }));
-      const v = vet.length ? await vetAt(admin, userId, id, company, domain || "", wanted, vet, new Set()) : { checked: new Set<string>(), ai: false };
+      // Everyone already on file is ranked again with the new people (a title the paste filled in included).
+      const fill = new Map(touch.map((t) => [t.id, t]));
+      const beforeVet: Vettable[] = before.map((r) => { const t = fill.get(r.id); const title = t?.title || r.title; return { first_name: r.first_name, middle_name: r.middle_name || "", last_name: r.last_name, title, location: t?.location || r.location || "", power: r.power || "", power_why: r.power_why || "", evidence: r.evidence || "", linkedin_url: r.linkedin_url || "", seniority: seniorityOf(title), found_via: r.found_via || "" }; });
+      const cutoff = Date.now() - VET_DAYS * 86_400_000;
+      const recentNames = new Set(before.filter((r) => r.vetted_at && Date.parse(r.vetted_at) >= cutoff).map((r) => foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " ")));
+      const v = vet.length ? await vetAt(admin, userId, id, company, domain || "", wanted, [...vet, ...beforeVet], recentNames) : { checked: new Set<string>(), ai: false };
       const read = v.ai;
       const rows = vet.map((p) => ({
         user_id: userId, brand_id: id, source: "web", ext_id: `paste|${foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, "-")}`.slice(0, 200),
@@ -1960,7 +1981,8 @@ Deno.serve(async (req) => {
         const { error } = await admin.from("brand_people").upsert(rows.slice(i, i + 200), { onConflict: "user_id,brand_id,source,ext_id", ignoreDuplicates: true });
         if (error) return json({ error: "Couldn't save them — try again." }, 500);
       }
-      for (const t of touch.slice(0, 200)) await admin.from("brand_people").update({ ...(t.title ? { title: t.title, seniority: seniorityOf(t.title), power: powerOf(t.title, company).power, power_why: powerOf(t.title, company).why } : {}), ...(t.location ? { location: t.location } : {}) }).eq("id", t.id).eq("user_id", userId);
+      if (vet.length) await saveVetted(before, beforeVet, (r) => v.checked.has(foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " ")) ? now : null);
+      else for (const t of touch.slice(0, 200)) await admin.from("brand_people").update({ ...(t.title ? { title: t.title, seniority: seniorityOf(t.title), power: powerOf(t.title, company).power, power_why: powerOf(t.title, company).why } : {}), ...(t.location ? { location: t.location } : {}) }).eq("id", t.id).eq("user_id", userId);
       const list = await listOf(id).catch(() => null);
       return json({ ok: true, people: list || [], added: rows.length, updated: touch.length, skipped: people.length - rows.length - touch.length, ai: !!read, checked: v.checked.size });
     }
@@ -2047,22 +2069,31 @@ Deno.serve(async (req) => {
     // Who holds the budget: rules on every title, then the AI's read of the titles (never names). An assistant
     // never becomes a decision maker, and a VP / C-suite never drops below "holds the budget".
     for (const p of found) if (!p.found_via) p.found_via = p.source === "web" ? "" : p.source;
+    // The whole list is ranked together (owner, Dec 1 2026: "50 pasted + 5 from Hunter + 30 more pasted = the best of
+    // all 85"): what this search found AND everyone already on file that stays — pasted people, other sources,
+    // people you added or unlocked. Pasted people are never dropped by a search.
+    const before = await listOf(id).catch(() => [] as Row[]);
+    const key = (r: { source: string; ext_id: string }) => `${r.source}|${r.ext_id}`;
+    const nameKey = (r: { first_name: string; last_name: string }) => foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " ");
+    const foundKeys = new Set(found.map(key));
+    const sources = [...(source === "apollo" ? ["apollo"] : source === "hunter+clay" ? ["hunter", "clay"] : []), ...(webRan ? ["web"] : [])];
+    const isStale = (r: Row) => sources.includes(r.source) && !foundKeys.has(key(r)) && !r.contact_id && !r.unlocked_at && r.found_via !== "paste";
+    const kept = before.filter((r) => !foundKeys.has(key(r)) && !isStale(r));
     // People checked on the web in the last 30 days keep that check (their title / evidence) — no second search.
-    const { data: vr } = await admin.from("brand_people").select("first_name, last_name, title, evidence, vetted_at").eq("user_id", userId).eq("brand_id", id).gte("vetted_at", new Date(Date.now() - VET_DAYS * 86_400_000).toISOString()).limit(200);
-    const recent = new Map(((vr || []) as { first_name: string; last_name: string; title: string; evidence: string; vetted_at: string }[]).map((r) => [foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " "), r]));
-    const recentAt = new Map([...recent].map(([k, r]) => [k, r.vetted_at]));
-    for (const p of found) { const r = recent.get(foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ")); if (r) { if (r.title) p.title = r.title; if (r.evidence) p.evidence = r.evidence; } }
-    const vet = await vetAt(admin, userId, id, company, domain, asked.titles, found as Vettable[], new Set(recent.keys()));
+    const cutoff = Date.now() - VET_DAYS * 86_400_000;
+    const recent = new Map(before.filter((r) => r.vetted_at && Date.parse(r.vetted_at) >= cutoff).map((r) => [nameKey(r), r]));
+    for (const p of found) { const r = recent.get(nameKey(p)); if (r) { if (r.title) p.title = r.title; if (r.evidence) p.evidence = r.evidence; } }
+    const keptVet = kept.map((r) => ({ first_name: r.first_name, middle_name: r.middle_name || "", last_name: r.last_name, title: r.title, location: r.location || "", power: r.power || "", power_why: r.power_why || "", evidence: r.evidence || "", linkedin_url: r.linkedin_url || "", seniority: r.seniority, found_via: r.found_via || "" }));
+    const vet = await vetAt(admin, userId, id, company, domain, asked.titles, [...(found as Vettable[]), ...keptVet], new Set(recent.keys()));
     // The company's email pattern is kept with its research, for "Get email" guesses later.
     if (pattern) {
       const { data: ir } = await admin.from("brand_intel").select("intel").eq("brand_id", id).eq("user_id", userId).maybeSingle();
       if (ir?.intel && typeof ir.intel === "object") await admin.from("brand_intel").update({ intel: { ...(ir.intel as Record<string, unknown>), email_pattern: { pattern, at: new Date().toISOString() } } }).eq("brand_id", id).eq("user_id", userId);
     }
     // Save: what a search can't know (an unlocked name / email / LinkedIn, the contact you made) is never overwritten.
-    const before = await listOf(id).catch(() => [] as Row[]);
-    const key = (r: { source: string; ext_id: string }) => `${r.source}|${r.ext_id}`;
     const had = new Map(before.map((r) => [key(r), r]));
     const now = new Date().toISOString();
+    const vettedAt = (r: { first_name: string; last_name: string }) => vet.checked.has(nameKey(r)) ? now : recent.get(nameKey(r))?.vetted_at || null;
     const rows = found.map((p) => {
       const old = had.get(key(p));
       const keep = !!old?.unlocked_at;
@@ -2075,17 +2106,16 @@ Deno.serve(async (req) => {
         location: p.location || old?.location || "", power: p.power || "", power_why: (p.power_why || "").slice(0, 160), found_via: p.found_via || "", evidence: p.evidence || old?.evidence || "",
         guesses: old?.guesses || [], found_at: now,
         unlocked_at: keep ? old!.unlocked_at : p.email ? now : null, unlock_via: keep ? old!.unlock_via : p.email ? p.source === "web" ? "search" : p.source : "",
-        vetted_at: vet.checked.has(foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ")) ? now : recentAt.get(foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ")) || null,
+        vetted_at: vettedAt(p),
       };
     });
     for (let i = 0; i < rows.length; i += 200) {
       const { error } = await admin.from("brand_people").upsert(rows.slice(i, i + 200), { onConflict: "user_id,brand_id,source,ext_id" });
       if (error) return json({ error: "Found them, but couldn't save the list — try again." }, 500);
     }
-    // People the new search no longer returns go, unless you added them or unlocked them.
-    const now_ = new Set(rows.map(key));
-    const sources = [...(source === "apollo" ? ["apollo"] : source === "hunter+clay" ? ["hunter", "clay"] : []), ...(webRan ? ["web"] : [])];
-    const stale = before.filter((r) => sources.includes(r.source) && !now_.has(key(r)) && !r.contact_id && !r.unlocked_at).map((r) => r.id);
+    await saveVetted(kept, keptVet, vettedAt);
+    // People the new search no longer returns go, unless you added them, unlocked them or pasted them.
+    const stale = before.filter(isStale).map((r) => r.id);
     for (let i = 0; i < stale.length; i += 200) await admin.from("brand_people").delete().eq("user_id", userId).in("id", stale.slice(i, i + 200));
     const list = await listOf(id).catch(() => null);
     return json({ ok: true, people: list || [], total: Math.max(total, found.length), source, titles: asked.titles, seniority: asked.seniority, notes, checked: vet.checked.size, ai: vet.ai });

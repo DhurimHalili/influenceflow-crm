@@ -1,6 +1,6 @@
 // Cloudflare's Clef decision models (Workers AI): typed answers — yes/no
 import { cred, scoped } from "./keyring.ts";
-import { addTaskSpend, DECIDE_MONTHLY, geminiModelFor, noteSpend, paidPlan, spendGate, taskMonth } from "./aiSpend.ts";
+import { addTaskSpend, DECIDE_MONTHLY, geminiTries, noteSpend, taskMonth } from "./aiSpend.ts";
 // probabilities, a choice among named options, an ordered score — instead of
 // free text. Fast (tens of ms) and cheap: clef-flash ≈ $0.038 per million
 // input tokens, so Cloudflare's free 10,000 neurons/day cover ≈ 2.9M tokens.
@@ -120,39 +120,35 @@ export async function decide(state: unknown, questions: Record<string, ClefQuest
 
 // ---- Gemini Decision (gemini-decision-1): same typed questions, $0.10 per 1M input tokens, no output tokens ----
 const gPause = new Map<string, number>();
-const geminiKeys = () => Array.from(new Set(`${cred("GEMINI_API_KEYS")} ${cred("GEMINI_API_KEY")}`.split(/[\s,;]+/).map((k) => k.trim().replace(/^["']+|["']+$/g, "")).filter((k) => /^[\w.-]{20,300}$/.test(k))));
 /** The request body Google's Decisions API takes (exported for tests). */
 export function geminiDecisionBody(model: string, state: unknown, questions: Record<string, ClefQuestion>) {
   const input = typeof state === "string" ? state : JSON.stringify(state);
   return { model, input, questions: Object.fromEntries(Object.entries(questions).map(([k, q]) => [k, q.type === "noul" ? { type: q.type, instructions: q.instructions } : { type: q.type, instructions: q.instructions, criteria: q.criteria }])) };
 }
 async function geminiDecide(state: unknown, questions: Record<string, ClefQuestion>): Promise<Record<string, ClefAnswer> | null> {
-  const keys = geminiKeys();
-  if (!keys.length) return null;
   const scope = scoped("gdecide");
   if ((gPause.get(scope) || 0) > Date.now()) return null;
-  if (!(await paidPlan())) return null; // free tier: Google may use the data — never for this
-  if (!(await spendGate("decide")).ok) return null;
   if (await taskMonth("decide") >= DECIDE_MONTHLY()) return null;
-  const model = geminiModelFor("decide");
-  const body = JSON.stringify(geminiDecisionBody(model, state, questions));
-  if (body.length > 900_000) return null; // ~262k-token context
-  for (const key of keys) {
+  // ONLY the pay-as-you-go key (Google trains on free-tier data), only on "Pay as you go", only inside the cap.
+  const attempts = await geminiTries("decide", { paidOnly: true });
+  if (!attempts.length) return null;
+  for (const g of attempts) {
+    const body = JSON.stringify(geminiDecisionBody(g.model, state, questions));
+    if (body.length > 900_000) return null; // ~262k-token context
     let res: Response | null = null;
     try {
-      res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body, signal: AbortSignal.timeout(20_000) });
+      res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": g.key }, body, signal: AbortSignal.timeout(20_000) });
     } catch { continue; }
     const text = await res.text().catch(() => "");
-    if (res.status === 429 || res.status === 401 || res.status === 403) continue; // next key
     if (!res.ok) {
-      // Unknown model / endpoint / a request shape it refuses: leave it to Clef for a day (10 min for anything else).
-      gPause.set(scope, Date.now() + (res.status === 404 || res.status === 400 ? 24 * 3600_000 : 10 * 60_000));
+      // Out of quota, key refused, unknown model / endpoint or a shape it refuses: Clef answers; ask again later.
+      gPause.set(scope, Date.now() + (res.status === 404 || res.status === 400 ? 24 * 3600_000 : res.status === 429 ? 30 * 60_000 : 10 * 60_000));
       return null;
     }
     let data: { answers?: Record<string, unknown>; usage?: Record<string, unknown> } | null = null;
     try { data = JSON.parse(text); } catch { return null; }
     const input = num(data?.usage?.total_input_tokens) ?? num(data?.usage?.total_tokens) ?? Math.ceil(body.length / 3.6);
-    const usd = await noteSpend("decide", model, { usageMetadata: { promptTokenCount: input } }).catch(() => 0);
+    const usd = await noteSpend("decide", g.model, { usageMetadata: { promptTokenCount: input } }, true).catch(() => 0);
     addTaskSpend("decide", usd);
     const answers = data?.answers;
     if (!answers || typeof answers !== "object") return null;
@@ -160,7 +156,6 @@ async function geminiDecide(state: unknown, questions: Record<string, ClefQuesti
     for (const [id, q] of Object.entries(questions)) { const a = readAnswer(answers[id], q); if (a) out[id] = a; }
     return Object.keys(out).length ? out : null;
   }
-  gPause.set(scope, Date.now() + 10 * 60_000);
   return null;
 }
 

@@ -1,7 +1,7 @@
 import { AiSpendSettings } from "../components/AiSpend";
-import { AlertTriangle, Bell, Building, Check, ChevronRight, LogOut, MonitorX, FileText, Gauge, Pencil, Plus, Database, Download, FileJson, HardDriveDownload, LockKeyhole, RefreshCcw, RotateCcw, Save, ShieldCheck, Sparkles, Trash2, Upload, UserRound, X, Users } from "lucide-react";
+import { AlertTriangle, Bell, Building, Check, ChevronRight, LogOut, MonitorX, FileText, Gauge, Pencil, Plus, Database, Download, FileJson, HardDriveDownload, LockKeyhole, RefreshCcw, RotateCcw, Save, ShieldCheck, Sparkles, Trash2, Upload, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import {  useNavigate } from "react-router-dom";
 import { Button, EmptyState, Input, Modal, PageHeader, Select, Tabs } from "../components/ui";
 import { useAuth } from "../contexts/AuthContext";
 import { useData } from "../contexts/DataContext";
@@ -17,10 +17,11 @@ import { CoachSettings, FollowupRulesSettings, GmailSettings, WeekendSettings } 
 import { ApiKeysSettings } from "../components/ApiKeys";
 import { PeopleFinderSettings } from "../components/PeopleFinder";
 import { useExcelCrm } from "../components/ExcelCrm";
+import { SettingsShell, Slot } from "../components/SettingsShell";
 import { TeamSettings } from "../components/Team";
 import { WeeklyReportSettings } from "../components/WeeklyReport";
 import { AvatarButton } from "../components/AvatarEditor";
-import { CalendarDays, CornerUpLeft, KeyRound, Layers, Mail, Sheet, Target, UsersRound, Wallet, Youtube } from "lucide-react";
+import { Sheet, Youtube } from "lucide-react";
 import { FollowupTemplates } from "../components/FollowupTemplates";
 import { useAutopilot } from "../contexts/AutopilotContext";
 import { ReplyTemplateSettings } from "../components/ReplyTemplateSettings";
@@ -74,27 +75,6 @@ function TemplateSettings() {
   </div></section>;
 }
 
-const SECTIONS = [
-  { id: "profile", label: "Profile & agency", icon: UserRound },
-  { id: "security", label: "Account & security", icon: LockKeyhole },
-  { id: "workspace", label: "Workspace", icon: Building },
-  { id: "gmail", label: "Gmail", icon: Mail },
-  { id: "reply", label: "Reply template", icon: CornerUpLeft },
-  { id: "follow-templates", label: "Follow-up templates", icon: Layers },
-  { id: "youtube", label: "YouTube stats", icon: Youtube },
-  { id: "keys", label: "Your API keys", icon: KeyRound },
-  { id: "ai-spend", label: "AI spending", icon: Wallet },
-  { id: "people", label: "Finding people", icon: UsersRound },
-  { id: "followups", label: "Follow-up rules", icon: CalendarDays },
-  { id: "weekend", label: "Weekends", icon: CalendarDays },
-  { id: "coach", label: "Daily goal & coach", icon: Target },
-  { id: "team", label: "Team", icon: Users },
-  { id: "reminders", label: "Notifications", icon: Bell },
-  { id: "scoring", label: "Creator scoring", icon: Gauge },
-  { id: "templates", label: "Email templates", icon: FileText },
-  { id: "data", label: "Data & backup", icon: Database },
-  { id: "danger", label: "Danger zone", icon: AlertTriangle },
-];
 
 /** Follow-up templates, with how many of each follow-up are due today (so you know how far your words stretch). */
 function FollowupTemplatesSection() {
@@ -106,26 +86,6 @@ function FollowupTemplatesSection() {
   for (const r of auto.brandPool.ready) brandDue[r.round] = (brandDue[r.round] || 0) + 1;
   for (const h of auto.brandPool.held) if (h.why === "no-template") brandDue[h.round] = (brandDue[h.round] || 0) + 1;
   return <FollowupTemplates readyByRound={due} brandReadyByRound={brandDue} />;
-}
-
-// Sticky section nav that highlights the section currently on screen.
-function SettingsNav() {
-  const [active, setActive] = useState("profile");
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) setActive(visible[0].target.id);
-      },
-      { rootMargin: "-90px 0px -55% 0px" },
-    );
-    SECTIONS.forEach((section) => {
-      const el = document.getElementById(section.id);
-      if (el) observer.observe(el);
-    });
-    return () => observer.disconnect();
-  }, []);
-  return <nav className="settings-nav" aria-label="Settings sections">{SECTIONS.map((section) => <a key={section.id} href={`#${section.id}`} className={`${active === section.id ? "active" : ""}${section.id === "danger" ? " danger" : ""}`} onClick={(event) => { event.preventDefault(); setActive(section.id); document.getElementById(section.id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><section.icon /> {section.label} <ChevronRight /></a>)}</nav>;
 }
 
 function ProfileSettings() {
@@ -285,8 +245,6 @@ function DangerZone({ onExport }: { onExport: () => void }) {
 
 export function SettingsPage() {
   const data = useData(); const { toast } = useToast(); const fileRef = useRef<HTMLInputElement>(null); const [preview, setPreview] = useState<WorkspaceData | null>(null); const [importError, setImportError] = useState(""); const [conflictMode, setConflictMode] = useState("skip");
-  const location = useLocation();
-  useEffect(() => { if (location.hash) requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "smooth" })); }, [location.hash]);
   const exportBackup = () => download(`influenceflow-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ schema: "influenceflow-backup", version: 2, exported_at: new Date().toISOString(), data: { profile: data.profile, creators: data.creators, brands: data.brands, contacts: data.contacts, campaigns: data.campaigns, followups: data.followups, meetings: data.meetings, activities: data.activities, demoSeeded: false } }, null, 2));
   const readBackup = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (!file) return; setImportError(""); file.text().then((raw) => { try { const parsed = JSON.parse(raw) as { schema?: string; version?: number; data?: WorkspaceData } | WorkspaceData; const workspace = "data" in parsed && parsed.data ? parsed.data : parsed as WorkspaceData; if (!workspace || !Array.isArray(workspace.creators) || !Array.isArray(workspace.brands) || !Array.isArray(workspace.campaigns)) throw new Error("Missing creator, brand, or campaign collections."); setPreview({ ...workspace, contacts: workspace.contacts || [], followups: workspace.followups || [], meetings: workspace.meetings || [], activities: workspace.activities || [], profile: workspace.profile || data.profile, demoSeeded: false }); } catch (error) { setImportError(error instanceof Error ? error.message : "Invalid JSON backup"); } }).catch(() => setImportError("Could not read this file.")); };
   // Merging a backup: records that already exist (same name, or same id)
@@ -366,29 +324,29 @@ export function SettingsPage() {
     toast(`Workspace exported · ${sets.map((set) => `${set.rows.length} ${set.name.toLowerCase()}`).join(", ")}`);
   };
 
-  return <div className="settings-page"><PageHeader eyebrow="Workspace control" title="Settings" description="Your profile, agency, security, notifications, scoring, templates and data — all in one place." />
-    <div className="settings-layout"><SettingsNav /><main>
-      <ProfileSettings />
-      <SecuritySettings />
-      <WorkspaceSettings />
-      <GmailSettings />
-      <ReplyTemplateSettings />
-      <FollowupTemplatesSection />
-      <YouTubeSettings />
-      <ApiKeysSettings />
-      <AiSpendSettings />
-      <PeopleFinderSettings />
-      <FollowupRulesSettings />
-      <WeekendSettings />
-      <CoachSettings />
-      <TeamSettings />
-      <NotificationSettings />
-      <ScoringSettings />
-      <TemplateSettings />
-      <section id="data" className="settings-section"><div className="settings-heading"><span><Database /></span><div><h2>Data & backup</h2><p>Export everything in versioned formats or import a previous workspace safely.</p></div></div><div className="settings-body"><button type="button" className="excel-crm" onClick={() => void excel.run()} disabled={excel.busy} aria-busy={excel.busy}><span className="excel-crm-ico"><Sheet /></span><div><strong>{excel.busy ? "Building your workbook…" : "Work in Excel — the whole CRM"}</strong><small>Influencers, brands, every email, deals, a live dashboard and reports. Status dropdowns, “Follow up now” and next follow-up dates keep working in Excel or Google Sheets — add people, log emails, change statuses.</small><em>Dashboard · Influencers · Brands · Email log · Deals · Contacts · Reports · Settings</em></div><Download /></button><div className="data-actions"><button onClick={() => void exportWorkbook()}><span><Download /></span><div><strong>Plain data in Excel</strong><small>Just the records — influencers, brands, contacts and campaigns, a sheet each</small></div><Download /></button><button onClick={exportBackup}><span><HardDriveDownload /></span><div><strong>JSON backup v2</strong><small>All records, links, settings and activity</small></div><Download /></button><button onClick={() => fileRef.current?.click()}><span><Upload /></span><div><strong>Import backup</strong><small>Validate and preview before changes</small></div><ChevronRight /></button><input ref={fileRef} type="file" accept=".json,application/json" onChange={readBackup} hidden /></div><div className="csv-export-row"><span><FileJson /> CSV exports</span>{(["influencers", "brands", "contacts", "campaigns"] as const).map((type) => <button key={type} onClick={() => exportCollection(type)}>{type}<Download /></button>)}</div>{importError && <div className="import-error"><AlertTriangle /> <span><strong>Backup validation failed</strong>{importError}</span><button onClick={() => fileRef.current?.click()}><RefreshCcw /> Retry</button></div>}<div className="privacy-note"><LockKeyhole /><span><strong>Your exports are generated in the browser.</strong>Keep backup files somewhere private. They can contain contact and campaign details.</span></div></div>      </section>
-      <VersionCard />
-      <DangerZone onExport={exportBackup} />
-    </main></div>
+  return <div className="settings-page"><PageHeader eyebrow="Workspace control" title="Settings" description="Six groups, one search. Pick a group or type what you're looking for." />
+    <SettingsShell>
+      <Slot id="profile"><ProfileSettings /></Slot>
+      <Slot id="security"><SecuritySettings /></Slot>
+      <Slot id="workspace"><WorkspaceSettings /></Slot>
+      <Slot id="gmail"><GmailSettings /></Slot>
+      <Slot id="reply"><ReplyTemplateSettings /></Slot>
+      <Slot id="follow-templates"><FollowupTemplatesSection /></Slot>
+      <Slot id="youtube"><YouTubeSettings /></Slot>
+      <Slot id="keys"><ApiKeysSettings /></Slot>
+      <Slot id="ai-spend"><AiSpendSettings /></Slot>
+      <Slot id="people"><PeopleFinderSettings /></Slot>
+      <Slot id="followups"><FollowupRulesSettings /></Slot>
+      <Slot id="weekend"><WeekendSettings /></Slot>
+      <Slot id="coach"><CoachSettings /></Slot>
+      <Slot id="team"><TeamSettings /></Slot>
+      <Slot id="reminders"><NotificationSettings /></Slot>
+      <Slot id="scoring"><ScoringSettings /></Slot>
+      <Slot id="templates"><TemplateSettings /></Slot>
+      <Slot id="data"><section id="data" className="settings-section"><div className="settings-heading"><span><Database /></span><div><h2>Data & backup</h2><p>Export everything in versioned formats or import a previous workspace safely.</p></div></div><div className="settings-body"><button type="button" className="excel-crm" onClick={() => void excel.run()} disabled={excel.busy} aria-busy={excel.busy}><span className="excel-crm-ico"><Sheet /></span><div><strong>{excel.busy ? "Building your workbook…" : "Work in Excel — the whole CRM"}</strong><small>Influencers, brands, every email, deals, a live dashboard and reports. Status dropdowns, “Follow up now” and next follow-up dates keep working in Excel or Google Sheets — add people, log emails, change statuses.</small><em>Dashboard · Influencers · Brands · Email log · Deals · Contacts · Reports · Settings</em></div><Download /></button><div className="data-actions"><button onClick={() => void exportWorkbook()}><span><Download /></span><div><strong>Plain data in Excel</strong><small>Just the records — influencers, brands, contacts and campaigns, a sheet each</small></div><Download /></button><button onClick={exportBackup}><span><HardDriveDownload /></span><div><strong>JSON backup v2</strong><small>All records, links, settings and activity</small></div><Download /></button><button onClick={() => fileRef.current?.click()}><span><Upload /></span><div><strong>Import backup</strong><small>Validate and preview before changes</small></div><ChevronRight /></button><input ref={fileRef} type="file" accept=".json,application/json" onChange={readBackup} hidden /></div><div className="csv-export-row"><span><FileJson /> CSV exports</span>{(["influencers", "brands", "contacts", "campaigns"] as const).map((type) => <button key={type} onClick={() => exportCollection(type)}>{type}<Download /></button>)}</div>{importError && <div className="import-error"><AlertTriangle /> <span><strong>Backup validation failed</strong>{importError}</span><button onClick={() => fileRef.current?.click()}><RefreshCcw /> Retry</button></div>}<div className="privacy-note"><LockKeyhole /><span><strong>Your exports are generated in the browser.</strong>Keep backup files somewhere private. They can contain contact and campaign details.</span></div></div>      </section></Slot>
+      <Slot id="version"><VersionCard /></Slot>
+      <Slot id="danger"><DangerZone onExport={exportBackup} /></Slot>
+    </SettingsShell>
     <Modal open={Boolean(preview)} onClose={() => setPreview(null)} title="Backup preview" description="Review the schema and choose how name conflicts should be handled.">{preview && <div className="backup-preview"><div className="backup-counts"><span><b>{preview.creators.length}</b> influencers</span><span><b>{preview.brands.length}</b> brands</span><span><b>{preview.contacts.length}</b> contacts</span><span><b>{preview.campaigns.length}</b> campaigns</span><span><b>{preview.meetings.length}</b> meetings</span><span><b>{(preview.followups || []).length}</b> follow-ups</span></div><Select label="Conflict handling" value={conflictMode} onChange={(event) => setConflictMode(event.target.value)}><option value="skip">Merge and skip matching names</option><option value="keep-both">Merge and keep both</option><option value="replace">Replace current workspace</option></Select><div className="schema-valid"><ShieldCheck /><span><strong>Schema validation passed</strong>Core collections are present. Missing legacy collections were initialized safely.</span></div><div className="modal-actions"><Button variant="ghost" onClick={() => setPreview(null)}>Cancel</Button><Button onClick={importNow}>Import workspace</Button></div></div>}</Modal>
   </div>;
 }
