@@ -1,4 +1,5 @@
 import { ArchiveRestore, Check, ClipboardPaste, ExternalLink, RotateCcw, UserCheck, Wand2 } from "lucide-react";
+import { nicheLabels } from "../lib/niches";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -145,7 +146,8 @@ type Props = { draft: CreatorDraft; setDraft: (draft: CreatorDraft) => void; mod
 export function CreatorFields({ draft, setDraft, mode }: Props) {
   const data = useData();
   const { open, toggle } = useFolds("if.creator-form-open");
-  const niches = Array.from(new Set(data.creators.filter((c) => !c.archived_at).map((c) => c.niche.trim()).filter(Boolean))).sort();
+  // Your own niches first, then the CRM's list (the same names YouTube reads give).
+  const niches = Array.from(new Set([...data.creators.filter((c) => !c.archived_at).map((c) => c.niche.trim()).filter(Boolean), ...nicheLabels()])).sort();
 
   // ----- paste anything
   const [pasteText, setPasteText] = useState("");
@@ -198,7 +200,7 @@ export function CreatorFields({ draft, setDraft, mode }: Props) {
       if (current === 0 || (prevAuto[k] !== undefined && Number(prevAuto[k]) === current)) { next[k] = value; auto[k] = String(value); starred = true; }
     }
     if (starred) filled.push("stars");
-    next.youtube = { channel_id: f.channelId, handle: f.handle, title: f.title, url: f.url, country: f.country, subscribers: f.subscribers, hidden_subscribers: f.hiddenSubscribers, video_count: f.videoCount, total_views: f.totalViews, avg_views: f.avgViews, engagement_rate: f.engagementRate, sampled: f.sampled, uploads_90d: f.uploads90d, last_upload_at: f.lastUploadAt, emails: f.emails, business_email_hidden: f.businessEmailHidden, niche: f.niche, sub_niche: f.subNiche, includes_recent: f.includesRecent, sample: f.sample, at: f.at, auto, kept: [] };
+    next.youtube = { channel_id: f.channelId, handle: f.handle, title: f.title, url: f.url, country: f.country, subscribers: f.subscribers, hidden_subscribers: f.hiddenSubscribers, video_count: f.videoCount, total_views: f.totalViews, avg_views: f.avgViews, engagement_rate: f.engagementRate, sampled: f.sampled, uploads_90d: f.uploads90d, last_upload_at: f.lastUploadAt, emails: f.emails, business_email_hidden: f.businessEmailHidden, niche: f.niche, sub_niche: f.subNiche, niche_mix: f.nicheMix || [], niche_avoid: f.nicheAvoid || "", includes_recent: f.includesRecent, sample: f.sample, at: f.at, auto, kept: [] };
     next.youtube_dirty = true;
     next.youtube_synced_at = f.at;
     setDraft(next);

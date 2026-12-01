@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/taxonomy.test.ts
-import { affinity, brandTopics, contentProfile, overlap, topicFit, videoTopics } from "./taxonomy.ts";
+import { affinity, brandTopics, contentProfile, overlap, topicFit, videoTopics, checksOf } from "./taxonomy.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fail++; console.log(ok ? "ok  " : "FAIL", name, ok ? "" : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
@@ -51,5 +51,23 @@ const p = contentProfile([
 eq("profile counts videos, shorts and clear ones", [p.videos, p.shorts, p.clear], [4, 1, 3]);
 eq("biggest topic first", p.topics[0].key, "pc_builds");
 yes("a short counts less than a long video", (p.topics.find((t) => t.key === "games")?.share || 0) < 0.2, p.topics);
+
+
+// ---- Dec 2026: deeper brand topics + check-first notes ----
+eq("handheld video", keys("ROG Ally X vs Steam Deck OLED"), ["handhelds"]);
+eq("mini PC is not a handheld", keys("Beelink SER9 mini PC review"), ["mini_pcs"]);
+eq("survival video", keys("3 days bushcraft survival with only a knife"), ["survival"]);
+eq("fishing video", keys("Bass fishing with topwater lures"), ["fishing"]);
+eq("'for the sake of' is not alcohol", keys("For the sake of my channel"), []);
+eq("RAM slots are not gambling", keys("All 4 RAM slots filled — DDR5 test"), ["memory_storage"]);
+const camp = brandTopics({ products: [{ title: "Trail 2P Backpacking Tent" }, { title: "Down Sleeping Bag -10C" }, { title: "Titanium Camp Stove" }, { title: "Ferro Rod Fire Starter" }], site: ["Outdoor and camping gear"] });
+yes("a camping brand sells camping gear", camp[0]?.key === "outdoors", camp);
+const brewery = brandTopics({ products: [{ title: "Hazy IPA 4-pack" }, { title: "Craft Lager" }, { title: "Brewery tour gift card" }], site: ["Craft beer brewery"] });
+eq("a brewery is flagged", checksOf(brewery).map((c) => c.label), ["Sells alcohol"]);
+const guitars = brandTopics({ products: [{ title: "Stratocaster Electric Guitar" }, { title: "Guitar Pedal Overdrive" }, { title: "Audio Interface 2x2" }], site: ["Guitars and instruments"] });
+eq("a guitar shop is flagged", checksOf(guitars).map((c) => c.label), ["Sells musical instruments / music gear"]);
+eq("a PC brand has nothing to check", checksOf(tryx), []);
+const modest = brandTopics({ products: [{ title: "Jersey Hijab — Sand" }, { title: "Everyday Abaya" }, { title: "Prayer Mat with Pouch" }], site: ["Modest fashion for Muslim women"] });
+yes("a modest fashion brand reads as modest fashion", modest[0]?.key === "modest_fashion", modest);
 
 if (fail) { console.log(`\n${fail} failing`); (globalThis as { process?: { exit: (n: number) => void } }).process?.exit(1); } else console.log("\nall taxonomy tests pass");

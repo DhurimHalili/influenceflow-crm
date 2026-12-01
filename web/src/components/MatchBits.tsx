@@ -16,6 +16,7 @@ import { Avatar, Button, Modal } from "./ui";
 export const FAMILY_COLOR: Record<FamilyKey, string> = {
   pc: "#7059e8", computers: "#4b78e6", peripherals: "#2d95c9", setup: "#1f9e95", mobile: "#36a466", creator: "#c2861b", software: "#8d5fd3",
   gaming: "#d0527a", cars: "#df7434", home: "#8b9a35", style: "#cf5c9b", body: "#2f9f78", life: "#c3812f", money: "#2c8a55", learn: "#5568cf", music: "#a8509a", fun: "#94775a",
+  outdoor: "#5f8a3a", faith: "#1f8a7a",
 };
 // Topics of one family share its colour, each a step lighter, so "PC builds" and "PC cases" stay apart in a bar.
 const STEP = [0, 24, 42, 12, 33, 50, 6, 18];

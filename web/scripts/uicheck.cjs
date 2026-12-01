@@ -17,7 +17,7 @@ const brand = (id, name, domain, extra = {}) => ({ id, user_id: U, name, domain,
 const brands = [
   brand('b1', 'Northstar Labs', 'northstarlabs.com', { contact_email: 'partnerships@northstarlabs.com', contact_email_label: 'Partnerships' }),
   brand('b2', 'Kuchenwerk Haushaltsgeräte und Küchentechnik GmbH Deutschland', 'kuchenwerk.de', { contact_email: 'info@kuchenwerk.de', pipeline_status: 'new', date_contacted: null }),
-  brand('b3', 'Lumen Audio', 'lumenaudio.co.uk', { pipeline_status: 'contacted', company_check: { mine: { employees: 12 }, mine_at: iso(now - 3 * day) } }),
+  brand('b3', 'Lumen Audio', 'lumenaudio.co.uk', { match_topics: ['music_gear', 'audio', 'alcohol'], pipeline_status: 'contacted', company_check: { mine: { employees: 12 }, mine_at: iso(now - 3 * day) } }),
   brand('b4', 'Vortex Peripherals', 'vortexgear.com', { pipeline_status: 'interested', status_updated_at: iso(now - 2 * day) }),
   brand('b5', 'Helio Energy Drinks', 'helio.com', { pipeline_status: 'negotiating', status_updated_at: iso(now - 13 * day), company_check: { mine: { employees: 3200 }, mine_at: iso(now - 3 * day) } }),
   brand('b6', 'Pinecrest Outdoor', 'pinecrest.com', { pipeline_status: 'denied', lost_at: iso(now - 3 * day), lost_reason: 'budget' }),
@@ -62,7 +62,9 @@ if (process.env.FIX) {
   profile.preferences.autopilot = { brands: true, brand_hours: { from: '08:00', to: '17:00', workdays: true } };
   profile.preferences.daily_email_goal = 30; profile.preferences.goal_skip = { week: new Date(now - ((new Date(now).getDay() + 6) % 7) * day).toISOString().slice(0, 10), total: 30 };
   const cr = (id, name, st, extra = {}) => ({ id, user_id: U, name, contact_email: `${id}@mail.com`, channel_link: `https://youtube.com/@${id}`, niche: 'Tech', avg_views: 42000, platform: 'YouTube', pipeline_status: st, on_roster: false, date_contacted: iso(now - 12 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 30 * day), updated_at: iso(now - day), status_updated_at: iso(now - 12 * day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'United States', ...extra });
-  creators.push(cr('c1', 'Pixel Forge Reviews', 'contacted'), cr('c2', 'Benchmark Bros — Ultra Long Channel Name For Wrapping Tests', 'contacted'), cr('c3', 'Ana Tech', 'no_reply'));
+  let ytN = 0;
+  const yt = (niche, sub, mix, avoid = '') => ({ youtube_synced_at: iso(now - day), socials: [{ platform: 'YouTube', url: 'https://youtube.com/@c' + (ytN + 1), handle: 'c' + (ytN + 1), followers: 182000 }], youtube: { channel_id: 'UC' + String(++ytN).padStart(22, 'x'), niche, sub_niche: sub, niche_mix: mix, niche_avoid: avoid, avg_views: 42000, engagement_rate: 3.1, subscribers: 182000, video_count: 412, uploads_90d: 9, sampled: 10, at: iso(now - day), auto: { niche } } });
+  creators.push(cr('c1', 'Pixel Forge Reviews', 'contacted', yt('Tech', 'Handhelds', [{ label: 'Handhelds', niche: 'Tech', share: 0.82 }, { label: 'Gaming PCs', niche: 'Tech', share: 0.1 }, { label: 'Retro gaming', niche: 'Gaming', share: 0.08 }])), cr('c2', 'Benchmark Bros — Ultra Long Channel Name For Wrapping Tests', 'contacted', { niche: 'Outdoors & survival', ...yt('Outdoors & survival', 'Camping & bushcraft', [{ label: 'Bushcraft', niche: 'Outdoors & survival', share: 0.41 }, { label: 'Camping', niche: 'Outdoors & survival', share: 0.33 }, { label: 'Survival & prepping', niche: 'Outdoors & survival', share: 0.18 }]) }), cr('c3', 'Ana Tech', 'no_reply', { niche: '', ...yt('', '', [], 'Music') }));
   creators.push(cr('c4', 'FunkyScott47', 'roster', { status_source: 'manual', rate_history: [{ at: iso(now - 3 * day), id: 'rh1', offer: { key: 'video', amount: 400 }, source: 'email', changes: [], summary: 'You offered 400 for Integrated', evidence: '“We can work with $400 for an integration.”' }] }));
   for (const c of ['c1', 'c2', 'c3']) {
     const th = `th-${c}`;
@@ -100,6 +102,8 @@ const tables = { inbound_leads: inbound, creator_brands: creatorBrands, profiles
   for (const w of widths) {
     const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
     await ctx.addInitScript(([tok, u]) => { localStorage.setItem('sb-fake-auth-token', JSON.stringify({ access_token: tok, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user: u })); }, [jwt, user]);
+    // The night-fill warning depends on the time of day — it would cover every screenshot taken in the evening.
+    await ctx.addInitScript(([u, day]) => { localStorage.setItem(`if.fillwarn.${u}.${day}`, 'off'); }, [U, new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Belgrade' }).format(new Date())]);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
@@ -154,9 +158,14 @@ const tables = { inbound_leads: inbound, creator_brands: creatorBrands, profiles
           const leaves = [...root.querySelectorAll('*')].filter((el) => visible(el) && !fixedUp(el) && (el.matches('svg,img,input,select,button,a,b,strong,small,em,span,i,h1,h2,h3,p,th,td,label') ) && !el.closest('svg *'));
           const textual = leaves.filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || el.matches('svg,img,input,select'));
           for (let a = 0; a < textual.length; a++) for (let b = a + 1; b < textual.length; b++) {
-            const A = textual[a], B = textual[b]; if (A.contains(B) || B.contains(A)) continue; if (A.closest('.bpp-stack, .avatar-btn-badge') && B.closest('.bpp-stack, .avatar-btn-badge, .avatar')) continue; if (B.closest('.avatar-btn-badge') || A.closest('.avatar-btn-badge')) continue;
+            const A = textual[a], B = textual[b]; if (A.contains(B) || B.contains(A)) continue;
+            // A drawn meter (role="img": a ring with its number in the middle) is one picture on purpose.
+            { const ra = A.closest('[role="img"]'); if (ra && ra === B.closest('[role="img"]')) continue; } if (A.closest('.bpp-stack, .avatar-btn-badge') && B.closest('.bpp-stack, .avatar-btn-badge, .avatar')) continue; if (B.closest('.avatar-btn-badge') || A.closest('.avatar-btn-badge')) continue;
             // Each line box on its own: a phrase that wraps is two boxes, not one box spanning both lines.
-            const boxes = (el) => { const list = getComputedStyle(el).display === 'inline' ? [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : []; return list.length ? list : [el.getBoundingClientRect()]; };
+            // Only the part a scroll box / clipping parent actually shows (rows scrolled out of a list are not on screen).
+            const clipOf = (el) => { let c = { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 }; for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') { const r = e.getBoundingClientRect(); c = { left: Math.max(c.left, r.left), top: Math.max(c.top, r.top), right: Math.min(c.right, r.right), bottom: Math.min(c.bottom, r.bottom) }; } } return c; };
+            const clipBox = (r, c) => ({ left: Math.max(r.left, c.left), top: Math.max(r.top, c.top), right: Math.min(r.right, c.right), bottom: Math.min(r.bottom, c.bottom) });
+            const boxes = (el) => { const list = getComputedStyle(el).display === 'inline' ? [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : []; const c = clipOf(el); return (list.length ? list : [el.getBoundingClientRect()]).map((r) => clipBox(r, c)).filter((r) => r.right - r.left > 0 && r.bottom - r.top > 0); };
             const hit = boxes(A).some((r1) => boxes(B).some((r2) => { const x = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left), y = Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top); return x > 2 && y > 2; }));
             if (hit) found.push('overlap: ' + label(A) + ' × ' + label(B));
           }

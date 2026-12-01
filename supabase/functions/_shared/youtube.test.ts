@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/youtube.test.ts
-import { averageOf, emailsIn, knownChannelId, middleMean, nicheOf, parseChannelRef, seconds, starsFor, type Video } from "./youtube.ts";
+import { averageOf, emailsIn, knownChannelId, middleMean, parseChannelRef, seconds, starsFor, type Video } from "./youtube.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {

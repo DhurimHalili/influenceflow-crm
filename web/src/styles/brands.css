@@ -473,3 +473,15 @@
 .tier-panel-text { display: grid; gap: 2px; min-width: 0; }
 .tier-panel-text b { font-size: 13.5px; color: var(--text); }
 .tier-panel-text small { font-size: 12px; color: var(--text-soft); line-height: 1.45; overflow-wrap: break-word; }
+
+/* Check before you reach out (BrandChecks.tsx) */
+.check-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; padding: 1px 8px 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 750; white-space: nowrap; color: color-mix(in srgb, var(--warning) 72%, var(--text)); background: color-mix(in srgb, var(--warning) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warning) 34%, transparent); }
+.check-tag svg { flex: none; }
+.check-strip { display: flex; gap: 12px; align-items: flex-start; margin: 12px 0; padding: 12px 14px; border-radius: var(--radius, 12px); background: color-mix(in srgb, var(--warning) 9%, var(--surface-solid)); border: 1px solid color-mix(in srgb, var(--warning) 32%, var(--line)); }
+.check-strip > svg { flex: none; margin-top: 2px; color: var(--warning); }
+.check-strip div { min-width: 0; }
+.check-strip strong { display: block; font-size: 13.5px; }
+.check-strip p { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; font-size: 13px; font-weight: 650; }
+.check-strip em { font-style: normal; font-weight: 500; color: var(--text-soft); }
+.check-strip small { color: var(--muted); font-size: 12px; }
+.mx-sells-check { margin: 0 0 12px; align-items: center; } .mx-sells-check span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }

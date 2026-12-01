@@ -20,7 +20,7 @@ export type ChannelFacts = {
   subscribers: number; hiddenSubscribers: boolean; videoCount: number; totalViews: number;
   avgViews: number; engagementRate: number; sampled: number; uploads90d: number; lastUploadAt: string;
   emails: string[]; businessEmailHidden: boolean; stars: { engagement: number; consistency: number; demographics: number }; at: string;
-  niche: string; subNiche: string; includesRecent: boolean;
+  niche: string; subNiche: string; nicheMix?: { label: string; niche: string; share: number }[]; nicheAvoid?: string; includesRecent: boolean;
   sample: { id: string; title: string; views: number; at: string; cut?: "high" | "low" }[];
 };
 export type Progress = { total: number; done: number; failed: number; running: boolean; ids: Set<string>; message: string };

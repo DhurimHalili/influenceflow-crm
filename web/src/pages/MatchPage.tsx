@@ -13,6 +13,7 @@ import { BrandSellsSheet, NicheButton } from "../components/BrandSells";
 import { brandDomain, brandDoubts, brandMarketsOf, brandTwin, budgetOf, counts, domainTrust, foundBrands, isDeal, kindOf, linkIsBrand, matchOf, PROOF_LABEL, proofOf, sellsOf, sellsSource, unreadWhy, type BrandLink, type Match, type SeenBrand } from "../lib/match";
 import { KIND_LABEL, sureness, type DealKind } from "../lib/sponsors";
 import { topicLabel } from "../lib/taxonomy";
+import { useRailTally } from "../lib/railTally";
 import { compact, dateLabel, money } from "../lib/utils";
 import { BRAND_LABELS, STATUS_LABELS, type Brand, type Creator } from "../types";
 
@@ -26,7 +27,7 @@ import { BRAND_LABELS, STATUS_LABELS, type Brand, type Creator } from "../types"
 //                 is checked against the brand's site).
 
 type Row = { creator: Creator; match: Match };
-type BrandRow = { brand: Brand; sells: { key: string; weight: number }[]; great: number; good: number; works: number; state: "ok" | "reading" | "no_site" | "blocked" | "pick" };
+type BrandRow = { brand: Brand; sells: { key: string; weight: number }[]; great: number; good: number; works: number; scored: boolean; state: "ok" | "reading" | "no_site" | "blocked" | "pick" };
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
@@ -115,26 +116,51 @@ function MatchView({ by, id, openId, set, creators, brands }: { by: "brand" | "c
   const rosterCount = creators.filter(isRoster).length;
   const [q, setQ] = useState("");
   const query = useDeferredValue(q.trim().toLowerCase());
+  // Each rail row's counts are brands × creators matches: scored a slice at a time (lib/railTally.ts), never in
+  // one render — that froze the page when the Match tab opened.
+  const brandIds = useMemo(() => brands.map((b) => b.id), [brands]);
+  const creatorIds = useMemo(() => creators.map((c) => c.id), [creators]);
+  const brandById = useMemo(() => new Map(brands.map((b) => [b.id, b])), [brands]);
+  const creatorById = useMemo(() => new Map(creators.map((c) => [c.id, c])), [creators]);
+  const brandTally = useRailTally(m.world, "brand", brandIds, (bid) => {
+    const b = brandById.get(bid);
+    const t = { great: 0, good: 0, works: 0 };
+    if (!b || !sellsOf(b, m.intel.get(b.id)?.intel).length) return t;
+    for (const c of creators) {
+      const x = matchOf(b, c, m.world);
+      if (x.flags.works) t.works++;
+      else if (!x.missing && !x.flags.pitched) { if (x.score >= 80) t.great++; else if (x.score >= 62) t.good++; }
+    }
+    return t;
+  }, by === "brand");
+  const creatorTally = useRailTally(m.world, "creator", creatorIds, (cid) => {
+    const c = creatorById.get(cid);
+    const t = { great: 0, good: 0, works: 0 };
+    if (!c || !m.content.get(c.id)?.content?.topics.length) return t;
+    for (const b of brands) { const x = matchOf(b, c, m.world); if (!x.missing && !x.flags.works && x.score >= 80) t.great++; }
+    return t;
+  }, by === "creator");
+
   const brandRows = useMemo<BrandRow[]>(() => brands.map((b) => {
     const row = m.intel.get(b.id);
     const sells = sellsOf(b, row?.intel);
-    let great = 0, good = 0, works = 0;
-    // Only the rail on screen is scored (each rail is brands × creators matches).
-    if (sells.length && by === "brand") for (const c of creators) {
-      const x = matchOf(b, c, m.world);
-      if (x.flags.works) works++;
-      else if (!x.missing && !x.flags.pitched) { if (x.score >= 80) great++; else if (x.score >= 62) good++; }
-    }
+    const t = brandTally.get(b.id);
     const state: BrandRow["state"] = sells.length ? "ok" : !brandDomain(b) ? "no_site" : !row ? "reading" : row.status === "blocked" || row.status === "unreachable" ? "blocked" : "pick";
-    return { brand: b, sells, great, good, works, state };
-  }).sort((a, b) => b.great - a.great || b.good - a.good || Number(b.state === "ok") - Number(a.state === "ok") || a.brand.name.localeCompare(b.brand.name)), [brands, creators, m.intel, m.world, by]);
+    return { brand: b, sells, great: t?.great || 0, good: t?.good || 0, works: t?.works || 0, state, scored: !!t || !sells.length };
+  // While the counts fill in, the order stays by state + name (no reshuffling under the pointer); once all are in, best first.
+  }).sort((a, b) => (brandTally.done ? b.great - a.great || b.good - a.good : 0) || Number(b.state === "ok") - Number(a.state === "ok") || a.brand.name.localeCompare(b.brand.name)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [brands, m.intel, brandTally.done, brandTally.share]);
 
   const creatorRows = useMemo(() => creators.map((c) => {
     const row = m.content.get(c.id);
-    let great = 0;
-    if (row?.content?.topics.length && by === "creator") for (const b of brands) { const x = matchOf(b, c, m.world); if (!x.missing && !x.flags.works && x.score >= 80) great++; }
-    return { creator: c, content: row?.content || null, status: row?.status || "", great, deals: (m.linksBy.get(c.id) || []).filter((l) => counts(l) && !l.store).length };
-  }).sort((a, b) => b.great - a.great || Number(!!b.content) - Number(!!a.content) || a.creator.name.localeCompare(b.creator.name)), [creators, brands, m.content, m.world, m.linksBy, by]);
+    const t = creatorTally.get(c.id);
+    return { creator: c, content: row?.content || null, status: row?.status || "", great: t?.great || 0, scored: !!t || !row?.content?.topics.length, deals: (m.linksBy.get(c.id) || []).filter((l) => counts(l) && !l.store).length };
+  }).sort((a, b) => (creatorTally.done ? b.great - a.great : 0) || Number(!!b.content) - Number(!!a.content) || a.creator.name.localeCompare(b.creator.name)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [creators, m.content, m.linksBy, creatorTally.done, creatorTally.share]);
+  const filling = by === "brand" ? !brandTally.done : by === "creator" ? !creatorTally.done : false;
+  const fillShare = by === "brand" ? brandTally.share : creatorTally.share;
 
   if (by === "roster") return <div className="mx-roster-view"><div className="mx-roster-top"><ModeSeg by={by} set={set} roster={rosterCount} /></div><RosterBoard creators={creators} brands={brands} /></div>;
   const firstBrand = brandRows.find((r) => r.state === "ok")?.brand.id || brandRows[0]?.brand.id || "";
@@ -159,18 +185,18 @@ function MatchView({ by, id, openId, set, creators, brands }: { by: "brand" | "c
             {r.state === "ok" ? <span className="mx-ri-sells">{r.sells.slice(0, 2).map((s) => <span key={s.key}><i style={{ background: topicColor(s.key) }} />{topicLabel(s.key)}</span>)}</span>
               : <small className="mx-ri-state">{r.state === "reading" ? "Reading their site…" : r.state === "no_site" ? "Add their website" : r.state === "blocked" ? "Site blocks robots — pick what they sell" : "Pick what they sell"}</small>}
           </span>
-          <span className="mx-ri-count">{r.great > 0 ? <b className="great">{r.great}</b> : r.good > 0 ? <b>{r.good}</b> : null}{r.works > 0 && <em title={`${r.works} of your creators already work with them`}><Handshake size={11} />{r.works}</em>}</span>
+          <span className="mx-ri-count">{!r.scored ? <i className="mx-ri-wait" aria-hidden="true" /> : r.great > 0 ? <b className="great">{r.great}</b> : r.good > 0 ? <b>{r.good}</b> : null}{r.works > 0 && <em title={`${r.works} of your creators already work with them`}><Handshake size={11} />{r.works}</em>}</span>
         </button>)
         : shownCreators.map((r) => <button type="button" role="option" aria-selected={selected === r.creator.id} key={r.creator.id} className={`mx-rail-item${selected === r.creator.id ? " on" : ""}`} onClick={() => set({ id: r.creator.id, open: "" })}>
           <Avatar name={r.creator.name} path={r.creator.avatar_path} size="sm" />
           <span className="mx-ri-main"><strong>{r.creator.name}</strong>
             {r.content?.topics.length ? <ContentBar topics={r.content.topics} height={5} /> : <small className="mx-ri-state">{unreadWhy(m.content.get(r.creator.id), m.scanning.has(r.creator.id)).short}</small>}
           </span>
-          <span className="mx-ri-count">{r.great > 0 && <b className="great">{r.great}</b>}{r.deals > 0 && <em title={`Works with ${r.deals} brand${r.deals === 1 ? "" : "s"}`}><Handshake size={11} />{r.deals}</em>}</span>
+          <span className="mx-ri-count">{!r.scored ? <i className="mx-ri-wait" aria-hidden="true" /> : r.great > 0 && <b className="great">{r.great}</b>}{r.deals > 0 && <em title={`Works with ${r.deals} brand${r.deals === 1 ? "" : "s"}`}><Handshake size={11} />{r.deals}</em>}</span>
         </button>)}
         {(by === "brand" ? shownBrands : shownCreators).length === 0 && <p className="mx-rail-empty">Nothing matches “{q}”.</p>}
       </div>
-      <p className="mx-rail-key"><b className="great">#</b> great fits to pitch · <Handshake size={11} /> already work together</p>
+      <p className="mx-rail-key" aria-live="polite">{filling ? <><Loader2 size={11} className="spin" /> Counting fits · {Math.round(fillShare * 100)}%</> : <><b className="great">#</b> great fits to pitch · <Handshake size={11} /> already work together</>}</p>
     </aside>
     <section className="mx-pane">
       {selected ? <button type="button" className="mx-back" onClick={() => set({ id: "" })}><ArrowLeft size={15} /> {by === "brand" ? "All brands" : "All creators"}</button> : null}

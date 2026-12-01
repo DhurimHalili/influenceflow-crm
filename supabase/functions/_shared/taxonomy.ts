@@ -15,7 +15,7 @@
 
 export type FamilyKey =
   | "pc" | "computers" | "peripherals" | "setup" | "mobile" | "creator" | "software" | "gaming" | "cars" | "home"
-  | "style" | "body" | "life" | "money" | "learn" | "music" | "fun";
+  | "style" | "body" | "life" | "money" | "learn" | "music" | "fun" | "outdoor" | "faith";
 
 export type Topic = {
   key: string;
@@ -25,6 +25,11 @@ export type Topic = {
   words: RegExp;
   /** Extra words that count only in a brand's catalog (product titles, types, collections). */
   catalog?: RegExp;
+  /**
+   * Check before you reach out (owner's rule, Dec 2026): a brand that sells this is flagged ("Sells alcohol") on its
+   * row and profile — you decide whether to contact or drop it. Never a match penalty by itself.
+   */
+  check?: string;
 };
 
 const W = (list: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${list})(?=$|[^\\p{L}\\p{N}])`, "iu");
@@ -47,6 +52,8 @@ export const FAMILIES: Record<FamilyKey, { label: string; related: FamilyKey[] }
   learn: { label: "Learning", related: ["software"] },
   music: { label: "Music", related: ["creator"] },
   fun: { label: "Entertainment", related: [] },
+  outdoor: { label: "Outdoors & survival", related: ["life", "cars", "home"] },
+  faith: { label: "Islamic & Muslim life", related: ["life", "style", "learn"] },
 };
 
 export const TOPICS: Topic[] = [
@@ -77,9 +84,12 @@ export const TOPICS: Topic[] = [
   { key: "laptops", label: "Laptops", family: "computers",
     words: W("laptops?|notebooks?|macbook\\w*|chromebook|ultrabook|gaming laptop|thinkpad|zephyrus|rog strix|legion|razer blade|thunderobot|xps \\d+|zenbook|surface laptop|framework laptop"),
     catalog: W("laptops?|notebooks?") },
-  { key: "mini_pcs", label: "Mini PCs & handhelds", family: "computers",
-    words: W("mini ?pc|nuc|steam deck|rog ally|legion go|handheld pc|handheld gaming pc|chuwi|beelink|minisforum|gpd|ayaneo|mac mini|htpc|home ?server|home ?lab|raspberry pi"),
-    catalog: W("mini ?pcs?|tablets?|handhelds?") },
+  { key: "mini_pcs", label: "Mini PCs", family: "computers",
+    words: W("mini ?pc|nuc|chuwi|beelink|minisforum|geekom|gmktec|mac mini|htpc|home ?server|home ?lab|raspberry pi"),
+    catalog: W("mini ?pcs?|mini computers?|nuc|barebones?") },
+  { key: "handhelds", label: "Handheld gaming PCs", family: "computers",
+    words: W("steam deck\\w*|rog ally\\w*|ally x|legion go\\w*|msi claw|ayaneo\\w*|gpd win\\w*|onexplayer|onexfly|handheld (?:gaming )?pcs?|handheld gaming|zotac zone|retroid|anbernic|miyoo"),
+    catalog: W("handhelds?|handheld (?:gaming )?(?:pcs?|consoles?)|gaming handhelds?|grips?|docks? for (?:steam deck|rog ally)") },
 
   // ---- Peripherals & audio -------------------------------------------------------
   { key: "monitors", label: "Monitors", family: "peripherals",
@@ -202,12 +212,18 @@ export const TOPICS: Topic[] = [
   { key: "sports", label: "Sports", family: "body", words: W("football|soccer|nba|basketball|nfl|golf|tennis|ufc|mma|boxing|cycling|skateboard\\w*|surf\\w*|ski\\w*|snowboard\\w*"), catalog: W("golf|tennis|cycling|bikes?|skateboards?|balls?|rackets?") },
   { key: "food", label: "Food & cooking", family: "life", words: W("recipes?|cooking|baking|food|kitchen|chefs?|meal prep|mukbang|restaurants?|taste tests?|snacks?|bbq|grill\\w*"), catalog: W("snacks?|sauces?|spices?|food|meals?|grills?|knives") },
   { key: "travel", label: "Travel", family: "life", words: W("travel\\w*|trips?|vacation|hotels?|flights?|airports?|backpacking|luggage|van ?life|city guide|things to do"), catalog: W("luggage|suitcases?|travel|carry-?on") },
-  { key: "outdoors", label: "Outdoors", family: "life", words: W("camping|fishing|hunting|hiking|bushcraft|survival|overlanding|kayak\\w*|outdoor gear|tents?"), catalog: W("tents?|camping|fishing|knives|flashlights?|outdoor") },
+  { key: "outdoors", label: "Camping & outdoor gear", family: "outdoor", words: W("camping|camp ?site|overland\\w*|car camping|outdoor gear|camping gear|tents?|hot tent|hammock camping|rooftop tents?|sleeping bags?|camp stoves?|campfire"), catalog: W("tents?|camping|sleeping (?:bags?|pads?)|camp (?:stoves?|chairs?|kitchens?)|hammocks?|tarps?|camping coolers?|cool ?boxes|ice chests?|lanterns?|rooftop tents?|outdoor gear") },
+  { key: "survival", label: "Survival, bushcraft & prepping", family: "outdoor", words: W("survival(?! (?:game|mode|horror))|bushcraft|prepp(?:er|ing)|bug ?out bag|emergency (?:kit|food|preparedness)|shelter build\\w*|ferro rod|fire starting|off-?grid|72 hours? (?:in|alone)"), catalog: W("survival (?:kits?|gear|food)|emergency (?:kits?|food|blankets?|radios?)|ferro rods?|fire starters?|water purifi\\w+|freeze[- ]dried|bug ?out bags?|paracord|first aid kits?") },
+  { key: "hiking", label: "Hiking & backpacking", family: "outdoor", words: W("hiking|hike|backpacking|thru-?hik\\w*|trail(?! (?:camera|cam))|ultralight|trekking|mountaineering|climbing|bouldering"), catalog: W("hiking (?:boots?|shoes|poles?)|backpacks?|daypacks?|trekking poles?|climbing (?:gear|shoes|ropes?)|harness(?:es)?|carabiners?|trail runners?") },
+  { key: "fishing", label: "Fishing", family: "outdoor", words: W("fishing|bass fishing|fly fishing|carp|catch and (?:cook|release)|lures?|baitcast\\w*|ice fishing|spearfishing|kayak fishing|trout|pike|catfish"), catalog: W("fishing|rods?|reels?|lures?|baits?|tackle|fishing lines?|hooks?|waders?|fish finders?|kayaks?") },
+  { key: "hunting", label: "Hunting, archery & optics", family: "outdoor", words: W("hunting|hunt(?:ed)? (?:for|a)|deer season|whitetail|bowhunt\\w*|archery|compound bow|recurve|trail cam\\w*|binoculars|rangefinders?|scopes?|thermal (?:scope|monocular)"), catalog: W("hunting|archery|bows?|arrows?|broadheads?|binoculars|rangefinders?|scopes?|optics|trail cameras?|camo\\w*|blinds?|decoys?") },
+  { key: "knives_edc", label: "Knives, tools & EDC", family: "outdoor", words: W("knives|knife (?:review|sharpening|making)|pocket knife|folding knife|fixed blade|edc|everyday carry|flashlights?|multi-?tools?|whetstone|sharpening|axes?|hatchets?"), catalog: W("knives|knife|blades?|multi-?tools?|flashlights?|torches?|sharpeners?|whetstones?|axes?|hatchets?|edc") },
+  { key: "water_sports", label: "Kayaks, boats & water sports", family: "outdoor", words: W("kayak\\w*|canoe\\w*|paddle ?board\\w*|sup board|packraft\\w*|boating|sailing|jet ?ski|surf\\w*|scuba|snorkel\\w*|freediving"), catalog: W("kayaks?|canoes?|paddles?|paddle ?boards?|sup|life jackets?|wetsuits?|dry bags?|snorkels?|surfboards?") },
   { key: "pets", label: "Pets", family: "life", words: W("dogs?|cats?|puppy|kittens?|pets?|aquarium"), catalog: W("pets?|dogs?|cats?|leash|collars?") },
   { key: "kids_family", label: "Kids & family", family: "life", words: W("kids|toys?|baby|family vlog|parenting|toddlers?|lego"), catalog: W("toys?|kids|baby|lego") },
   { key: "finance", label: "Money & finance", family: "money", words: W("investing|stocks?|money|budget\\w*|side hustles?|real estate|passive income|trading|finance|wealth|credit cards?|banking|savings|cash ?back|taxes"), catalog: W("invest\\w*|banking|budget\\w*|credit|cash ?back|trading|finance|money") },
   { key: "education", label: "Learning & science", family: "learn", words: W("science|history|math|physics|chemistry|biology|documentary|lessons?|study tips|explained|engineering|space|astronomy"), catalog: W("learning|science kits?|educational") },
-  { key: "music_gear", label: "Music & instruments", family: "music", words: W("guitars?|pianos?|synths?|drums|bass|music production|producers?|daw|ableton|fl studio|audio interfaces?|pedals?|amps?|studio monitors"), catalog: W("guitars?|pianos?|synths?|drums|instruments?|pedals?|audio interfaces?|midi") },
+  { key: "music_gear", label: "Music & instruments", family: "music", check: "Sells musical instruments / music gear", words: W("guitars?|pianos?|synths?|drums|bass guitars?|bass (?:lesson|cover)|music production|producers?|daw|ableton|fl studio|audio interfaces?|pedals?|amps?|studio monitors"), catalog: W("guitars?|pianos?|synths?|drums|instruments?|pedals?|audio interfaces?|midi") },
   // ---- added: what brands sponsor that the first list missed ------------------------------
   { key: "grooming", label: "Grooming & haircare", family: "style", words: W("grooming|shav\\w+|beard\\w*|trimmers?|razors?|hair ?care|haircuts?|hairstyles?|manscaped|hair loss|balding|barber\\w*|deodorant|body wash"), catalog: W("razors?|trimmers?|shavers?|shampoo|conditioner|beard\\w*|hair ?care|deodorants?|body wash|grooming") },
   { key: "watches_jewelry", label: "Watches & jewelry", family: "style", words: W("watch(?:es)? (?:review|collection)|wrist ?watch\\w*|rolex|seiko|omega|casio|g-?shock|tissot|horology|jewel(?:le)?ry|necklaces?|bracelets?|chains?|rings? review"), catalog: W("watches|watch straps?|jewel(?:le)?ry|necklaces?|bracelets?|rings|earrings|chains?|pendants?") },
@@ -215,14 +231,14 @@ export const TOPICS: Topic[] = [
   { key: "sleep", label: "Sleep & mattresses", family: "body", words: W("sleep\\w*|mattress\\w*|pillows?|insomnia|naps?|bedroom|helix|eight sleep|purple mattress"), catalog: W("mattress\\w*|pillows?|bedding|sheets|duvets?|sleep\\w*|beds?") },
   { key: "mental_health", label: "Mental health & therapy", family: "body", words: W("mental health|therapy|therapists?|betterhelp|talkspace|meditat\\w+|mindfulness|anxiety|depression|burnout|calm app|headspace|journaling"), catalog: W("therapy|therapists?|counsel\\w+|meditation|mindfulness|mental health") },
   { key: "meal_kits", label: "Meal kits & food delivery", family: "life", words: W("hellofresh|hello fresh|factor meals?|green chef|home ?chef|everyplate|meal kits?|meal delivery|food delivery|uber ?eats|doordash|deliveroo|just eat"), catalog: W("meal kits?|meals delivered|ready-?made meals|meal plans?|recipe boxes?|food delivery") },
-  { key: "drinks", label: "Drinks & coffee", family: "life", words: W("coffee(?! (?:machines?|makers?))|energy drinks?|pre-?workout drinks?|beers?|wines?|whiske?y|cocktails?|tea|matcha|sodas?|electrolytes?|hydration|liquid i\\.?v\\.?"), catalog: W("coffee(?! (?:machines?|makers?))|beans|tea|matcha|energy drinks?|drinks?|beverages?|beers?|wines?|spirits|electrolytes?|hydration") },
+  { key: "drinks", label: "Drinks & coffee", family: "life", words: W("coffee(?! (?:machines?|makers?))|energy drinks?|pre-?workout drinks?|tea|matcha|sodas?|electrolytes?|hydration|liquid i\\.?v\\.?|juices?|smoothies?"), catalog: W("coffee(?! (?:machines?|makers?))|beans|tea|matcha|energy drinks?|drinks?|beverages?|electrolytes?|hydration|juices?|sparkling water") },
   { key: "shopping", label: "Shopping & marketplaces", family: "life", words: W("temu|aliexpress|shein|ebay|whatnot|amazon finds|amazon must-?haves|wish haul|marketplace finds|online shopping|deals? haul"), catalog: W("marketplace|online shopping|discount store|auctions?|resale") },
   { key: "home_decor", label: "Home decor & art", family: "home", words: W("home d[eé]cor|wall art|interior design|room makeover|room tour|posters?|art prints?|displate|candles?|rugs?|house ?plants?"), catalog: W("home d[eé]cor|wall art|posters?|prints|canvas prints?|picture frames|candles?|rugs?|vases?|metal posters?") },
   { key: "garden", label: "Garden & yard", family: "home", words: W("garden\\w*|lawn\\w*|mowers?|yard work|backyard|greenhouse|landscaping|pressure wash\\w*|leaf blowers?|hedge trimmers?"), catalog: W("garden\\w*|lawn\\w*|mowers?|seeds|planters?|hoses?|pressure washers?|leaf blowers?|outdoor furniture") },
   { key: "home_security", label: "Home security", family: "home", words: W("security cam\\w*|doorbell cam\\w*|video doorbells?|simplisafe|ring doorbell|alarm systems?|smart locks?|home security|safes?"), catalog: W("security cameras?|doorbells?|alarms?|smart locks?|locks|safes?|home security|sensors?") },
   { key: "portable_power", label: "Power stations & solar", family: "home", words: W("power stations?|portable power|solar (?:panels?|generators?|power|setup)|ecoflow|bluetti|jackery|anker solix|home batter(?:y|ies)|backup power|off-?grid|generators?|power outage"), catalog: W("power stations?|portable power|solar (?:panels?|generators?)|generators?|batter(?:y|ies) backup|home batter(?:y|ies)|inverters?") },
   { key: "crypto", label: "Crypto", family: "money", words: W("crypto\\w*|bitcoin|btc|ethereum|eth|blockchain|nfts?|web3|coinbase|binance|kraken|ledger wallet|altcoins?|defi|memecoins?"), catalog: W("crypto\\w*|bitcoin|blockchain|hardware wallets?|crypto wallets?|staking") },
-  { key: "insurance_loans", label: "Insurance & loans", family: "money", words: W("insurance|insurers?|loans?|mortgages?|debt relief|debt free|credit repair|refinanc\\w+|credit scores?|car finance|consolidat\\w+"), catalog: W("insurance|insurers?|loans?|mortgages?|debt|credit|refinanc\\w+") },
+  { key: "insurance_loans", label: "Insurance & loans", family: "money", check: "Loans / credit (interest)", words: W("insurance|insurers?|loans?|mortgages?|debt relief|debt free|credit repair|refinanc\\w+|credit scores?|car finance|consolidat\\w+"), catalog: W("insurance|insurers?|loans?|mortgages?|debt|credit|refinanc\\w+") },
   { key: "courses", label: "Online courses & coding", family: "learn", words: W("skillshare|brilliant|masterclass|coursera|udemy|boot\\.?dev|codecademy|online courses?|learn to code|coding (?:course|bootcamp)|bootcamps?|certifications?"), catalog: W("courses?|classes|lessons?|bootcamps?|certifications?|tutorials?|learn to code") },
   { key: "languages", label: "Language learning", family: "learn", words: W("babbel|duolingo|rosetta stone|busuu|pimsleur|italki|language learning|learn(?:ing)? (?:spanish|french|german|japanese|korean|chinese|italian|english)|polyglot"), catalog: W("language (?:learning|courses?|lessons?)|learn (?:spanish|french|german|japanese|korean|english)") },
   { key: "books", label: "Books & audiobooks", family: "learn", words: W("books?|audiobooks?|audible|kindle|book reviews?|reading list|novels?|blinkist|booktube|what i read"), catalog: W("books?|audiobooks?|e-?books?|novels?|reading|summaries") },
@@ -235,11 +251,50 @@ export const TOPICS: Topic[] = [
   { key: "car_buying", label: "Buying & selling cars", family: "cars", words: W("car buying|buying (?:a|my) (?:used |new )?cars?|used cars?|car auctions?|auctions?|dealerships?|dealers?|carvertical|vin (?:check|decoder)|history reports?|carvana|cars (?:&|and) bids|bring a trailer|trade-?ins?|sell(?:ing)? my car|car prices?|cheapest cars?"), catalog: W("used cars?|car history|vin|vehicle history|auctions?|car finance|dealers?|buy a car|sell your car|car valuations?") },
   { key: "motorcycles", label: "Motorcycles", family: "cars", words: W("motorcycles?|motorbikes?|sport ?bikes?|harley|ducati|kawasaki|triumph|ktm|dirt ?bikes?|motovlog\\w*|riding gear|track day on (?:a|my) bike"), catalog: W("motorcycles?|motorbikes?|riding gear|motorcycle helmets?|leathers") },
   { key: "entertainment", label: "Entertainment & vlogs", family: "fun", words: W("comedy|funny|sketch|pranks?|reacts?|reaction|challenges?|memes?|podcast|vlogs?|commentary|drama|news"), catalog: W("entertainment|streaming|movies?|shows?") },
+  // ---- added Dec 2026: what brands sell, deeper (owner: "everything possible that brand would sell") ------------
+  { key: "tvs_projectors", label: "TVs, projectors & streaming boxes", family: "home", words: W("tvs?|oled tv|qled|projectors?|home theater|home cinema|streaming (?:box|stick)|fire tv|roku|apple tv 4k|nvidia shield|soundbars?"), catalog: W("tvs?|televisions?|projectors?|screens?|streaming (?:devices?|sticks?|boxes)|home theat(?:er|re)") },
+  { key: "vr_glasses", label: "VR & smart glasses", family: "gaming", words: W("vr|virtual reality|quest [23s]|meta quest|psvr\\s?2?|smart glasses|ray-?ban meta|xreal|viture|ar glasses|vision pro"), catalog: W("vr|headsets?|smart glasses|ar glasses|xr") },
+  { key: "phone_accessories", label: "Phone cases & accessories", family: "mobile", words: W("phone cases?|iphone cases?|screen protectors?|dbrand|casetify|spigen|otterbox|phone grips?|phone skins?|magsafe (?:wallet|accessories)"), catalog: W("phone cases?|(?:iphone|galaxy|pixel) cases?|phone covers?|screen protectors?|phone skins?|phone grips?|magsafe|phone (?:stands?|holders?)") },
+  { key: "printers_office", label: "Printers & office gear", family: "computers", words: W("printers?|scanners?|label makers?|laminators?|shredders?|office supplies|ink(?:jet)?|laser printer"), catalog: W("printers?|scanners?|ink|toner|labels?|label makers?|paper|office supplies") },
+  { key: "cloud_backup", label: "Cloud storage & backup", family: "software", words: W("cloud storage|backblaze|pcloud|icloud\\+?|google one|dropbox|onedrive|backup (?:service|strategy)|sync\\.com|idrive"), catalog: W("cloud|storage|backup|sync") },
+  { key: "creative_software", label: "Design & editing software", family: "software", words: W("adobe|photoshop|lightroom|premiere pro|after effects|canva|figma|davinci resolve|final cut|capcut|filmora|affinity (?:photo|designer)|procreate|topaz"), catalog: W("editing software|design software|templates?|presets?|luts?|plugins?|fonts?") },
+  { key: "bags", label: "Bags & backpacks", family: "style", words: W("backpacks?|bags?|tech pouch|everyday bag|peak design|bellroy|nomatic|tomtoc|sling bags?|messenger bags?|camera bags?|laptop bags?|duffel"), catalog: W("backpacks?|bags?|pouches?|slings?|duffels?|totes?|wallets?|laptop sleeves?") },
+  { key: "eyewear", label: "Eyewear", family: "style", words: W("glasses|sunglasses|eyewear|blue light glasses|frames|warby parker|ray-?ban|oakley|contact lenses"), catalog: W("glasses|sunglasses|eyewear|frames|lenses") },
+  { key: "furniture", label: "Furniture & bedding", family: "home", words: W("furniture|sofas?|couches?|beds?|bed frames?|bedding|sheets|duvets?|ikea|wayfair|bookshel(?:f|ves)|wardrobes?"), catalog: W("furniture|sofas?|couches?|beds?|bed frames?|bedding|sheets|duvets?|pillows?|tables?|shelves|cabinets?|wardrobes?") },
+  { key: "cleaning", label: "Cleaning & laundry", family: "home", words: W("cleaning products?|cleaning hacks?|laundry|detergent|stain remover|mop|steam cleaner|carpet cleaner|wet dry vac\\w*|dish ?washer pods?"), catalog: W("cleaners?|cleaning|detergents?|laundry|mops?|sprays?|wipes|sponges?|brushes|vacuums?") },
+  { key: "baby", label: "Baby & kids products", family: "life", words: W("baby (?:gear|products|monitor|carrier|stroller)|strollers?|car seats?|diapers?|nappies|baby formula|nursery|kids (?:clothes|furniture)|toddler (?:gear|toys)"), catalog: W("baby|babies|strollers?|car seats?|diapers?|nursery|toddlers?|kids|infant") },
+  { key: "pet_supplies", label: "Pet food & supplies", family: "life", words: W("pet food|dog food|cat food|kibble|cat litter|dog treats?|pet supplies|chewy|aquarium (?:gear|filter)|pet insurance"), catalog: W("pet food|dog food|cat food|treats?|litter|leash(?:es)?|collars?|harness(?:es)?|aquariums?|pet beds?|toys for (?:dogs|cats)") },
+  { key: "gifts", label: "Gifts & personalised items", family: "life", words: W("gift ideas?|gifts? for|personali[sz]ed gifts?|custom (?:gifts?|prints?)|engraved|photo books?|gift boxes?|subscription box(?:es)?"), catalog: W("gifts?|gift (?:sets?|boxes?|cards?)|personali[sz]ed|custom|engraved") },
+  { key: "fintech", label: "Banking, payments & money apps", family: "money", words: W("revolut|wise\\.com|wise card|monzo|n26|cash app|paypal|neobank|banking app|money transfer|budgeting app|ynab|rocket money|emma app"), catalog: W("banking|payments?|transfers?|cards?|accounts?|budgeting") },
+  { key: "kids_learning", label: "Kids' learning & education", family: "learn", words: W("abcmouse|kids learning apps?|educational toys|math for kids|reading for kids|stem (?:kits?|toys)|kiwico|outschool|tutoring|homeschool curriculum"), catalog: W("stem|educational|learning (?:kits?|toys?|games?)|curriculum|worksheets?|tutoring") },
+  // ---- Islamic & Muslim life ----------------------------------------------------------------------------------
+  { key: "islamic_goods", label: "Islamic products & apps", family: "faith", words: W("prayer mats?|prayer rugs?|janamaz|musallah|quran (?:app|stand|pen|speaker)|tasbih|misbaha|islamic (?:books?|art|decor|gifts?|apps?)|muslim pro|athan|qibla|dua cards?|ramadan (?:calendar|decor|gifts?)|eid gifts?|islamic wall art"), catalog: W("prayer (?:mats?|rugs?|beads)|quran|qur'?an|tasbih|islamic|muslim|ramadan|eid|hajj|umrah|athan|qibla") },
+  { key: "modest_fashion", label: "Modest fashion", family: "faith", words: W("modest (?:fashion|wear|clothing)|hijabs?|abayas?|jilbab|khimar|niqab|thobes?|jubbas?|kaftans?|burkini|islamic clothing"), catalog: W("hijabs?|abayas?|jilbabs?|khimars?|thobes?|jubbas?|kaftans?|burkinis?|modest") },
+  { key: "halal_food", label: "Halal food & dates", family: "faith", words: W("halal (?:food|meat|snacks|certified|meals?)|zabiha|dhabiha|medjool|ajwa|dates (?:box|gift)|halal gummies"), catalog: W("halal|zabiha|dhabiha|medjool|ajwa|dates") },
+  { key: "umrah_travel", label: "Hajj & Umrah travel", family: "faith", words: W("umrah (?:package|trip|guide)|hajj (?:package|trip|guide)|makkah hotels?|madinah hotels?"), catalog: W("umrah|hajj|makkah|madinah|pilgrimage") },
+  // ---- check before you reach out (owner, Dec 2026) — brands that sell these are flagged, never hidden -----------
+  { key: "alcohol", label: "Alcohol", family: "life", check: "Sells alcohol", words: W("beers?|brewery|craft beer|wines?|winery|whiske?y|bourbon|vodka|tequila|cocktails?|liquor|champagne|prosecco|hard seltzers?|wine tasting"), catalog: W("beers?|lagers?|ipas?|wines?|whiske?y|bourbon|vodka|gin|rum|tequila|liqueurs?|spirits|champagne|prosecco|hard cider|hard seltzers?|cocktails?") },
+  { key: "gambling", label: "Gambling & betting", family: "fun", check: "Gambling / betting", words: W("casino|betting|sports ?betting|sportsbook|bet365|draftkings|fanduel|stake\\.(?:com|us)|roobet|poker|slot machines?|online slots|blackjack|roulette|sweepstakes casino|lottery|prize ?picks|underdog fantasy|case opening|skin gambling"), catalog: W("casino|betting|sportsbook|poker|slot machines?|online slots|jackpot|lottery|wager\\w*") },
+  { key: "dating", label: "Dating apps", family: "life", check: "Dating app", words: W("dating apps?|tinder|bumble|hinge|match\\.com|okcupid|grindr|dating site"), catalog: W("dating|dating apps?|online dating") },
+  { key: "smoking", label: "Vapes, tobacco & cannabis", family: "life", check: "Vapes / tobacco / cannabis", words: W("vapes?|vaping|e-?cig\\w*|tobacco|cigars?|cigarettes?|hookah|shisha|nicotine|zyn|nicotine pouches|cannabis|thc|cbd|delta[- ]?8|kratom"), catalog: W("vapes?|e-?liquids?|vape pods?|tobacco|cigars?|hookahs?|shisha|nicotine|cannabis|thc|cbd|gummies (?:thc|cbd)") },
+  { key: "pork", label: "Pork products", family: "life", check: "Sells pork", words: W("pork|bacon|pepperoni|prosciutto|salami|chorizo|pork rinds?"), catalog: W("pork|bacon|ham|pepperoni|prosciutto|salami|chorizo|lard") },
+  { key: "trading", label: "Trading, forex & prop firms", family: "money", check: "Trading / forex", words: W("forex|day trading|options trading|prop firms?|funded (?:trader|account)|ftmo|topstep|etoro|trading platform|cfds?|leverage trading|futures trading|binary options"), catalog: W("forex|cfds?|prop (?:firms?|trading)|funded accounts?|trading platform|day trading|options trading") },
+  { key: "nightlife_adult", label: "Lingerie & adult products", family: "style", check: "Lingerie / adult", words: W("lingerie|onlyfans|adult toys?|sex toys?|intimate (?:wear|products)"), catalog: W("lingerie|intimates|thongs?|sex toys?") },
+
 ];
 
 export const TOPIC = new Map(TOPICS.map((t) => [t.key, t]));
 export const topicLabel = (key: string) => TOPIC.get(key)?.label || "Other";
 export const familyOf = (key: string): FamilyKey | null => TOPIC.get(key)?.family || null;
+/** "Check before you reach out" notes for what a brand sells (strongest first; each once). */
+export function checksOf(sells: { key: string; weight: number }[], min = 0.04): { key: string; label: string; weight: number }[] {
+  const out = new Map<string, { key: string; label: string; weight: number }>();
+  for (const x of [...sells].sort((a, b) => b.weight - a.weight)) {
+    const c = TOPIC.get(x.key)?.check;
+    if (c && x.weight >= min && !out.has(c)) out.set(c, { key: x.key, label: c, weight: x.weight });
+  }
+  return [...out.values()];
+}
 
 // Close pairs: a creator who makes `a` is almost a native home for a brand that sells `b`.
 const CLOSE: [string, string, number][] = [
@@ -265,6 +320,14 @@ const CLOSE: [string, string, number][] = [
   ["productivity", "software", 0.7], ["productivity", "ai_tools", 0.55], ["productivity", "web_hosting", 0.55], ["mobile_games", "games", 0.7], ["streaming_tv", "entertainment", 0.7], ["toys_collectibles", "kids_family", 0.6], ["toys_collectibles", "games", 0.35],
   ["phone_plans", "phones", 0.7], ["phone_plans", "travel", 0.45], ["drones", "cameras", 0.75], ["drones", "creator_gear", 0.5], ["drones", "travel", 0.35],
   ["car_buying", "car_reviews", 0.75], ["car_buying", "insurance_loans", 0.35], ["motorcycles", "car_reviews", 0.45], ["motorcycles", "e_mobility", 0.4], ["motorcycles", "motorsport", 0.45],
+  ["handhelds", "mini_pcs", 0.7], ["handhelds", "games", 0.6], ["handhelds", "consoles", 0.6], ["handhelds", "retro", 0.6], ["handhelds", "laptops", 0.45], ["handhelds", "game_keys", 0.5], ["handhelds", "charging", 0.4],
+  ["outdoors", "survival", 0.8], ["outdoors", "hiking", 0.7], ["outdoors", "knives_edc", 0.7], ["outdoors", "portable_power", 0.6], ["survival", "knives_edc", 0.8], ["survival", "portable_power", 0.6], ["hiking", "survival", 0.6],
+  ["fishing", "water_sports", 0.6], ["fishing", "outdoors", 0.55], ["hunting", "outdoors", 0.55], ["hunting", "knives_edc", 0.65], ["hunting", "survival", 0.55], ["outdoors", "car_accessories", 0.35], ["outdoors", "drones", 0.3],
+  ["tvs_projectors", "streaming_tv", 0.6], ["tvs_projectors", "games", 0.45], ["tvs_projectors", "home_appliances", 0.45], ["vr_glasses", "games", 0.6], ["phone_accessories", "phones", 0.85], ["phone_accessories", "charging", 0.6],
+  ["printers_office", "desk_furniture", 0.5], ["cloud_backup", "software", 0.65], ["cloud_backup", "privacy", 0.5], ["creative_software", "cameras", 0.6], ["creative_software", "creator_gear", 0.65], ["creative_software", "software", 0.6],
+  ["bags", "travel", 0.6], ["bags", "cameras", 0.45], ["bags", "laptops", 0.4], ["bags", "fashion", 0.5], ["eyewear", "fashion", 0.6], ["furniture", "home_decor", 0.7], ["furniture", "sleep", 0.55], ["furniture", "desk_furniture", 0.5],
+  ["cleaning", "home_appliances", 0.7], ["baby", "kids_family", 0.85], ["pet_supplies", "pets", 0.9], ["gifts", "shopping", 0.5], ["fintech", "finance", 0.7], ["kids_learning", "kids_family", 0.7], ["kids_learning", "education", 0.6],
+  ["islamic_goods", "modest_fashion", 0.6], ["islamic_goods", "halal_food", 0.5], ["islamic_goods", "umrah_travel", 0.6], ["modest_fashion", "fashion", 0.6], ["halal_food", "food", 0.75], ["umrah_travel", "travel", 0.7],
   ["food", "home_appliances", 0.5], ["travel", "outdoors", 0.5], ["travel", "cameras", 0.45], ["finance", "software", 0.35], ["education", "software", 0.35], ["music_gear", "audio", 0.6], ["music_gear", "creator_gear", 0.45],
 ];
 const close = new Map<string, number>();
