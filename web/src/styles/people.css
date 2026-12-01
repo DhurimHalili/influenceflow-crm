@@ -1,7 +1,7 @@
 /* People finder — Settings → Finding people + the brand profile panel (components/PeopleFinder.tsx).
    Rank colours: #1 = the theme accent at full strength, #2 / #3 step down, the rest neutral. */
 
-.pf-panel { --pf-r0: var(--accent); --pf-r1: color-mix(in srgb, var(--accent) 72%, var(--text-soft)); --pf-r2: color-mix(in srgb, var(--accent) 48%, var(--muted)); --pf-r3: var(--muted);
+.pf-panel { container-type: inline-size; container-name: pf; --pf-r0: var(--accent); --pf-r1: color-mix(in srgb, var(--accent) 72%, var(--text-soft)); --pf-r2: color-mix(in srgb, var(--accent) 48%, var(--muted)); --pf-r3: var(--muted);
   display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-solid); min-width: 0; }
 .pf-ranker, .pf-settings { --pf-r0: var(--accent); --pf-r1: color-mix(in srgb, var(--accent) 72%, var(--text-soft)); --pf-r2: color-mix(in srgb, var(--accent) 48%, var(--muted)); --pf-r3: var(--muted); }
 
@@ -143,7 +143,7 @@
 .pf-has { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; color: var(--success, #1f9d55); }
 .pf-has.no { color: var(--muted); font-weight: 600; }
 .pf-email { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 12.5px; }
-.pf-email a { color: var(--accent); font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
+.pf-email a { color: var(--accent); font-weight: 700; text-decoration: none; overflow-wrap: break-word; min-width: 0; }
 .pf-email a:hover, .pf-email a:focus-visible { text-decoration: underline; }
 .pf-email button { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; }
 .pf-email button:hover { background: var(--surface-alt); color: var(--text); }
@@ -178,7 +178,8 @@
 .pf-self > a:hover, .pf-self > button:hover, .pf-self > a:focus-visible, .pf-self > button:focus-visible { border-color: var(--accent); color: var(--accent); }
 .pf-tried { color: var(--muted); }
 .pf-likely { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.pf-likely button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px; border-radius: 7px; border: 1px dashed var(--line-strong); background: transparent; color: var(--text); font: inherit; font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+.pf-likely button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px; border-radius: 7px; border: 1px dashed var(--line-strong); background: transparent; color: var(--text); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; text-align: left; }
+.pf-likely button > span { min-width: 0; overflow-wrap: break-word; }
 .pf-likely button:hover, .pf-likely button:focus-visible { border-color: var(--accent); color: var(--accent); }
 .pf-likely a { font-weight: 700; color: var(--accent); font-size: 11.5px; }
 .pf-region { display: inline-flex; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800; color: var(--text); background: var(--surface-alt); border: 1px solid var(--line-strong); white-space: nowrap; }
@@ -207,8 +208,8 @@
 .pf-sl ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .pf-sl-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; background: var(--surface-solid); border: 1px solid var(--line); }
 .pf-sl-row.added { border-color: color-mix(in srgb, var(--success) 35%, var(--line)); }
-.pf-sl-n { width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; color: #fff; background: var(--warning); }
-.pf-sl-n.reg { background: color-mix(in srgb, var(--edge) 80%, var(--text-soft)); }
+.pf-sl-n { width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; color: color-mix(in srgb, var(--warning) 22%, #000); background: var(--warning); }
+.pf-sl-n.reg { color: var(--text); background: var(--surface-alt); border: 1px solid var(--line-strong); }
 .pf-sl-sub { margin: 4px 0 0; font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 
 [data-theme="dark"] .pf-li.exact { color: #70b5f9; }
@@ -422,3 +423,13 @@ fieldset.rules-grid:disabled .rules-steps { opacity: .6; }
 .co-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .co-sub .ctag { font-size: 11.5px; }
 .co-sub .ctag.none { display: none; }
+
+/* The finder lives in a narrow side column at laptop widths and full width elsewhere: rows follow the PANEL's width. */
+@container pf (max-width: 520px) {
+  .pf-person { grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 8px 4px; }
+  .pf-person > .avatar, .pf-person > [class*="avatar"] { display: none; }
+  .pf-person > .pf-acts { grid-column: 1 / -1; justify-self: end; }
+  .pf-sl-row { grid-template-columns: auto minmax(0, 1fr); }
+  .pf-sl-row > .avatar, .pf-sl-row > [class*="avatar"] { display: none; }
+  .pf-sl-row > .pf-acts { grid-column: 1 / -1; justify-self: end; }
+}

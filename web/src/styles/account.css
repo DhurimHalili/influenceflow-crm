@@ -481,7 +481,7 @@
 /* ---------- Settings → AI spending ---------- */
 .aisp { container-type: inline-size; display: grid; gap: 14px; }
 .aisp .c1 { background: var(--accent); } .aisp .c2 { background: var(--success); } .aisp .c3 { background: var(--warning); }
-.aisp .c4 { background: var(--edge); } .aisp .c5 { background: color-mix(in srgb, var(--danger) 70%, var(--warning)); }
+.aisp .c4 { background: color-mix(in srgb, var(--accent) 45%, var(--success)); } .aisp .c5 { background: color-mix(in srgb, var(--danger) 70%, var(--warning)); }
 .aisp-plan { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .aisp-plan button { display: grid; gap: 4px; text-align: left; padding: 13px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--surface-solid); color: var(--text); cursor: pointer; transition: border-color .15s ease-out, box-shadow .15s ease-out; }
 .aisp-plan button b { font-size: 14px; }

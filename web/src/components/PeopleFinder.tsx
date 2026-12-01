@@ -365,6 +365,9 @@ function Clout({ p }: { p: { clout: Power; power_why?: string } }) {
   return <span className={`pf-clout c-${p.clout}`} title={p.power_why || POWER_LABEL[p.clout]}>{p.clout === "budget" && <Crown size={10} aria-hidden="true" />}{POWER_LABEL[p.clout]}</span>;
 }
 
+/** An address that wraps at its natural points (after "@" and dots), never in the middle of a name. */
+const breakable = (email: string) => email.split(/(?<=[@.])/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
+
 /** Where they are and where they were found. */
 function Where({ p }: { p: PersonRow }) {
   const via = VIA[p.found_via || p.source];
@@ -382,7 +385,7 @@ function FindYourself({ p, brand, keyless }: { p: PersonRow; brand: Brand; keyle
   const google = `https://www.google.com/search?q=${encodeURIComponent(`"${name}" "${brand.name}" email`)}`;
   const apollo = `https://app.apollo.io/#/people?qKeywords=${encodeURIComponent(`${name} ${brand.name}`)}`;
   return <span className="pf-self">
-    {likely.length > 0 && <span className="pf-likely" aria-label="Likely addresses">{likely.map((e) => <button type="button" key={e} title="Copy — then check it in Hunter's Email Verifier" onClick={() => void navigator.clipboard?.writeText(e).then(() => toast(`${e} copied — check it before you write`), () => toast("Couldn't copy", "error"))}>{e}<Copy size={10} aria-hidden="true" /></button>)}<a href="https://hunter.io/email-verifier" target="_blank" rel="noopener noreferrer">Verify</a></span>}
+    {likely.length > 0 && <span className="pf-likely" aria-label="Likely addresses">{likely.map((e) => <button type="button" key={e} title="Copy — then check it in Hunter's Email Verifier" aria-label={`Copy ${e}`} onClick={() => void navigator.clipboard?.writeText(e).then(() => toast(`${e} copied — check it before you write`), () => toast("Couldn't copy", "error"))}><span>{breakable(e)}</span><Copy size={10} aria-hidden="true" /></button>)}<a href="https://hunter.io/email-verifier" target="_blank" rel="noopener noreferrer">Verify</a></span>}
     {tried.length > 0 && <small className="pf-tried" title={tried.map((g) => `${g.email} — ${g.status === "invalid" ? "no such inbox" : g.status === "accept_all" ? "catch-all" : "no answer"}`).join("\n")}>{tried.length} address{tried.length === 1 ? "" : "es"} checked · none real</small>}
     <a href={apollo} target="_blank" rel="noopener noreferrer" title="Look them up in Apollo">Apollo</a>
     <a href={google} target="_blank" rel="noopener noreferrer" title="Search the web for their email">Google</a>
@@ -394,7 +397,7 @@ function EmailBit({ p }: { p: PersonRow }) {
   const { toast } = useToast();
   if (!p.email) return null;
   const copy = () => { void navigator.clipboard?.writeText(p.email).then(() => toast("Email copied"), () => toast("Couldn't copy — select it instead", "error")); };
-  return <span className="pf-email"><a href={`mailto:${p.email}`}>{p.email}</a>{p.email_status && <small className={`pf-st ${p.email_status === "verified" ? "ok" : ""}`}>{STATUS_LABEL[p.email_status] || p.email_status}</small>}<button type="button" onClick={copy} aria-label={`Copy ${p.email}`} title="Copy"><Copy size={12} /></button></span>;
+  return <span className="pf-email"><a href={`mailto:${p.email}`}>{breakable(p.email)}</a>{p.email_status && <small className={`pf-st ${p.email_status === "verified" ? "ok" : ""}`}>{STATUS_LABEL[p.email_status] || p.email_status}</small>}<button type="button" onClick={copy} aria-label={`Copy ${p.email}`} title="Copy"><Copy size={12} /></button></span>;
 }
 
 function Actions({ p, brand, added, onAdd, unlocking, onUnlock, keyless }: { p: PersonRow; brand: Brand; added: boolean; onAdd: () => void; unlocking: boolean; onUnlock: () => void; keyless?: boolean }) {
