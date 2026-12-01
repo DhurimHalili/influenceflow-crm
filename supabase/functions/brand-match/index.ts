@@ -647,15 +647,19 @@ async function rereadStored(admin: SupabaseClient, deadline: number, ids: string
   }
   const now = new Date().toISOString();
   // Only the findings and the version marks are written (never a whole row: it would need every column).
-  await pool(changed, 6, async (r) => { await admin.from("creator_videos").update({ mentions: wellFormed(r.mentions), reader_v: READER_V, ...(r.transcript_status === "ok" ? { tx_v: TX_V } : {}), judged_at: null, updated_at: now }).eq("user_id", r.user_id).eq("creator_id", r.creator_id).eq("video_id", r.video_id); });
+  // A creator's changed videos are written (and stamped) only together with rebuilding their deals: a run out of
+  // time leaves that creator unstamped so the next run redoes both — a stamped row with a stale deal on screen
+  // never got rebuilt (Vermax × Logitech stayed "Sure" after its video was fixed, Dec 2026).
+  for (const cid of relinkFor) {
+    const c = creators.get(cid);
+    if (!c || Date.now() > deadline - 15_000) continue;
+    await pool(changed.filter((r) => r.creator_id === cid), 6, async (r) => { await admin.from("creator_videos").update({ mentions: wellFormed(r.mentions), reader_v: READER_V, ...(r.transcript_status === "ok" ? { tx_v: TX_V } : {}), judged_at: null, updated_at: now }).eq("user_id", r.user_id).eq("creator_id", r.creator_id).eq("video_id", r.video_id); });
+    await rebuildLinks(admin, c, await linkRows(admin, c.user_id, c.id)).catch(() => 0);
+  }
   const plain = done.filter((r) => r.transcript_status !== "ok").map((r) => r.video_id);
   const spoken = done.filter((r) => r.transcript_status === "ok").map((r) => r.video_id);
   for (let i = 0; i < plain.length; i += 200) await admin.from("creator_videos").update({ reader_v: READER_V }).in("user_id", ids).in("video_id", plain.slice(i, i + 200));
   for (let i = 0; i < spoken.length; i += 200) await admin.from("creator_videos").update({ reader_v: READER_V, tx_v: TX_V }).in("user_id", ids).in("video_id", spoken.slice(i, i + 200));
-  for (const cid of relinkFor) {
-    const c = creators.get(cid);
-    if (c && Date.now() < deadline - 15_000) await rebuildLinks(admin, c, await linkRows(admin, c.user_id, c.id)).catch(() => 0);
-  }
   return changed.length + done.length;
 }
 
