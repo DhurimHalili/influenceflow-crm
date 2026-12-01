@@ -20,11 +20,13 @@ import { geminiModelFor, noteSpend, paidPlan, spendGate } from "./aiSpend.ts";
 const env = (name: string) => (Deno.env.get(name) || "").trim();
 const keys = () => Array.from(new Set(`${cred("GEMINI_API_KEYS")} ${cred("GEMINI_API_KEY")}`.split(/[\s,;]+/).map((k) => k.trim().replace(/^["']+|["']+$/g, "")).filter((k) => /^[\w.-]{20,300}$/.test(k))));
 const model = () => geminiModelFor("listen");
-// Free tier: 20 clips / 1 h of video a day. Paid plan: the spend guard limits it (~$0.006 a clip on Flash-Lite).
+// 20 clips / 1 h of video a day on every plan (owner, Dec 1 2026: "don't spend on hearing clips"). On a paid plan
+// listening only takes videos that have NO captions (the free helper and transcript services read the rest).
 let paid = false;
-const dailySeconds = () => Math.max(0, Number(env(paid ? "LISTEN_PAID_SECONDS" : "LISTEN_DAILY_SECONDS")) || (paid ? 54_000 : 3600));
+export const listenPaid = () => paid;
+const dailySeconds = () => Math.max(0, Number(env(paid ? "LISTEN_PAID_SECONDS" : "LISTEN_DAILY_SECONDS")) || 3600);
 // Clips a day: Gemini's free daily requests are shared with media-kit and price reading.
-const dailyClips = () => Math.max(0, Number(env(paid ? "LISTEN_PAID_CLIPS" : "LISTEN_DAILY_CLIPS")) || (paid ? 300 : 20));
+const dailyClips = () => Math.max(0, Number(env(paid ? "LISTEN_PAID_CLIPS" : "LISTEN_DAILY_CLIPS")) || 20);
 const nextPacificMidnight = () => {
   const now = new Date();
   const la = new Date(now.toLocaleString("en-US", { timeZone: "America/Los_Angeles" }));

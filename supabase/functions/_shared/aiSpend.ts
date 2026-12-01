@@ -114,9 +114,15 @@ export function dailyCeiling(cfg: SpendConfig, s: SpendState, now = new Date()):
 const nextUtcDay = (now: Date) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 2);
 const nextUtcMonth = (now: Date) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 2);
 
-export type Verdict = { ok: true } | { ok: false; why: "month" | "day"; until: number };
-/** May this task spend now? The free tier always may (Google's own limits apply there). */
-export function spendVerdict(cfg: SpendConfig, s: SpendState, task: SpendTask, now = new Date()): Verdict {
+export type Verdict = { ok: true } | { ok: false; why: "month" | "day" | "search"; until: number };
+/**
+ * Google Search through Gemini stops BEFORE the free 5,000 a month runs out (owner, Dec 1 2026: "cap it at free
+ * search — never $14 per 1,000"), on every plan. 100 are kept back because one answer can run several queries.
+ */
+export const SEARCH_STOP = FREE_SEARCHES - 100;
+/** May this task spend now? The free tier always may (Google's own limits apply there) — except past the free searches. */
+export function spendVerdict(cfg: SpendConfig, s: SpendState, task: SpendTask, now = new Date(), search = false): Verdict {
+  if (search && s.searches >= SEARCH_STOP) return { ok: false, why: "search", until: nextUtcMonth(now) };
   if (!cfg.paid || task === "test") return { ok: true };
   const low = SPEND_TASKS[task].priority === "low";
   if (s.month >= cfg.monthly * (low ? 0.8 : 1)) return { ok: false, why: "month", until: nextUtcMonth(now) };
@@ -174,12 +180,26 @@ export async function spendState(scope = scopeId()): Promise<SpendState> {
 }
 
 /** May this task use Gemini right now (for the key owner of the work running now)? */
-export async function spendGate(task: SpendTask): Promise<Verdict> {
+export async function spendGate(task: SpendTask, opts: { search?: boolean } = {}): Promise<Verdict> {
   const scope = scopeId();
   const cfg = await configFor(scope).catch(() => DEFAULT_SPEND);
-  if (!cfg.paid) return { ok: true };
-  return spendVerdict(cfg, await spendState(scope).catch(() => ({ month: 0, today: 0, searches: 0 })), task);
+  if (!cfg.paid && !opts.search) return { ok: true };
+  return spendVerdict(cfg, await spendState(scope).catch(() => ({ month: 0, today: 0, searches: 0 })), task, new Date(), !!opts.search);
 }
+
+// ---- Brave Search (a member's own free key: $5 of searches a month ≈ 1,000) ----------------------------------
+// The CRM stops at BRAVE_MONTHLY (default 950) so the free credit is never passed and nothing is billed.
+const braveCap = () => Math.max(0, Number(env("BRAVE_MONTHLY")) || 950);
+/** Brave searches used this month by the key owner of the work running now. */
+export async function braveUsed(): Promise<number> {
+  if (!admin) return 0;
+  const { data } = await admin.from("ai_budget").select("units").eq("route", scoped("brave")).gte("day", monthStart()).limit(40);
+  return ((data || []) as { units: number }[]).reduce((n, r) => n + (Number(r.units) || 0), 0);
+}
+/** Room for `n` more Brave searches this month inside the free credit. */
+export async function braveOk(n = 1): Promise<boolean> { return (await braveUsed().catch(() => braveCap())) + n <= braveCap(); }
+export async function noteBrave(n: number) { if (admin && n > 0) await Promise.resolve(admin.rpc("ai_budget_use", { p_route: scoped("brave"), p_units: n })).catch(() => null); }
+export const BRAVE_CAP = braveCap;
 
 type GeminiBody = { usageMetadata?: Usage; candidates?: { groundingMetadata?: { webSearchQueries?: string[] } }[] } | null;
 /** Record what an answer cost (always — on the free tier it shows what the work would cost on a paid plan). */
@@ -224,8 +244,9 @@ export async function spendReport(cfgValue: unknown) {
   const state = { month, today, searches };
   const days = daysIn(now);
   const elapsed = now.getUTCDate();
+  const brave = await braveUsed().catch(() => 0);
   return {
-    cfg, month, today, searches, freeSearches: FREE_SEARCHES,
+    cfg, month, today, searches, freeSearches: FREE_SEARCHES, searchStop: SEARCH_STOP, brave, braveCap: braveCap(),
     ceiling: dailyCeiling(cfg, state, now), days, elapsed,
     // Straight-line estimate for the whole month from the days so far.
     projected: elapsed ? Math.round((month / elapsed) * days * 100) / 100 : 0,

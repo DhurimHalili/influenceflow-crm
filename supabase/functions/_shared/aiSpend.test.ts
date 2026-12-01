@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/aiSpend.test.ts
-import { costOf, dailyCeiling, geminiModelFor, priceOf, readSpendConfig, spendVerdict } from "./aiSpend.ts";
+import { costOf, dailyCeiling, geminiModelFor, priceOf, readSpendConfig, SEARCH_STOP, spendVerdict } from "./aiSpend.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -48,5 +48,9 @@ eq("day over → waits till tomorrow", spendVerdict(cfg, { month: 2, today: 2, s
 eq("month over → waits till next month", spendVerdict(cfg, { month: 31, today: 0, searches: 0 }, "prices", dec1), { ok: false, why: "month", until: Date.UTC(2027, 0, 1, 0, 2) });
 eq("low priority stops at 80% of the month", spendVerdict(cfg, { month: 25, today: 0, searches: 0 }, "verify", new Date("2026-12-20T12:00:00Z")).ok, false);
 eq("tests always run", spendVerdict(cfg, { month: 99, today: 99, searches: 0 }, "test", dec1).ok, true);
+
+eq("search stops before the free 5,000, even on the free tier", spendVerdict({ paid: false, monthly: 10 }, { month: 0, today: 0, searches: SEARCH_STOP }, "site_find", dec1, true).ok, false);
+eq("search under the stop runs", spendVerdict({ paid: true, monthly: 10 }, { month: 0, today: 0, searches: 100 }, "people", dec1, true).ok, true);
+eq("no-search work isn't stopped by the search count", spendVerdict({ paid: false, monthly: 10 }, { month: 0, today: 0, searches: 99999 }, "prices", dec1).ok, true);
 
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all spend-guard tests pass");

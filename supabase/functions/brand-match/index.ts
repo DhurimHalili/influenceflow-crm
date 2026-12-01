@@ -7,7 +7,7 @@ import { brandish, cleanName, combine, dealProof, DIRECTORY, domainFits, nameAsD
 import { brandTopics, contentProfile, TOPIC, TOPICS, topicLabel, videoTopics, type ContentVideo } from "../_shared/taxonomy.ts";
 import { marketsOf, parseHtml, parseShopify, parseShopifyCollections, parseWoo, priceStats, readProgram, siteIsBrand, siteName, type Product, type SiteFacts } from "../_shared/brandSite.ts";
 import { clefStatus, decide, useClefBudget, type ClefQuestion } from "../_shared/clef.ts";
-import { listenConfigured, listenLeft, listenTo, useListenBudget } from "../_shared/listen.ts";
+import { listenConfigured, listenLeft, listenPaid, listenTo, useListenBudget } from "../_shared/listen.ts";
 import { fetchTranscript, txConfigured, txLeft, txProviders } from "../_shared/transcriptApis.ts";
 import { askBrand, askFamily, brandAskConfigured, searchSite, useBrandAskBudget } from "../_shared/brandAsk.ts";
 import { asMember, cred, forgetRing, ringFor, runInRing, scoped, type Ring } from "../_shared/keyring.ts";
@@ -16,7 +16,7 @@ import { clayCompany, clayPeople, hunterCompany, hunterEmail, hunterPeople, hunt
 import { withSite, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
 import { apolloCompany, apolloPeople, apolloUnlock, type FoundPerson } from "../_shared/apollo.ts";
 import { emailGuesses, powerOf, readFinder, seniorityOf, splitName, foldName } from "../../../web/src/lib/peopleFinder.ts";
-import { bravePeople, geminiPeople, profileUrl } from "../_shared/webPeople.ts";
+import { bravePeople, braveSite, geminiPeople, profileUrl } from "../_shared/webPeople.ts";
 import { rankTitles, useKeyStore } from "../_shared/ai.ts";
 import { checkKey, cleanAccount, cleanKey, hintOf, keyFor, openKey, sealKey, SERVICE_NAME, SERVICES, SLOTS, vaultKey, type KeyChoice, type Lookup, type Service } from "../_shared/memberKeys.ts";
 
@@ -533,7 +533,11 @@ async function rebuildLinks(admin: SupabaseClient, c: CreatorRow, rows: VideoRow
 async function listenSome(admin: SupabaseClient, deadline: number, userId: string): Promise<number> {
   if (!listenConfigured() || (await listenLeft()) <= 0) return 0;
   // A video whose captions were read (helper or a transcript service) already has its spoken words: no need to listen.
-  const { data } = await admin.from("creator_videos").select("*").eq("user_id", userId).not("listen", "is", null).is("listened_at", null).neq("transcript_status", "ok").order("paid", { ascending: false }).order("published_at", { ascending: false }).limit(6);
+  // On a paid plan only videos with no captions at all are heard (the free helper and transcript services read
+  // the rest as text, at no AI cost). On the free tier listening costs nothing, so captions-not-tried-yet count too.
+  let q = admin.from("creator_videos").select("*").eq("user_id", userId).not("listen", "is", null).is("listened_at", null);
+  q = listenPaid() ? q.eq("transcript_status", "none") : q.neq("transcript_status", "ok");
+  const { data } = await q.order("paid", { ascending: false }).order("published_at", { ascending: false }).limit(6);
   let done = 0;
   const changed = new Map<string, CreatorRow>();
   for (const r of (data || []) as VideoRow[]) {
@@ -1058,6 +1062,8 @@ async function checkSeen(admin: SupabaseClient, s: SeenRow) {
     if (check !== "site" && check !== "blocked") {
       let found = await duckSite(name).catch(() => "");
       let how = "search";
+      // Brave (a member's free key) before Gemini: the first result that fits the name, checked like the rest.
+      if (!found && cred("BRAVE_API_KEY")) { const hosts = await braveSite(name).catch(() => [] as string[]); const fit = hosts.find((h) => domainFits(name, h)); if (fit) { found = normalizeDomain(fit); how = "brave"; } }
       if (!found) {
         const { data: deal } = await admin.from("creator_brands").select("brand_name, evidence").eq("user_id", s.user_id).eq("brand_key", s.brand_key).in("kind", ["sponsored", "seeded"]).gte("confidence", 0.65).limit(1).maybeSingle();
         if (deal) {
