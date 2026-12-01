@@ -1,6 +1,6 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/sponsors.test.ts
 import { everyday } from "./commonWords.ts";
-import { brandish, cleanName, combine, dealProof, domainFits, nameAsDomain, readTranscript, hostKind, linksToFollow, normalizeDomain, readVideo, sureness, type Known, type VideoIn } from "./sponsors.ts";
+import { brandish, cleanName, imaginedCue, combine, dealProof, domainFits, nameAsDomain, readTranscript, hostKind, linksToFollow, normalizeDomain, readVideo, sureness, type Known, type VideoIn } from "./sponsors.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -244,6 +244,17 @@ eq("a music-licence credit is cut, the sponsor on the same line kept", brands(re
 eq("music provided by NCS is no deal", brands(readVideo(vid({ description: "Music provided by NCS https://ncs.io/x\nThanks to NordVPN for sponsoring https://nordvpn.com/x" }), ctx)).map((x) => x.split("|")[0]), ["NordVPN"]);
 eq("a sponsor named like a credit is still the sponsor", brands(readVideo(vid({ description: "Thanks to Beats by Dre for sponsoring this video! https://beatsbydre.com" }), ctx)).map((x) => x.split("|")[0]), ["Beats by Dre"]);
 eq("stock footage credit is no deal", brands(readVideo(vid({ description: "Stock footage from Storyblocks https://storyblocks.com/x" }), ctx)), []);
+
+// ---- imagined or taken back (Vermax, Dec 2026: "people are going to think it's sponsored by logitech, but no") ----
+const withLogi = { ...ctx, known: [...known, { key: "logitech.com", name: "Logitech", domain: "logitech.com" }] };
+eq("spoken: 'people will think it's sponsored by X, but no' is nothing", readTranscript(capsOf("game on. and it is just from logitech. so i know i'm glazing logitech like people are going to think it's like sponsored by logitech, but no, i mean it's just a decent mouse and it should have a little bit of rgb. i want to plug it in"), withLogi as never).mentions.length, 0);
+eq("spoken: 'i wish this was sponsored by X' is nothing", readTranscript(capsOf("honestly i wish this video was sponsored by logitech because i love this mouse"), withLogi as never).mentions.length, 0);
+eq("spoken: '…sponsored by X? nope' is nothing", readTranscript(capsOf("is this sponsored by logitech nope i just like the mouse"), withLogi as never).mentions.length, 0);
+eq("spoken: a real read with 'it's not just' still counts", trBrands(readTranscript(capsOf("this video is sponsored by logitech. it's not just a mouse it's a whole system"), withLogi as never)), ["Logitech|sponsored"]);
+eq("spoken: 'if you're wondering, today's video is sponsored by X' still counts", trBrands(readTranscript(capsOf("if you're wondering today's video is sponsored by logitech and their new mouse"), withLogi as never)), ["Logitech|sponsored"]);
+eq("spoken: 'thanks to X for sponsoring' still counts", trBrands(readTranscript(capsOf("big thanks to logitech for sponsoring this video and sending the mouse"), withLogi as never)), ["Logitech|sponsored"]);
+eq("description: 'you'd think this is sponsored by X — it isn't' is no deal", brands(readVideo(vid({ description: "You'd think this is sponsored by Logitech, but no, I bought it. https://logitech.com/mouse" }), withLogi)).filter((x) => x.endsWith("|sponsored")), []);
+yes("imaginedCue reads the before / after words", imaginedCue("people are going to think it's like ", " logitech, but no") && !imaginedCue("this video is ", " logitech and their mouse"));
 
 if (fail) { console.log(`\n${fail} failing`); (globalThis as { process?: { exit: (n: number) => void } }).process?.exit(1); }
 else console.log("\nall sponsor tests pass");

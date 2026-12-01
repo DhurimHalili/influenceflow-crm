@@ -47,10 +47,10 @@ const lossIcons: Record<string, typeof CircleDollarSign> = {
 const navSections = [
   { label: "Overview", items: [{ to: "/app", label: "Dashboard", icon: LayoutDashboard, end: true }, { to: "/app/reports", label: "Reports", icon: TrendingUp }] },
   { label: "Manage", items: [
-    { to: "/app/inbound", label: "Inbound", icon: Inbox },
     { to: "/app/influencers", label: "Influencers", icon: Users },
-    { to: "/app/autopilot", label: "Autopilot", icon: PlaneTakeoff },
     { to: "/app/brands", label: "Brands", icon: Building2 },
+    { to: "/app/autopilot", label: "Autopilot", icon: PlaneTakeoff },
+    { to: "/app/inbound", label: "Inbound", icon: Inbox },
     { to: "/app/match", label: "Match", icon: Handshake },
     { to: "/app/campaigns", label: "Campaigns", icon: BarChart3 },
     { to: "/app/invoices", label: "Invoices", icon: Receipt },

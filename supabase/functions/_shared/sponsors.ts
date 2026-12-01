@@ -469,7 +469,7 @@ export function readVideo(v: VideoIn, ctx: ReadContext): Reading {
     // Known brands written anywhere on a cue line ("#ad Corsair 6500X").
     // ("Remaking the Crystal XBOX — thank you Fanttik for sponsoring" names Fanttik, not Xbox.)
     if (cueKind && cueKind !== "affiliate" && !named.length) for (const k of namesIn(naked, idx)) named.push({ name: k.name, kind: cueKind });
-    const negated = NOT_SPONSORED.test(cueText);
+    const negated = NOT_SPONSORED.test(cueText) || imaginedIn(cueText);
 
     let usedName = false;
     for (const url of line.urls) {
@@ -702,6 +702,22 @@ const SPOKEN_SPONSOR = /\b(?:(?:this|today'?s) (?:video|episode|stream) is (?:sp
 const SPOKEN_SEEDED = /\b(?:sent (?:me|us|over|this|these|it) (?:over|out)?|(?:was|were) sent (?:to (?:me|us) )?by|(?:were|was) (?:kindly )?provided by|provided (?:to (?:me|us) )?by|(?:kindly )?(?:gifted|loaned|lent) (?:to )?(?:me|us)|for sending (?:this|these|me|us|it|over)|review (?:unit|sample) (?:from|provided)|courtesy of)\b/g;
 const SPOKEN_CODE = /\b(?:use (?:my |the |our )?(?:code|link)|with (?:my |the )?code|code [a-z0-9]{3,16} (?:at|for|to get)|(?:the )?(?:first )?link (?:is )?(?:in|down in|below in) the description|link below)\b/g;
 const SPOKEN_NO = /\b(?:(?:is|was|it'?s|this is)(?: not|n'?t) (?:a )?sponsored|not (?:a )?sponsored|no ?one (?:paid|sponsored)|nobody (?:paid|sponsored)|not an ad\b|bought (?:it|this|these|them) (?:myself|with my own money)|no sponsor)/;
+// "People are going to think it's sponsored by Logitech, but no" (Vermax, Dec 2026): a cue that is
+// imagined, wished for or taken back is not a deal. Checked on the words right before the cue (a thinking /
+// wishing word followed only by filler) and right after it (a "but no" within the next few words).
+const FLAT = (t: string) => ` ${t.toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, " ").trim()} `;
+const FILLER = "(?:that|this|it|its|is|was|were|be|been|being|video|whole|thing|the|like|kinda|kind|of|totally|really|just|all|im|i|we|you|they|got|get|getting|gonna|going|to|a|an|some|sort|literally|probably|definitely|gets|channel|thats|me|my)";
+const IMAGINED_BEFORE = new RegExp(`\\b(?:think|thinks|thought|assume|assumes|assumed|assuming|accuse|accuses|accused|accusing|ask(?:s|ed|ing)? (?:me )?(?:if|whether)|wish|wished|wishing|imagine|imagining|pretend|pretending|hope|hoped|hoping|dream|dreaming|(?:gonna|going to|will|might|would|could|may) (?:say|comment|think|assume)|if)(?: ${FILLER})* $`);
+const TAKEN_BACK_AFTER = /^ (?:[a-z0-9]+ ){0,5}?(?:but (?:no|nope|nah|not really|its not|it is not|it isnt|it wasnt|theyre not|they are not|unfortunately not|sadly not|i bought|i paid|im not)|nope|nah|just kidding|im kidding|jk|its not (?:sponsored|paid|an ad|though|at all|really)|not sponsored|not paid|which (?:it|its|they) (?:isnt|is not|wasnt|arent|is not))\b/;
+/** The cue at this spot is imagined ("people will think it's sponsored by X") or taken back ("…by X, but no"). */
+export function imaginedCue(before: string, after: string): boolean {
+  return IMAGINED_BEFORE.test(FLAT(before.slice(-90))) || TAKEN_BACK_AFTER.test(FLAT(after.slice(0, 90)));
+}
+/** A sentence whose sponsor words are all imagined or taken back (descriptions: "you'd think this is sponsored by X — it isn't"). */
+export function imaginedIn(text: string): boolean {
+  const cues = [...text.matchAll(/\b(?:sponsored|paid (?:promotion|partnership)|an ad\b|sent (?:me|us))/gi)];
+  return cues.length > 0 && cues.every((m) => imaginedCue(text.slice(0, m.index!), text.slice(m.index! + m[0].length)));
+}
 // Their spoken words say it's a deal (used by the proof check on transcript quotes).
 const SAID_ALOUD = new RegExp(`${SPOKEN_SPONSOR.source}|${SPOKEN_SEEDED.source}`, "i");
 const SPOKEN_DOMAIN = /\b([a-z0-9][a-z0-9-]{2,30})\s?(?:dot|\.)\s?(com|co|io|net|gg|org|de|tv|app|ai|co\.uk)\b/g;
@@ -798,7 +814,9 @@ export function readTranscript(caps: Caption[], ctx: ReadContext & { local?: Men
     if (pushed && sponsorCue) return { key: pushed.key, name: pushed.name, domain: pushed.domain, domainFrom: pushed.domainFrom, how: "pushed" };
     const guess = cleanName(capture || "");
     if (guess && guess.split(" ").length <= 3 && !everyday(guess)) {
-      const k = idx.byName.get(norm(guess));
+      // "sponsored by logitech and their mouse": the known name may be only the first word of the capture.
+      const k = idx.byName.get(norm(guess)) || (guess.includes(" ") ? idx.byName.get(norm(guess.split(" ")[0])) : undefined);
+      if (k && PLATFORM_WORDS.has(norm(k.name))) return null;
       if (k) return { key: k.domain || nameKey(k.name), name: k.name, domain: k.domain, domainFrom: k.domain ? "known" : "", how: "known" };
       return { key: nameKey(guess), name: guess.replace(/\b\w/g, (c) => c.toUpperCase()), domain: "", domainFrom: "", how: "guess" };
     }
@@ -813,6 +831,7 @@ export function readTranscript(caps: Caption[], ctx: ReadContext & { local?: Men
   for (const c of cues.slice(0, 60)) {
     const win = windowOf(c.at);
     if (SPOKEN_NO.test(win.text)) continue;
+    if (imaginedCue(text.slice(Math.max(0, c.at - 90), c.at), text.slice(c.at + c.len, c.at + c.len + 90))) continue;
     const cueAt = c.at - starts[win.from];
     // The words right after "sponsored by" are the likeliest name.
     const after = c.kind === "sponsored" && !c.capture ? text.slice(c.at + c.len, c.at + c.len + 40).trim().split(/\s+/).slice(0, 2).join(" ") : c.capture;

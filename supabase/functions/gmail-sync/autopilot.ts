@@ -25,6 +25,7 @@ import { followupsPaused, modeOn, normalizeWeekend } from "../../../web/src/lib/
 import { awakeAt, hash, planTimes, type PlanItem } from "../../../web/src/lib/smartTime.ts";
 import { dayEndIn, dayKeyIn, dayStartIn, localMinute, offsetMin, validZone } from "../../../web/src/lib/zones.ts";
 import { rankFollowups, QuotaExhausted } from "../_shared/ai.ts";
+import { asMember } from "../_shared/keyring.ts";
 import { bodyOf, headerOf, htmlToText, isMine, pickSendAs, pickTarget, quoteAttr, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import type { Creator, EmailEvent, Followup, FollowupRules } from "../../../web/src/lib/autopilot.ts";
 import { brandReason, cancelBrandOnReply, loadBrandWorld, type BrandWorld } from "./brandAutopilot.ts";
@@ -546,20 +547,30 @@ export async function tick(admin: Admin, kit: Kit, deadline: number) {
     const claimed: QueueRow[] = [];
     for (const id of ids) { const q = await claim(admin, id); if (q) claimed.push(q); }
     if (!claimed.length) continue;
-    const w = await worldFor(admin, userId, claimed);
-    for (const q of claimed) {
-      if (Date.now() > deadline) { await admin.from("autosend_queue").update({ status: "pending" }).eq("id", q.id); continue; }
-      const out = await sendOne(admin, kit, q, rows, w);
-      await settle(admin, kit, q, out, rows);
-      if (out.status === "sent") sent++; else if (out.status === "cancelled") cancelled++; else if (out.status === "failed") failed++;
-    }
+    // On this member's own keys (keyring.ts): nothing here may run on another member's or the owner's.
+    let started = false;
+    await asMember(admin, userId, async () => {
+      started = true;
+      const w = await worldFor(admin, userId, claimed);
+      for (const q of claimed) {
+        if (Date.now() > deadline) { await admin.from("autosend_queue").update({ status: "pending" }).eq("id", q.id); continue; }
+        const out = await sendOne(admin, kit, q, rows, w);
+        await settle(admin, kit, q, out, rows);
+        if (out.status === "sent") sent++; else if (out.status === "cancelled") cancelled++; else if (out.status === "failed") failed++;
+      }
+    }).catch(async () => {
+      // Their keys couldn't be read: nothing was sent, so the rows go back to wait. (Once sending started, a row
+      // left "sending" goes through the stale check above — never sent twice.)
+      if (!started) await admin.from("autosend_queue").update({ status: "pending" }).in("id", claimed.map((q) => q.id)).eq("status", "sending");
+    });
   }
   // The night fill, for members who turned it on (each checked every 15 minutes while it's their fill time).
   const { data: fillers } = await admin.from("profiles").select("id, access, preferences").eq("preferences->autopilot->>fill", "true").limit(500);
   for (const m of (fillers || []) as { id: string; access: string; preferences: Prefs }[]) {
     if (Date.now() > deadline - 20_000) break;
     if (m.access && m.access !== "approved") continue;
-    filled += await fillFor(admin, kit, m.id, m.preferences, false).catch(() => 0);
+    // The fill asks the AI which words fit each person: on THIS member's AI keys only (never the owner's).
+    filled += await asMember(admin, m.id, () => fillFor(admin, kit, m.id, m.preferences, false)).catch(() => 0);
   }
   return { sent, cancelled, failed, filled };
 }

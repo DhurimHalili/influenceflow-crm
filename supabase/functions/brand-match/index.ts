@@ -50,7 +50,8 @@ const ALLOWED_ORIGINS = new Set([new URL(APP_URL).origin, "http://localhost:5173
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const READER_V = 8;
 /** Rules for what was heard in a video (readTranscript). Rows read by older rules are judged again from the
- *  matching lines kept in transcript_hits (cron step 3c) — v2: everyday-word brands, sponsor binding (Nov 2026); v3: an everyday word must BE the cue's object ("a beta build he sent me" is no brand). */
+ *  matching lines kept in transcript_hits (cron step 3c) — v2: everyday-word brands, sponsor binding (Nov 2026); v3: an everyday word must BE the cue's object ("a beta build he sent me" is no brand). Dec 2026: an imagined or taken-back cue ("people will think it's sponsored by X, but no") is no deal — only the
+ *  ~250 rows whose stored lines could match were set back to tx_v 2 by SQL (a version bump would re-read all 21k). */
 const TX_V = 3;
 // Brand research version: 2 = Gemini reads sites that block robots or say too little.
 const INTEL_V = 2;
