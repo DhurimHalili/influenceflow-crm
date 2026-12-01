@@ -57,6 +57,7 @@ export function CoverageStrip() {
       <span>{line.text}</span>
       <em>{line.action === "install" ? (h.missing ? "Add it back" : "Turn on — free") : line.action === "update" ? "Update" : "Details"}</em>
     </button>
+    {st.tx?.out?.length ? <p className="mx-helper-tx mx-tx-out mx-cover-out" role="alert"><Captions size={14} aria-hidden="true" /><span><b>{st.tx.out.map((x) => `${TX_NAME[x.name] || x.name} ${x.why === "credits" ? "is out of credits" : "refused its key"}`).join(" · ")}.</b> It stopped reading captions. Top up that account, or put a new key in Supabase → Edge Functions → Secrets — the free helper keeps reading meanwhile.</span></p> : null}
     {sheet && <HelperSheet onClose={() => setSheet(false)} />}
   </section>;
 }
@@ -103,6 +104,7 @@ function HelperSheet({ onClose }: { onClose: () => void }) {
         </ol>
         <div className="mx-helper-actions"><Button size="sm" variant="secondary" loading={checking} onClick={async () => { setChecking(true); await h.recheck(); setChecking(false); }}>I've installed it — check</Button></div>
       </>}
+      {m.status?.tx?.out?.length ? <p className="mx-helper-tx mx-tx-out" role="alert"><Captions size={14} aria-hidden="true" /><span><b>{m.status.tx.out.map((x) => `${TX_NAME[x.name] || x.name} ${x.why === "credits" ? "is out of credits" : "refused its key"}`).join(" · ")}.</b> It stopped reading captions. Top up that account, or put a new key in Supabase → Edge Functions → Secrets — the free helper keeps reading meanwhile.</span></p> : null}
       {m.status?.tx?.services.length ? <p className="mx-helper-tx"><Captions size={14} aria-hidden="true" /><span><b>Transcript services: {m.status.tx.services.map((x) => TX_NAME[x] || x).join(", ")}</b> read paid-labelled videos first, from the server — {m.status.tx.left ? `${m.status.tx.left} more today` : "today's free allowance is used, more tomorrow"}. The helper reads everything else.</span></p> : null}
       <section className="mx-helper-why">
         <h4>Why a helper?</h4>

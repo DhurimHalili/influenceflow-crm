@@ -68,10 +68,10 @@ export function AiSpendSettings() {
     {!cloud ? <p className="lk-note">Sign in to your cloud workspace to see AI spending.</p> : <>
       <div className="aisp-plan" role="radiogroup" aria-label="Your Gemini plan">
         <button type="button" role="radio" aria-checked={!saved.paid} className={!saved.paid ? "on" : ""} onClick={() => saved.paid && save({ ...saved, paid: false }, "Free tier — nothing is capped by the CRM")}>
-          <b>Free tier</b><small>Google limits how much you can use each day. Nothing costs money; the numbers below show what it would cost on a paid plan.</small>
+          <b>Free tier</b><small>Google limits how much you can use each day. Nothing costs money; the numbers below show what it would cost with billing on.</small>
         </button>
-        <button type="button" role="radio" aria-checked={saved.paid} className={saved.paid ? "on" : ""} onClick={() => !saved.paid && save({ ...saved, paid: true }, `Paid plan — capped at ${usd(saved.monthly)} a month`)}>
-          <b>Paid plan</b><small>You pay per use. The CRM stops Gemini at your monthly cap and spreads it over the month.</small>
+        <button type="button" role="radio" aria-checked={saved.paid} className={saved.paid ? "on" : ""} onClick={() => !saved.paid && save({ ...saved, paid: true }, `Pay as you go — capped at ${usd(saved.monthly)} a month`)}>
+          <b>Pay as you go</b><small>Billing is on for your Gemini API key in Google AI Studio (not the Gemini app subscription — that has no API use). The CRM stops at your monthly cap.</small>
         </button>
       </div>
 

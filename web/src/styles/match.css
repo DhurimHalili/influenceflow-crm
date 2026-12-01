@@ -695,3 +695,6 @@ button.mx-deal:hover { border-color: var(--kc); box-shadow: var(--shadow-sm); }
 .mx-sells-fit li strong { overflow: hidden; font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis; }
 .mx-sells-fit li small { color: var(--muted); font-size: 11px; }
 .mx-sells-fit li.more { display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+.mx-helper-tx.mx-tx-out { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); background: color-mix(in srgb, var(--danger) 8%, var(--surface-solid)); color: var(--text); }
+.mx-helper-tx.mx-tx-out > svg { color: var(--danger); flex: none; }
+.mx-cover-out { flex-basis: 100%; margin: 4px 0 0; }
