@@ -539,3 +539,7 @@
   .aisp-row.head > :nth-child(2) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .aisp-plan button { transition: none; } }
+
+/* Your API keys: two cards a row only when the settings column really has room (it is ~500px at laptop widths). */
+#keys .settings-body { container-type: inline-size; }
+@container (max-width: 640px) { #keys .lk-grid { grid-template-columns: minmax(0, 1fr); } }
