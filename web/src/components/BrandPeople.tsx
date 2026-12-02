@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, GripVertical, Hand, Inbox, Layers, Pin, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, Globe2, GripVertical, Hand, Inbox, Layers, Pin, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
@@ -7,6 +7,7 @@ import { copyText } from "../lib/clipboard";
 import { brandLanes, flagFor, leadLane, type Lane } from "../lib/followupEngine";
 import { arrange, nextMove, overlap, planB, reorder, ROLE_LABEL, ROLES, type Arranged, type Phase, type Role } from "../lib/reachPlan";
 import { useCompanies } from "./CompanyLens";
+import { scopeOf } from "../lib/titleParts";
 import { nextOf, phaseOf, PlanBar, RoleChip, storedOf, Tier, useRank, type Step } from "./ReachPlan";
 import { useSessionState } from "../hooks/useSessionState";
 import { findCountry } from "../lib/countries";
@@ -125,6 +126,8 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
   const pointed = [...lane.events].reverse().find((e) => e.direction === "in" && e.intent_to && (e.intent === "redirect" || e.intent === "away"));
   const suggest = pointed?.intent_to && !known.has(pointed.intent_to.toLowerCase()) ? pointed.intent_to.toLowerCase() : "";
   const a = plan?.a;
+  // What their job covers (Global / a region) — never where they live; that's the place chip.
+  const cover = c ? scopeOf(c.scope, c.title) : { kind: "" as const, label: "", full: "" };
   const grip = (e: React.KeyboardEvent) => { if (!plan) return; if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); plan.onMove(e.key === "ArrowUp" ? -1 : 1); } };
   return <article id={c ? `bp-${c.id}` : undefined} className={`bpl tone-${line.tone}${lead ? " is-lead" : ""} kind-${lane.kind}${a ? ` role-${a.role}` : ""}${plan?.drag.dragging ? " dragging" : ""}${plan?.drag.target ? " drop-here" : ""}`}
     onDragOver={plan ? (e) => { e.preventDefault(); e.stopPropagation(); plan.drag.over(); } : undefined} onDrop={plan ? (e) => { e.preventDefault(); e.stopPropagation(); plan.drag.drop(); } : undefined}>
@@ -137,6 +140,7 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
           {plan && a && <RoleChip a={a} name={name} onSet={plan.onRole} onPin={plan.onPin} />}
           {lead && <em className="bpl-tag lead">Next up</em>}
           {a?.team && <em className="bpl-tag team" title={`Team: ${a.team}`}><Layers size={10} aria-hidden="true" /> {a.team}</em>}
+          {cover.kind && <em className={`bpl-tag scope ${cover.kind}`} title={`Covers: ${cover.full}`}><Globe2 size={10} aria-hidden="true" /> {cover.label}</em>}
           {c?.country ? <em className="bpl-tag place" title={`Based in ${placeName(c.country)}`}><MapPin size={10} aria-hidden="true" /> {placeName(c.country)}</em>
             : c && <button type="button" className="bpl-tag missing" onClick={() => onEdit(c)} title="Autopilot sends to them only in their working hours — add where they work"><AlertTriangle size={10} aria-hidden="true" /> Country missing</button>}
           {c && !["new", "contacted"].includes(c.pipeline_status) && <StatusBadge status={c.pipeline_status} />}
@@ -208,7 +212,7 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const view = companies.get(brand.id);
   const employees = view?.employees?.v ?? view?.estimate?.v ?? null;
   const live = useMemo(() => contacts.filter((c) => !(c as { archived_at?: string | null }).archived_at), [contacts]);
-  const arranged = useMemo(() => arrange(live.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, status: c.pipeline_status, plan: c.plan })), brand.name, { employees }), [live, brand.name, employees]);
+  const arranged = useMemo(() => arrange(live.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, status: c.pipeline_status, plan: c.plan, scope: c.scope })), brand.name, { employees }), [live, brand.name, employees]);
   const planOf = useMemo(() => new Map(arranged.map((a) => [a.id, a])), [arranged]);
   const laneOf = useMemo(() => new Map(lanes.filter((l) => l.contact).map((l) => [l.contact!.id, l])), [lanes]);
   const phases = useMemo(() => new Map(arranged.map((a) => [a.id, laneOf.get(a.id) ? phaseOf(laneOf.get(a.id)!) : "unsent" as Phase])), [arranged, laneOf]);

@@ -479,6 +479,8 @@ export interface BrandContact {
   lost_reason: string;
   lost_at: string | null;
   created_at: string;
+  /** What they cover: "Global", "Global / US", "Europe" — '' = not said (lib/titleParts.ts). */
+  scope?: string;
   /** Their place in the brand's email order — Budget owner / Plan B / Leave out (lib/reachPlan.ts). null = the rules decide. */
   plan?: StoredPlan | null;
 }

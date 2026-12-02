@@ -590,3 +590,6 @@ button.rp-tier-head:focus-visible { outline: 2px solid var(--accent); outline-of
 .rp-pick-opt.role-skip.on > svg { color: var(--text-soft); }
 .rp-pick-auto { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .rp-pick-opt { transition: none; } }
+/* What a brand person's job covers (Global / a region) — never where they live (that's the place chip). */
+.bpl-tag.scope.global { color: color-mix(in srgb, var(--accent) 80%, var(--text)); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, var(--surface-solid)); }
+.bpl-tag.scope.regional { color: var(--text-soft); border-style: dashed; }

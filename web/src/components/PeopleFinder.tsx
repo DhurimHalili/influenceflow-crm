@@ -15,6 +15,7 @@ import { dateLabel } from "../lib/utils";
 import type { Brand, BrandContact } from "../types";
 import { Avatar, Button } from "./ui";
 import { announceSearch } from "./ReachPlan";
+import { splitTitle } from "../lib/titleParts";
 
 // People finder (owner's rule): the titles you rank in Settings → Finding people decide who comes first at a
 // brand. "Find people" asks Apollo (free) for everyone at the brand's website with those titles, ranked here
@@ -251,9 +252,11 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     const made: { person: PersonRow; contact: BrandContact }[] = [];
     for (const p of fresh) {
       const unlocked = !!p.last_name;
+      // A pasted / found title stays the job title: a place or scope after a " | " goes to Based in / Covers.
+      const parts = splitTitle(p.title);
       const contact = data.addContact({
-        brand_id: brand.id, first_name: p.first_name, last_name: p.last_name || (p.last_hint ? `${p.last_hint.charAt(0).toUpperCase()}.` : ""), title: p.title, email: p.email,
-        linkedin_url: p.linkedin_url || linkedinSearch(p, brand.name), country: countryIn(p.location), pipeline_status: "new", date_contacted: null,
+        brand_id: brand.id, first_name: p.first_name, last_name: p.last_name || (p.last_hint ? `${p.last_hint.charAt(0).toUpperCase()}.` : ""), title: parts.title || p.title, email: p.email, scope: parts.scope,
+        linkedin_url: p.linkedin_url || linkedinSearch(p, brand.name), country: countryIn(p.location) || parts.country, pipeline_status: "new", date_contacted: null,
         notes: `Found with ${VIA[p.found_via || p.source] || "a search"} · ${p.title || "role not listed"}${p.power ? ` · ${POWER_LABEL[p.power as Power] || ""}` : ""}${p.location ? ` · ${p.location}` : ""}.${p.email ? "" : unlocked ? "" : " The LinkedIn link is a search until you press Get email."}`,
       });
       made.push({ person: p, contact });
