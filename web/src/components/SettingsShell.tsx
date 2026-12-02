@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, Building, CalendarDays, ChevronRight, CornerUpLeft, Database, FileText, Gauge, KeyRound, Layers, LockKeyhole, Mail, Search, Sparkles, Target, UserRound, Users, UsersRound, Wallet, X, Youtube, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Bell, Building, CalendarDays, ChevronRight, CornerUpLeft, Database, EyeOff, FileText, Gauge, KeyRound, Layers, LockKeyhole, Mail, Search, Sparkles, Target, UserRound, Users, UsersRound, Wallet, X, Youtube, type LucideIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -30,6 +30,7 @@ export const SETTINGS_SECTIONS: Section[] = [
   { id: "people", label: "Finding people", icon: UsersRound, words: "people finder titles job titles decision makers apollo hunter seniority brand contacts" },
   { id: "keys", label: "Your API keys", icon: KeyRound, words: "api keys youtube gemini groq cloudflare openrouter apollo hunter clay brave pay as you go paid key" },
   { id: "ai-spend", label: "AI spending", icon: Wallet, words: "ai spending gemini cost money billing pay as you go free tier cap budget flash decision model" },
+  { id: "ai-privacy", label: "AI privacy", icon: EyeOff, words: "ai privacy training train data google gemini free paid groq cloudflare openrouter switch off turn off private emails" },
   { id: "team", label: "Team", icon: Users, words: "team teammates leaderboard invite members" },
   { id: "reminders", label: "Notifications", icon: Bell, words: "notifications weekly report email sunday monday backup reminders alerts" },
   { id: "data", label: "Data & backup", icon: Database, words: "data backup export import excel csv json workbook download restore" },
@@ -44,7 +45,7 @@ export const SETTINGS_GROUPS: Group[] = [
   { id: "you", label: "You", icon: UserRound, blurb: "Name, agency, password, look", sections: ["profile", "security", "workspace"] },
   { id: "email", label: "Email & follow-ups", icon: Mail, blurb: "Gmail, daily goal, follow-up rules and words", sections: ["gmail", "coach", "followups", "weekend", "follow-templates", "reply", "templates"] },
   { id: "find", label: "Finding creators & people", icon: UsersRound, blurb: "YouTube stats, scoring, who to reach at brands", sections: ["youtube", "scoring", "people"] },
-  { id: "keys", label: "Keys & AI", icon: KeyRound, blurb: "Your API keys and what the AI may spend", sections: ["keys", "ai-spend"] },
+  { id: "keys", label: "Keys & AI", icon: KeyRound, blurb: "Your API keys and what the AI may spend", sections: ["keys", "ai-spend", "ai-privacy"] },
   { id: "team", label: "Team & alerts", icon: Bell, blurb: "Teammates and the weekly report", sections: ["team", "reminders"] },
   { id: "data", label: "Data & safety", icon: Database, blurb: "Excel, backup, import, version, delete", sections: ["data", "version", "danger"] },
 ];

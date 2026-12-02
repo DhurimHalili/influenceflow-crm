@@ -269,6 +269,19 @@ const record = (extra: Record<string, unknown> = {}) => ({ type: "creator" as co
   check("Fri night, 1-day wait: Monday is the wait, Tuesday 00:01 due", [followupState(record(), [], [fri], r1, new Date("2026-11-16T23:59:00")).kind, followupState(record(), [], [fri], r1, new Date("2026-11-17T00:01:00")).kind], ["waiting", "due"]);
 }
 
+// Every-day waits keep the clock time (owner, Dec 2026 — Mary emailed at 9 PM): 1 day = tomorrow 9 PM, not midnight.
+{
+  const cal1 = { ...rules, gaps: [1, 1, 1, 1], then: 1, gap_unit: "calendar" as const };
+  const mary = ev("out", "2026-11-17T21:00:00");
+  check("9 PM Tue + 1 day: not due at midnight", followupState(record(), [], [mary], cal1, new Date("2026-11-18T00:05:00")).kind, "waiting");
+  check("…not due at 8:59 PM Wed", followupState(record(), [], [mary], cal1, new Date("2026-11-18T20:59:00")).kind, "waiting");
+  check("…due from 9 PM Wed", followupState(record(), [], [mary], cal1, new Date("2026-11-18T21:00:00")).kind, "due");
+  const waiting = followupState(record(), [], [mary], cal1, new Date("2026-11-18T10:00:00"));
+  check("the reminder says the time", /from 9:00\sPM/.test(flagFor(waiting)?.long || ""), true);
+  const fri = ev("out", "2026-11-20T21:00:00");
+  check("Fri 9 PM + 1 day lands on Saturday: Monday 9 PM", [followupState(record(), [], [fri], cal1, new Date("2026-11-23T20:00:00")).kind, followupState(record(), [], [fri], cal1, new Date("2026-11-23T21:01:00")).kind], ["waiting", "due"]);
+}
+
 // Autopilot's emails count once: waiting = scheduled (by Autopilot), sent = sent until the sync brings the real one.
 {
   const q = (id: string, status: string, gmail_id = "") => ({ id, creator_id: "c1", mailbox: "Me@X.com", thread_id: "t1", send_at: "2026-11-17T21:00:00Z", status, gmail_id, sent_at: status === "sent" ? "2026-11-17T21:00:05Z" : null });

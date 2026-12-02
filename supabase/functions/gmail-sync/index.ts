@@ -1,3 +1,4 @@
+import { dropMailOffers, normalizeRateHistory } from "../_shared/negotiation.ts";
 import { useSpendStore } from "../_shared/aiSpend.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
@@ -859,7 +860,7 @@ async function markGone(admin: Admin, userId: string, mailbox: string, changes: 
       // It never reached them — so it was never sent: forget it (and put back a status only it moved).
       if (isUndoSend(r.direction, next, r.at, r.gone_at)) {
         const { error: del } = await admin.from("email_events").delete().eq("id", r.id).eq("user_id", userId);
-        if (!del) { unsent.set(r.entity_id, r.entity_type === "brand" ? "brand" : "creator"); moved++; }
+        if (!del) { unsent.set(r.entity_id, r.entity_type === "brand" ? "brand" : "creator"); moved++; await forgetMailOffers(admin, userId, [{ entityId: r.entity_id, type: r.entity_type, gmailId: r.gmail_id }]); }
         continue;
       }
       const { error: upd } = await admin.from("email_events").update({ gone: next, gone_at: next ? r.gone_at || nowIso : null, gone_checked_at: nowIso }).eq("id", r.id).eq("user_id", userId);
@@ -938,6 +939,7 @@ async function recheckScheduled(admin: Admin, userId: string, token: string, mai
   }
   if (!gone.length) return { sent, cancelled: 0, waiting };
   await admin.from("email_events").delete().eq("user_id", userId).in("gmail_id", gone);
+  await forgetMailOffers(admin, userId, data.filter((r) => gone.includes(r.gmail_id) && r.direction === "out").map((r) => ({ entityId: r.entity_id as string, type: r.entity_type as string, gmailId: r.gmail_id as string })));
   const records = Array.from(new Map(data.filter((r) => gone.includes(r.gmail_id) && r.direction === "out").map((r) => [r.entity_id as string, r.entity_type as "creator" | "brand"])).entries());
   for (const [id, type] of records) await undoGmailStatus(admin, userId, type, id, "scheduled");
   return { sent, cancelled: gone.length, waiting };
@@ -949,6 +951,22 @@ async function recheckScheduled(admin: Admin, userId: string, token: string, mai
 const UNDO_SEND_MS = 15 * 60_000;
 export const isUndoSend = (direction: string, next: string, at: string, goneAt?: string | null) =>
   direction === "out" && next === "deleted" && (goneAt ? new Date(goneAt).getTime() : Date.now()) - new Date(at).getTime() < UNDO_SEND_MS;
+
+/**
+ * Offers read from emails of yours that never went out (unsent, cancelled scheduled send) are taken off the
+ * creator's price history — Retro Renew showed a "You offered 4,000" from a scheduled email that was cancelled.
+ */
+async function forgetMailOffers(admin: Admin, userId: string, mails: { entityId: string; type: string; gmailId: string }[]) {
+  const byCreator = new Map<string, string[]>();
+  for (const m of mails) if (m.type === "creator" && m.entityId && m.gmailId) byCreator.set(m.entityId, [...(byCreator.get(m.entityId) || []), m.gmailId]);
+  if (!byCreator.size) return;
+  const { data } = await admin.from("creators").select("id, rate_history").eq("user_id", userId).in("id", [...byCreator.keys()]);
+  for (const c of (data || []) as { id: string; rate_history: unknown }[]) {
+    const history = normalizeRateHistory(c.rate_history);
+    const kept = dropMailOffers(history, byCreator.get(c.id) || []);
+    if (kept !== history) await admin.from("creators").update({ rate_history: kept }).eq("id", c.id).eq("user_id", userId);
+  }
+}
 
 async function undoGmailStatus(admin: Admin, userId: string, type: "creator" | "brand", id: string, why: "scheduled" | "unsent" | "bounced") {
   const table = type === "creator" ? "creators" : "brands";
@@ -992,6 +1010,7 @@ async function cancelScheduledSend(admin: Admin, userId: string, rows: TokenRow[
     if (meta && !(isFuture(meta) || (labels.includes("SCHEDULED") && !labels.includes("SENT")))) return { error: "That email has already gone out.", status: 409 };
     if (meta) await gmail(token, `/messages/${gmailId}/trash`, { method: "POST" });
     await admin.from("email_events").delete().eq("user_id", userId).eq("gmail_id", gmailId);
+    await forgetMailOffers(admin, userId, [{ entityId: ev.entity_id, type: ev.entity_type, gmailId }]);
     await undoGmailStatus(admin, userId, ev.entity_type, ev.entity_id, "scheduled");
     const text = why === "limit" && note ? note : why === "replied" ? "Gmail: they replied before your scheduled follow-up went out, so it was cancelled (it's in Gmail's Trash for 30 days)" : "Cancelled a scheduled email (it's in Gmail's Trash for 30 days)";
     await admin.from("activities").insert({ user_id: userId, text, at: new Date().toISOString(), entity_type: ev.entity_type, entity_id: ev.entity_id });

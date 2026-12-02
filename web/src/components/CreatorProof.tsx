@@ -124,8 +124,12 @@ export function AudienceProof({ creator }: { creator: Creator }) {
     setBusy("upload");
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (x) => x.toString(16).padStart(2, "0")).join("");
     const path = `${user.id}/${creator.id}/${hash.slice(0, 16)}.${EXT[mime]}`;
-    const up = await supabase.storage.from("creator-files").upload(path, bytes, { contentType: mime, upsert: true });
-    if (up.error) { setBusy(""); return toast(/quota|size|exceed/i.test(up.error.message) ? "Storage limit reached (300 MB) — delete old files first" : "Upload failed", "error"); }
+    // The path is the file's own fingerprint: the same file again is already stored (fine, not an error).
+    const up = await supabase.storage.from("creator-files").upload(path, bytes, { contentType: mime, upsert: false });
+    if (up.error && !/exists|duplicate/i.test(up.error.message)) {
+      setBusy("");
+      return toast(/quota|size|exceed|row-level/i.test(up.error.message) ? "Storage is full (300 MB) — delete old files first, then add this one" : `Upload failed — ${navigator.onLine ? "try again in a moment" : "you're offline"}. The file wasn't added.`, "error");
+    }
     const { error } = await supabase.from("creator_files").insert({ user_id: user.id, creator_id: creator.id, path, filename: picked.name.replace(/[^\w.\- ()]+/g, "_").slice(0, 120), mime, size: bytes.length, sha256: hash, source: "upload" });
     setBusy("");
     if (error && !/duplicate/i.test(error.message)) return toast("Couldn't save the file", "error");

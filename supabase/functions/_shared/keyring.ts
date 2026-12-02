@@ -17,7 +17,28 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { openKey, vaultKey, type Service } from "./memberKeys.ts";
 
-export type Ring = { userId: string; owner: boolean; creds: Record<string, string>; services: Service[] };
+export type Ring = { userId: string; owner: boolean; creds: Record<string, string>; services: Service[]; off?: Set<string> };
+
+/**
+ * AI privacy (owner, Dec 2026 — "Google can train on the free tier"): each AI provider can be switched off for
+ * a member (`preferences.ai_privacy`). Off = its keys read as "" everywhere inside that member's ring, so no
+ * module can call it — the rules carry on alone. All on by default.
+ */
+export type AiPrivacy = { gemini_free: boolean; gemini_paid: boolean; groq: boolean; cloudflare: boolean; openrouter: boolean };
+export const AI_PRIVACY_DEFAULT: AiPrivacy = { gemini_free: true, gemini_paid: true, groq: true, cloudflare: true, openrouter: true };
+const PRIVACY_CREDS: Record<keyof AiPrivacy, string[]> = {
+  gemini_free: ["GEMINI_API_KEYS", "GEMINI_API_KEY"],
+  gemini_paid: ["GEMINI_PAID_API_KEY"],
+  groq: ["GROQ_API_KEYS", "GROQ_API_KEY"],
+  cloudflare: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_AI_TOKENS", "CLOUDFLARE_AI_TOKEN"],
+  openrouter: ["OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"],
+};
+export const readAiPrivacy = (v: unknown): AiPrivacy => {
+  const o = v && typeof v === "object" ? v as Record<string, unknown> : {};
+  return Object.fromEntries((Object.keys(AI_PRIVACY_DEFAULT) as (keyof AiPrivacy)[]).map((k) => [k, o[k] !== false])) as AiPrivacy;
+};
+/** The credential names a member's privacy choices switch off. */
+export const offCreds = (p: AiPrivacy): Set<string> => new Set((Object.keys(PRIVACY_CREDS) as (keyof AiPrivacy)[]).filter((k) => !p[k]).flatMap((k) => PRIVACY_CREDS[k]));
 
 const als = new AsyncLocalStorage<Ring>();
 const env = (name: string) => (typeof Deno !== "undefined" ? Deno.env.get(name) || "" : "").trim();
@@ -37,6 +58,7 @@ export const currentRing = (): Ring | null => als.getStore() || null;
 export function cred(name: string): string {
   const r = als.getStore();
   if (!r) return env(name);
+  if (r.off?.has(name)) return "";
   if (Object.prototype.hasOwnProperty.call(r.creds, name)) return r.creds[name];
   return r.owner ? env(name) : "";
 }
@@ -89,7 +111,7 @@ export function ringFor(admin: Admin, userId: string): Promise<Ring> {
   if (hit && Date.now() - hit.at < RING_TTL) return hit.ring;
   const ring = (async (): Promise<Ring> => {
     const [{ data: p }, { data: rows }] = await Promise.all([
-      admin.from("profiles").select("role, access").eq("id", userId).maybeSingle(),
+      admin.from("profiles").select("role, access, privacy:preferences->ai_privacy").eq("id", userId).maybeSingle(),
       admin.from("member_keys").select("service, slot, sealed, status").eq("user_id", userId).order("slot", { ascending: true }),
     ]);
     const owner = p?.role === "owner" && p?.access === "approved";
@@ -100,7 +122,7 @@ export function ringFor(admin: Admin, userId: string): Promise<Ring> {
       const plain = await openKey(vk, userId, r.service, r.sealed, r.slot);
       if (plain) (opened[r.service] ||= []).push(plain);
     }
-    return { userId, owner, creds: credsFrom(opened), services: Object.keys(opened) as Service[] };
+    return { userId, owner, creds: credsFrom(opened), services: Object.keys(opened) as Service[], off: offCreds(readAiPrivacy(p?.privacy)) };
   })();
   rings.set(userId, { at: Date.now(), ring });
   // A failed read isn't kept: the next call tries again.

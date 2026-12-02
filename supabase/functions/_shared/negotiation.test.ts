@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/negotiation.test.ts
-import { applySamePct, backfillList, dropRepeatOffers, negotiate, offerEvent, openOffers, priceTrail, reanchor, setListPrices, theirPrices, undoEvent, type RateEvent } from "./negotiation.ts";
+import { applySamePct, backfillList, dropMailOffers, dropRepeatOffers, negotiate, offerEvent, openOffers, priceTrail, reanchor, setListPrices, theirPrices, undoEvent, type RateEvent } from "./negotiation.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -155,6 +155,26 @@ eq("media kit list", [h.rates.video, h.meta.video?.status, h.meta.video?.list], 
   eq("repeat dropped", dropRepeatOffers(twice).map((e) => e.id), [o1.id, ask.event!.id]);
   eq("nothing to drop → same array", dropRepeatOffers(h) === h, true);
   eq("trail shows the offer once", priceTrail(twice, "video").map((s) => [s.who, s.amount]), [["them", 2000], ["you", 1200]]);
+}
+
+
+// ---- Retro Renew (owner, Dec 2026): only the offer that moved them, then your latest offer on its own ----
+{
+  const ev = (at: string, e: Partial<RateEvent>): RateEvent => ({ id: at, at, source: "email", summary: "", changes: [], ...e } as RateEvent);
+  const off = (at: string, amount: number) => ev(at, { offer: { key: "video", amount } });
+  const ch = (from: number, to: number, kind: string) => [{ key: "video", from, to, kind, list: 4500, note: "", prev: null }] as unknown as RateEvent["changes"];
+  const h: RateEvent[] = [
+    ev("2026-11-09T17:23:51Z", { changes: ch(0, 4500, "list") }),
+    off("2026-11-09T20:53:28Z", 2500), off("2026-11-17T22:59:29Z", 3450),
+    ev("2026-11-19T01:57:22Z", { changes: ch(4500, 4200, "counter") }),
+    off("2026-11-19T07:40:30Z", 3800), off("2026-11-24T22:45:00Z", 3200),
+    ev("2026-12-01T16:05:29Z", { changes: ch(4200, 4200, "counter") }),
+  ];
+  eq("Retro Renew: asked → the offer that moved them → their counter → your latest offer", priceTrail(h, "video").map((s) => `${s.label} ${s.amount}`), ["Asked 4500", "You offered 3450", "They came down to 4200", "Your latest offer 3200"]);
+  eq("a newer offer replaces the latest one", priceTrail([...h, off("2026-12-02T10:00:00Z", 1000)], "video").slice(-1).map((s) => `${s.label} ${s.amount}`), ["Your latest offer 1000"]);
+  eq("when they move again, that offer shows as what moved them", priceTrail([...h, ev("2026-12-03T10:00:00Z", { changes: ch(4200, 3900, "counter") })], "video").map((s) => `${s.label} ${s.amount}`), ["Asked 4500", "You offered 3450", "They came down to 4200", "You offered 3200", "They came down to 3900"]);
+  eq("an offer from an email you unsent is dropped", dropMailOffers([{ ...off("2026-11-24T20:56:50Z", 4000), mail: "m1" }, ...h], ["m1"]).length, h.length);
+  eq("offers open before a date", openOffers(h, "2026-11-19T01:57:22Z").map((o) => o.amount), [3450]);
 }
 
 console.log(fail ? `${fail} failed` : "all passed");

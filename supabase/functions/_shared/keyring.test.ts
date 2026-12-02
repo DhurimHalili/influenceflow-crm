@@ -1,6 +1,6 @@
 // Run: deno run --allow-read --allow-env supabase/functions/_shared/keyring.test.ts
 // Whose keys the work runs on — no network.
-import { cred, credsFrom, runInRing, scoped, type Ring } from "./keyring.ts";
+import { cred, credsFrom, offCreds, readAiPrivacy, runInRing, scoped, type Ring } from "./keyring.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -30,5 +30,15 @@ const seen = await Promise.all([10, 1, 5].map((ms, i) => runInRing(member(`u${i}
 })));
 eq("interleaved members stay apart", seen, ["K0", "K1", "K2"]);
 eq("after the work: workspace again", cred("GEMINI_API_KEYS"), "WORKSPACE_GEMINI");
+
+
+// ---- AI privacy: a switched-off provider has no key anywhere in that member's work ----
+eq("privacy: all on by default", readAiPrivacy(undefined), { gemini_free: true, gemini_paid: true, groq: true, cloudflare: true, openrouter: true });
+const privOff = offCreds(readAiPrivacy({ gemini_free: false, groq: false }));
+const priv: Ring = { userId: "p", owner: true, creds: credsFrom({ gemini: ["MINE"], groq: ["G1"], gemini_paid: ["PAID"] }), services: [], off: privOff };
+eq("privacy: free Gemini off → no free key, even the owner's workspace one", await runInRing(priv, async () => [cred("GEMINI_API_KEYS"), cred("GEMINI_API_KEY")]), ["", ""]);
+eq("privacy: paid Gemini still on", await runInRing(priv, async () => cred("GEMINI_PAID_API_KEY")), "PAID");
+eq("privacy: Groq off", await runInRing(priv, async () => [cred("GROQ_API_KEYS"), cred("GROQ_API_KEY")]), ["", ""]);
+eq("privacy: everything off", offCreds(readAiPrivacy({ gemini_free: false, gemini_paid: false, groq: false, cloudflare: false, openrouter: false })).size, 10);
 
 if (fail) { console.log(`\n${fail} failed`); Deno.exit(1); } else console.log("\nall keyring tests pass");

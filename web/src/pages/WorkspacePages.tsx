@@ -1,4 +1,5 @@
 import { AiSpendSettings } from "../components/AiSpend";
+import { AiPrivacySettings } from "../components/AiPrivacy";
 import { AlertTriangle, Bell, Building, Check, ChevronRight, LogOut, MonitorX, FileText, Gauge, Pencil, Plus, Database, Download, FileJson, HardDriveDownload, LockKeyhole, RefreshCcw, RotateCcw, Save, ShieldCheck, Sparkles, Trash2, Upload, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {  useNavigate } from "react-router-dom";
@@ -335,6 +336,7 @@ export function SettingsPage() {
       <Slot id="youtube"><YouTubeSettings /></Slot>
       <Slot id="keys"><ApiKeysSettings /></Slot>
       <Slot id="ai-spend"><AiSpendSettings /></Slot>
+      <Slot id="ai-privacy"><AiPrivacySettings /></Slot>
       <Slot id="people"><PeopleFinderSettings /></Slot>
       <Slot id="followups"><FollowupRulesSettings /></Slot>
       <Slot id="weekend"><WeekendSettings /></Slot>

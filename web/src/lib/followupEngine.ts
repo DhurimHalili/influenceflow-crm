@@ -84,8 +84,8 @@ export type FollowupState = ({ thread?: ThreadInfo; who?: string }) & (
   | { kind: "reply-needed"; since: string; days: number; touches: Touch[]; last: Touch; cancel?: Touch; won?: boolean; agreed?: boolean }
   /** round = the cadence step (what sets the clock); sent = every message you sent since their last reply, on any channel (what the words say). */
   /** by = a new thread's window ends then (late after it); unit = how `overdueDays` counts. */
-  | { kind: "waiting"; round: number; sent?: number; due: string; by?: string; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit }
-  | { kind: "due"; round: number; sent?: number; due: string; by?: string; overdueDays: number; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit }
+  | { kind: "waiting"; round: number; sent?: number; due: string; by?: string; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit; at?: string }
+  | { kind: "due"; round: number; sent?: number; due: string; by?: string; overdueDays: number; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit; at?: string }
   | { kind: "exhausted"; round: number; sent?: number; last: Touch; touches: Touch[]; cancel?: Touch }
   /** Their management / an autoresponder declined by email: reach them on another channel. */
   | { kind: "managed"; since: string; last: Touch; touches: Touch[]; cancel?: Touch }
@@ -164,6 +164,18 @@ export const daysBetween = (a: Date, b: Date, unit: DayUnit | undefined, rules: 
   const x = new Date(a); x.setHours(0, 0, 0, 0);
   const y = new Date(b); y.setHours(0, 0, 0, 0);
   return Math.max(0, Math.round((y.getTime() - x.getTime()) / 86400000));
+};
+
+/**
+ * Every-day waits keep the clock time (owner, Dec 2026: "I emailed Mary at 9 PM — 1 day means tomorrow 9 PM,
+ * not midnight"): `n` × 24 h after `from`, and when that lands on a day off, the next workday at the same time.
+ * Business-day waits stay whole days (a full business day in between).
+ */
+export const dueMoment = (from: Date, n: number, rules: FollowupRules) => {
+  const d = new Date(from);
+  d.setDate(d.getDate() + Math.max(0, n));
+  for (let i = 0; i < 60 && rules.workdays.length && !isWorkday(d, rules); i++) d.setDate(d.getDate() + 1);
+  return d;
 };
 
 /** Follow-up day for a message sent on `sent`. */
@@ -426,14 +438,17 @@ export function followupState(target: Target, followups: Followup[], events: Ema
   // A new thread has a window ("2 to 3 weeks after the 4th follow-up"): due from its start, late only after its end.
   const win = threadWindow(rules, target.record.new_thread_gap);
   const unit = next === "new-thread" ? win.unit : rules.gap_unit ?? "business";
-  const due = next === "new-thread" ? addDays(from, win.start, win.unit, rules) : dueDate(from, round, rules);
+  // Every-day follow-ups are due at the same clock time (`at`); business days and new threads are whole days.
+  const at = next === "followup" && unit === "calendar" ? dueMoment(from, gapFor(round, rules), rules) : null;
+  const due = next === "new-thread" ? addDays(from, win.start, win.unit, rules) : at ? (() => { const d = new Date(at); d.setHours(0, 0, 0, 0); return d; })() : dueDate(from, round, rules);
   const by = next === "new-thread" ? addDays(from, win.late, win.unit, rules) : due;
   const window = next === "new-thread" ? { by: dayKey(by) } : {};
-  if (last.scheduled) return { kind: "waiting", round, sent, due: dayKey(due), ...window, last, touches, cancel, next, thread, unit };
+  const timed = at ? { at: at.toISOString() } : {};
+  if (last.scheduled) return { kind: "waiting", round, sent, due: dayKey(due), ...window, last, touches, cancel, next, thread, unit, ...timed };
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
-  if (today >= due) return { kind: "due", round, sent, due: dayKey(due), ...window, overdueDays: daysBetween(by, today, unit, rules), last, touches, cancel, next, thread, unit };
-  return { kind: "waiting", round, sent, due: dayKey(due), ...window, last, touches, cancel, next, thread, unit };
+  if (at ? new Date(now) >= at : today >= due) return { kind: "due", round, sent, due: dayKey(due), ...window, overdueDays: daysBetween(by, today, unit, rules), last, touches, cancel, next, thread, unit, ...timed };
+  return { kind: "waiting", round, sent, due: dayKey(due), ...window, last, touches, cancel, next, thread, unit, ...timed };
 }
 
 // ----- words ---------------------------------------------------------------------
@@ -530,7 +545,12 @@ function flagOf(state: FollowupState): Flag | null {
         return { tone: "sched", short: when ? `Scheduled · ${when}` : "Scheduled", long: `${roundLabel(state.sent ?? state.round, state.last.channel).replace(/^your/, "Your")} is scheduled in Gmail${when ? ` — it sends ${when}` : ""}. It counts as done; cancel it in Gmail and the reminder comes back.` };
       }
       if (state.next === "new-thread") return { tone: "wait", short: `New thread ${weekday(state.due)}`, long: `That was your ${ordinal(state.round - 1)} follow-up in this thread — no more follow-ups here. If they stay quiet, start a new thread ${state.by && state.by !== state.due ? `between ${weekday(state.due)} and ${weekday(state.by)}` : weekday(state.due)}` };
-      return { tone: "wait", short: `Follow up ${weekday(state.due)}`, long: `Waiting for a reply to ${lastLabel(state)} — follow up ${weekday(state.due)} if they stay quiet` };
+      {
+        // Every-day waits are due at a time: "Follow up 9:05 PM" on the day itself, the time in the details.
+        const time = state.at ? dateFmt({ hour: "numeric", minute: "2-digit" }, undefined).format(new Date(state.at)) : "";
+        const today = weekday(state.due) === "today";
+        return { tone: "wait", short: time && today ? `Follow up ${time}` : `Follow up ${weekday(state.due)}`, long: `Waiting for a reply to ${lastLabel(state)} — follow up ${weekday(state.due)}${time ? ` from ${time}` : ""} if they stay quiet` };
+      }
     }
     case "exhausted":
       return { tone: "muted", short: "No reply", long: `No reply after ${(state.sent ?? state.round) - 1} follow-ups — consider marking them No reply` };

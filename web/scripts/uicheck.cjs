@@ -65,6 +65,16 @@ if (process.env.FIX) {
   let ytN = 0;
   const yt = (niche, sub, mix, avoid = '') => ({ youtube_synced_at: iso(now - day), socials: [{ platform: 'YouTube', url: 'https://youtube.com/@c' + (ytN + 1), handle: 'c' + (ytN + 1), followers: 182000 }], youtube: { channel_id: 'UC' + String(++ytN).padStart(22, 'x'), niche, sub_niche: sub, niche_mix: mix, niche_avoid: avoid, avg_views: 42000, engagement_rate: 3.1, subscribers: 182000, video_count: 412, uploads_90d: 9, sampled: 10, at: iso(now - day), auto: { niche } } });
   creators.push(cr('c1', 'Pixel Forge Reviews', 'contacted', yt('Tech', 'Handhelds', [{ label: 'Handhelds', niche: 'Tech', share: 0.82 }, { label: 'Gaming PCs', niche: 'Tech', share: 0.1 }, { label: 'Retro gaming', niche: 'Gaming', share: 0.08 }])), cr('c2', 'Benchmark Bros — Ultra Long Channel Name For Wrapping Tests', 'contacted', { niche: 'Outdoors & survival', ...yt('Outdoors & survival', 'Camping & bushcraft', [{ label: 'Bushcraft', niche: 'Outdoors & survival', share: 0.41 }, { label: 'Camping', niche: 'Outdoors & survival', share: 0.33 }, { label: 'Survival & prepping', niche: 'Outdoors & survival', share: 0.18 }]) }), cr('c3', 'Ana Tech', 'no_reply', { niche: '', ...yt('', '', [], 'Music') }));
+  // A Retro Renew-style negotiation: asked 4,500 → offers 2,500 / 3,450 → came down to 4,200 → offers 3,800 / 3,200.
+  const trailHist = [
+    { id: 'th6', at: iso(now - 7 * day), source: 'email', summary: 'You offered 3,200 for Integrated', changes: [], offer: { key: 'video', amount: 3200 } },
+    { id: 'th5', at: iso(now - 12 * day), source: 'email', summary: 'You offered 3,800 for Integrated', changes: [], offer: { key: 'video', amount: 3800 } },
+    { id: 'th4', at: iso(now - 13 * day), source: 'email', summary: 'They came down: Integrated 4,500 → 4,200 (-6.7%)', changes: [{ key: 'video', from: 4500, to: 4200, kind: 'counter', list: 4500, note: 'Their counter -6.7% from 4,500', prev: null }] },
+    { id: 'th3', at: iso(now - 14 * day), source: 'email', summary: 'You offered 3,450 for Integrated', changes: [], offer: { key: 'video', amount: 3450 } },
+    { id: 'th2', at: iso(now - 22 * day), source: 'email', summary: 'You offered 2,500 for Integrated', changes: [], offer: { key: 'video', amount: 2500 } },
+    { id: 'th1', at: iso(now - 23 * day), source: 'email', summary: 'New asking prices: Integrated 4,500', changes: [{ key: 'video', from: 0, to: 4500, kind: 'list', list: 4500, note: 'Their asking price', prev: null }] },
+  ];
+  Object.assign(creators.find((c) => c.id === 'c1'), { pipeline_status: 'negotiating', rates: { video: 4200 }, rate_meta: { video: { list: 4500, status: 'counter', pct: -6.7, at: iso(now - 13 * day), source: 'email', note: 'Their counter -6.7% from 4,500' } }, rate_history: trailHist });
   creators.push(cr('c4', 'FunkyScott47', 'roster', { status_source: 'manual', rate_history: [{ at: iso(now - 3 * day), id: 'rh1', offer: { key: 'video', amount: 400 }, source: 'email', changes: [], summary: 'You offered 400 for Integrated', evidence: '“We can work with $400 for an integration.”' }] }));
   for (const c of ['c1', 'c2', 'c3']) {
     const th = `th-${c}`;

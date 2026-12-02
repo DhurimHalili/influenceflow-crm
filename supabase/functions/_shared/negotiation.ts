@@ -40,7 +40,9 @@ export type Rates = Record<RateKey, number>;
 export type RateChange = { key: RateKey; from: number; to: number; list: number; kind: RateStatus; note: string; prev: RateMeta | null };
 export type RateEvent = { id: string; at: string; source: RateSource; summary: string; changes: RateChange[]; evidence?: string; undone?: boolean;
   /** A price YOU put on the table: part of the story, changes no rate. */
-  offer?: { key: RateKey; amount: number } };
+  offer?: { key: RateKey; amount: number };
+  /** The Gmail id of YOUR email an offer was read from: when that email is unsent / cancelled / deleted, the offer goes too. */
+  mail?: string };
 /** How long an asking price stays the anchor: a lower price from them within this many days is a counter, not a new price list. */
 export const ANCHOR_DAYS = 120;
 
@@ -204,7 +206,7 @@ export function theirPrices(rates: Partial<Rates>, meta: RateMetaMap, prices: Pa
  * do that" can be matched to the number you put on the table. Null when the
  * same offer from the same email is already there.
  */
-export function offerEvent(rates: Partial<Rates>, meta: RateMetaMap, history: RateEvent[], offer: { key: RateKey; amount: number }, opts: { at?: string; evidence?: string }): RateEvent | null {
+export function offerEvent(rates: Partial<Rates>, meta: RateMetaMap, history: RateEvent[], offer: { key: RateKey; amount: number }, opts: { at?: string; evidence?: string; mail?: string }): RateEvent | null {
   const at = opts.at || new Date().toISOString();
   const amount = Math.round(num(offer.amount));
   if (!amount || !RATE_KEYS.includes(offer.key)) return null;
@@ -214,7 +216,7 @@ export function offerEvent(rates: Partial<Rates>, meta: RateMetaMap, history: Ra
   if (before?.offer?.key === offer.key && before.offer.amount === amount) return null;
   const list = listPrice(rates, meta, offer.key);
   const vs = list && list !== amount ? ` (${pctLabel(pctOf(amount, list))} from ${money(list)})` : "";
-  return { id: newId(), at, source: "email", summary: `You offered ${money(amount)} for ${RATE_SHORT[offer.key]}${vs}`, changes: [], evidence: opts.evidence?.slice(0, 300), offer: { key: offer.key, amount } };
+  return { id: newId(), at, source: "email", summary: `You offered ${money(amount)} for ${RATE_SHORT[offer.key]}${vs}`, changes: [], evidence: opts.evidence?.slice(0, 300), offer: { key: offer.key, amount }, ...(opts.mail ? { mail: opts.mail } : {}) };
 }
 
 const touches = (e: RateEvent, key: RateKey) => e.offer?.key === key || e.changes.some((c) => c.key === key);
@@ -239,7 +241,8 @@ export function dropRepeatOffers(history: RateEvent[]): RateEvent[] {
 }
 
 /** Your offers still on the table: the latest one per format, made after that format's last agreement. */
-export function openOffers(history: RateEvent[]): { key: RateKey; amount: number; at: string }[] {
+export function openOffers(history: RateEvent[], before?: string): { key: RateKey; amount: number; at: string }[] {
+  if (before) history = history.filter((e) => e.at < before);
   const out = new Map<RateKey, { key: RateKey; amount: number; at: string }>();
   const closed = new Map<RateKey, string>();
   for (const e of history) {
@@ -255,29 +258,44 @@ export function openOffers(history: RateEvent[]): { key: RateKey; amount: number
   return [...out.values()];
 }
 
-export type TrailStep = { who: "them" | "you" | "deal"; label: string; amount: number; at: string };
+export type TrailStep = { who: "them" | "you" | "deal"; label: string; amount: number; at: string; latest?: boolean };
 /**
- * The path of one format's price, oldest first: what they asked, what you
- * offered, where they came down, what was agreed. Starts at the asking price
- * the current deal is measured from. Empty when there is no story to tell
- * (a lone asking price).
+ * The path of one format's price, oldest first (owner's rule, Dec 2026 — Retro Renew): what they asked, the
+ * offer that MOVED them, where they came down, … what was agreed. Offers they turned down without moving are
+ * left out — only your last offer before each of their moves is shown. After their last move, your latest
+ * offer stands on its own ("Your latest offer"): a newer offer replaces it, never stacks. Their price said
+ * again (no change) adds nothing. Empty when there is no story to tell (a lone asking price).
  */
 export function priceTrail(history: RateEvent[], key: RateKey): TrailStep[] {
   const steps: TrailStep[] = [];
+  let pending: TrailStep | null = null;
+  const theirs = () => [...steps].reverse().find((x) => x.who === "them")?.amount || 0;
   for (const e of [...history].filter((x) => !x.undone).sort((a, b) => a.at.localeCompare(b.at))) {
-    const prev = steps[steps.length - 1];
-    if (e.offer?.key === key && !(prev?.who === "you" && prev.amount === e.offer.amount)) steps.push({ who: "you", label: "You offered", amount: e.offer.amount, at: e.at });
+    if (e.offer?.key === key) pending = { who: "you", label: "You offered", amount: e.offer.amount, at: e.at };
     for (const c of e.changes) {
       if (c.key !== key || !c.to) continue;
-      if (c.kind === "list") { steps.length = 0; steps.push({ who: "them", label: "Asked", amount: c.to, at: e.at }); }
-      else if (c.kind === "counter") steps.push({ who: "them", label: "They came down to", amount: c.to, at: e.at });
-      else if (c.kind === "negotiated" && c.from !== c.to) {
+      if (c.kind === "list") { steps.length = 0; pending = null; steps.push({ who: "them", label: "Asked", amount: c.to, at: e.at }); }
+      else if (c.kind === "counter") {
+        if (c.to === theirs()) continue; // the same price said again
+        if (pending) steps.push(pending);
+        pending = null;
+        steps.push({ who: "them", label: "They came down to", amount: c.to, at: e.at });
+      } else if (c.kind === "negotiated" && c.from !== c.to) {
         if (!steps.length && c.list && c.list !== c.to) steps.push({ who: "them", label: "Asked", amount: c.list, at: e.at });
+        if (pending) steps.push(pending); // "You offered 3,500 › Agreed 3,500" = they took your offer
+        pending = null;
         steps.push({ who: "deal", label: "Agreed", amount: c.to, at: e.at });
       }
     }
   }
+  if (pending && steps.length && steps[steps.length - 1].who !== "deal") steps.push({ ...pending, label: "Your latest offer", latest: true });
   return steps.length > 1 ? steps : [];
+}
+
+/** Offers read from these emails of yours (they were unsent, cancelled or deleted): removed. Same array when none. */
+export function dropMailOffers(history: RateEvent[], gmailIds: string[]): RateEvent[] {
+  const gone = new Set(gmailIds);
+  return history.some((e) => e.offer && e.mail && gone.has(e.mail)) ? history.filter((e) => !(e.offer && e.mail && gone.has(e.mail))) : history;
 }
 
 /**
