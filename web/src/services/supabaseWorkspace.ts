@@ -3,6 +3,7 @@ import { normalizeContract } from "../lib/money";
 import { supabase } from "../lib/supabase";
 import { blankWorkspace } from "../lib/seed";
 import { normalizePreferences, normalizeRates } from "../lib/prefs";
+import { readPlan } from "../lib/reachPlan";
 import { PLATFORMS, type Activity, type AudienceSnapshot, type CreatorAudience, type EmailEvent, type Brand, type BrandContact, type Campaign, type Creator, type Followup, type Meeting, type Platform, type Profile, type RecordGhost, type TeamMember, type WorkspaceData } from "../types";
 import { asPlatform, detectPlatform, normalizeSocials, socialsWithChannel } from "../lib/socials";
 import { normalizeBrief } from "../lib/brandBrief";
@@ -256,6 +257,7 @@ const normalizeContact = (row: Record<string, unknown>, userId: string): BrandCo
   lost_reason: text(row.lost_reason),
   lost_at: dateOrNull(row.lost_at),
   created_at: typeof row.created_at === "string" && row.created_at ? row.created_at : new Date().toISOString(),
+  plan: readPlan(row.plan),
 });
 
 const normalizeCampaign = (row: Record<string, unknown>, userId: string, links: JoinRow[]): Campaign => {
@@ -516,7 +518,7 @@ export async function loadCloudWorkspace(userId: string, opts?: { only?: Set<Wor
 // PostgREST rejects the upsert with an unknown-column error: strip exactly
 // the column it names and retry, so one missing column never blocks the
 // whole save (and never drops the columns that do exist).
-const OPTIONAL_COLUMNS = ["engagement_rate", "next_action", "deliverables_items", "entity_type", "entity_id", "updated_at", "followup_count", "last_followup_at", "lost_reason", "lost_at", "stars", "stars_consistency", "stars_demographics", "stars_niche", "stars_engagement", "priority", "next_action_date", "kind", "done", "draft_subject", "draft_body", "status_updated_at", "email_templates", "rating_weights", "preferences", "rates", "payment_status", "invoice_due", "paid_at", "payout_status", "socials", "brief", "country", "secondary_email", "secondary_email_label", "payout_model", "creator_fees", "followup_snooze_until", "status_source", "brand_id", "kind", "channel", "brand_terms", "rate_meta", "rate_history", "audience", "contract", "avatar_path", "contact_channel", "email_followups", "primary_thread", "primary_thread_at", "new_thread_gap", "youtube", "youtube_synced_at", "channels", "team", "match_topics", "discovered", "company_check", "contact_email_label", "contact_id"];
+const OPTIONAL_COLUMNS = ["engagement_rate", "next_action", "deliverables_items", "entity_type", "entity_id", "updated_at", "followup_count", "last_followup_at", "lost_reason", "lost_at", "stars", "stars_consistency", "stars_demographics", "stars_niche", "stars_engagement", "priority", "next_action_date", "kind", "done", "draft_subject", "draft_body", "status_updated_at", "email_templates", "rating_weights", "preferences", "rates", "payment_status", "invoice_due", "paid_at", "payout_status", "socials", "brief", "country", "secondary_email", "secondary_email_label", "payout_model", "creator_fees", "followup_snooze_until", "status_source", "brand_id", "kind", "channel", "brand_terms", "rate_meta", "rate_history", "audience", "contract", "avatar_path", "contact_channel", "email_followups", "primary_thread", "primary_thread_at", "new_thread_gap", "youtube", "youtube_synced_at", "channels", "team", "match_topics", "discovered", "company_check", "contact_email_label", "contact_id", "plan"];
 
 const missingColumn = (error: { message?: string; details?: string; hint?: string; code?: string }) => {
   const msg = `${error.message || ""} ${error.details || ""} ${error.hint || ""}`;

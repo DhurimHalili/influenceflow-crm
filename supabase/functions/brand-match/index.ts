@@ -20,7 +20,8 @@ import { withSite, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
 import { apolloCompany, apolloPeople, apolloUnlock, type FoundPerson } from "../_shared/apollo.ts";
 import { emailGuesses, mergeVet, powerOf, readFinder, seniorityOf, splitName, foldName } from "../../../web/src/lib/peopleFinder.ts";
 import { bravePeople, braveSite, braveVet, geminiPeople, profileUrl, type Vetting } from "../_shared/webPeople.ts";
-import { useKeyStore, vetPeople } from "../_shared/ai.ts";
+import { planReach, useKeyStore, vetPeople } from "../_shared/ai.ts";
+import { mergePlan, planPeople, type Role } from "../../../web/src/lib/reachPlan.ts";
 import { checkKey, cleanAccount, cleanKey, hintOf, keyFor, openKey, sealKey, SERVICE_NAME, SERVICES, SLOTS, vaultKey, type KeyChoice, type Lookup, type Service } from "../_shared/memberKeys.ts";
 
 // Brand ⇄ creator matching and "who works with whom" (see the migration
@@ -1615,6 +1616,56 @@ async function vetAt(admin: SupabaseClient, userId: string, brandId: string, com
   return { checked, ai: !!read };
 }
 
+// ---- who to email at a brand, in order (owner, Dec 2 2026 — web/src/lib/reachPlan.ts) ----------------------------
+type PlanAnswer = { id: string; role: Role; why: string; team: string; order: number; ai: boolean };
+/**
+ * Everyone saved at one brand (yours only), placed Budget owner / Plan B / Leave out: the rules first, then the AI
+ * reads the whole list together (titles, places and the search lines the people finder kept — never emails) and
+ * `mergePlan` keeps it honest. A team the AI left without a budget owner keeps the rules' one. Nothing is written
+ * here: the app stores the answer on its contacts (so an unsaved edit never races a server write).
+ */
+async function planBrand(admin: SupabaseClient, userId: string, brandId: string): Promise<{ plans: PlanAnswer[]; ai: boolean } | null> {
+  const { data: b } = await admin.from("brands").select("id, name, domain, company_check").eq("id", brandId).eq("user_id", userId).maybeSingle();
+  if (!b) return null;
+  const company = String(b.name || "").trim();
+  const { data: cs } = await admin.from("brand_contacts").select("id, first_name, last_name, title, country, pipeline_status").eq("user_id", userId).eq("brand_id", brandId).is("archived_at", null).limit(60);
+  const contacts = ((cs || []) as { id: string; first_name: string; last_name: string; title: string; country: string; pipeline_status: string }[]).map((c) => ({ ...c, title: String(c.title || "") }));
+  if (!contacts.length) return { plans: [], ai: false };
+  const [{ data: ir }, { data: found }] = await Promise.all([
+    admin.from("brand_intel").select("company:intel->company").eq("brand_id", brandId).eq("user_id", userId).maybeSingle(),
+    admin.from("brand_people").select("contact_id, location, evidence").eq("user_id", userId).eq("brand_id", brandId).in("contact_id", contacts.map((c) => c.id)).limit(200),
+  ]);
+  const co = ((ir as { company?: Record<string, unknown> } | null)?.company || {}) as Record<string, unknown>;
+  const mine = ((b.company_check as { mine?: { employees?: number } } | null)?.mine || {});
+  const employees = Number(mine.employees) || Number(co.employees) || null;
+  const seen = new Map(((found || []) as { contact_id: string; location: string; evidence: string }[]).map((r) => [r.contact_id, r]));
+  const people = contacts.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, status: c.pipeline_status }));
+  const rules = planPeople(people, company, { employees });
+  const byId = new Map(rules.map((r) => [r.id, r]));
+  const read = await planReach({
+    company, domain: String(b.domain || ""), employees, country: typeof co.country === "string" ? co.country : "",
+    people: contacts.map((c, i) => ({ i, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, location: seen.get(c.id)?.location || c.country || "", evidence: seen.get(c.id)?.evidence || "", rule: byId.get(c.id)?.role || "", team: byId.get(c.id)?.team || "" })),
+  }).catch(() => null);
+  const ai = new Map((read || []).map((r) => [r.i, r]));
+  let plans: PlanAnswer[] = contacts.map((c, i) => {
+    const rule = byId.get(c.id)!;
+    const m = mergePlan(rule, c.title, company, ai.get(i));
+    return { id: c.id, ...m, order: m.ai ? ai.get(i)!.order : 1000 + rules.indexOf(rule) };
+  });
+  // A team the rules gave a budget owner keeps one, whatever the AI said.
+  for (const team of new Set(rules.filter((r) => r.role === "lead").map((r) => r.team))) {
+    if (plans.some((p) => p.team === team && p.role === "lead")) continue;
+    const back = rules.find((r) => r.team === team && r.role === "lead")!;
+    plans = plans.map((p) => (p.id === back.id ? { ...p, role: "lead", why: back.why, ai: false } : p));
+  }
+  // Their places 0, 1, 2… inside each role, in the AI's order (else the rules').
+  const ROLE_AT: Role[] = ["lead", "backup", "skip"];
+  plans.sort((a, b) => ROLE_AT.indexOf(a.role) - ROLE_AT.indexOf(b.role) || a.order - b.order);
+  const n: Record<string, number> = {};
+  plans = plans.map((p) => ({ ...p, order: (n[p.role] = (n[p.role] ?? -1) + 1) }));
+  return { plans, ai: !!read };
+}
+
 Deno.serve(async (req) => {
   const origin = req.headers.get("Origin") || "";
   const cors = { "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : new URL(APP_URL).origin, "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS", Vary: "Origin" };
@@ -2006,6 +2057,15 @@ Deno.serve(async (req) => {
   }
 
   // ---- People finder: who to reach at a brand, by the titles you rank in Settings ----------------------------
+  // people_plan: who to email at this brand, in order (Budget owner / Plan B / Leave out) — rules + the AI, guarded.
+  if (input.action === "people_plan") {
+    const id = typeof input.id === "string" && UUID.test(input.id) ? input.id : "";
+    if (!id) return json({ error: "Which brand? Nothing changed." }, 400);
+    const r = await planBrand(admin, userId, id);
+    if (!r) return json({ error: "That brand isn't yours or was deleted." }, 404);
+    return json({ ok: true, ...r, at: new Date().toISOString() });
+  }
+
   // people_search: Apollo first (free search: everyone at their website with a matching title), Hunter + Clay
   //   only when there's no Apollo key or Apollo can't search. Kept per person in brand_people.
   // people_list: what's on file for one brand (read when its profile opens). people_mark: the contact you made

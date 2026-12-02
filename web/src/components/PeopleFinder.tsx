@@ -14,6 +14,7 @@ import { hasSupabase, supabase } from "../lib/supabase";
 import { dateLabel } from "../lib/utils";
 import type { Brand, BrandContact } from "../types";
 import { Avatar, Button } from "./ui";
+import { announceSearch } from "./ReachPlan";
 
 // People finder (owner's rule): the titles you rank in Settings → Finding people decide who comes first at a
 // brand. "Find people" asks Apollo (free) for everyone at the brand's website with those titles, ranked here
@@ -220,6 +221,7 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     if (!r.data) { toast(r.error || "Couldn't save them — nothing changed. Try again.", "error"); return; }
     put(r.data.people);
     setPasteText(""); setPasteOpen(false);
+    announceSearch(brand.id);
     toast(`${r.data.added} new ${r.data.added === 1 ? "person" : "people"}${r.data.updated ? ` · ${r.data.updated} updated` : ""}${r.data.skipped ? ` · ${r.data.skipped} already on file` : ""} · ranked by ${r.data.ai ? "the AI and the rules" : "the rules"}`, "success");
   };
   const keyless = !apollo?.configured && !m.status?.hunter?.configured;
@@ -237,6 +239,7 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     setLast({ titles: override?.titles || titles, seniority, total: r.data.total, source: r.data.source, notes: r.data.notes || [] });
     setPicked(new Set());
     void m.refreshStatus();
+    announceSearch(brand.id);
     const n = r.data.people.length;
     const fromWeb = r.data.people.filter((p) => p.source === "web").length;
     toast(n ? `${n} ${n === 1 ? "person" : "people"} at ${brand.name}${r.data.source === "apollo" ? " · free with Apollo" : ""}${fromWeb ? ` · ${fromWeb} from LinkedIn` : ""}` : `No one at ${domain} with those titles yet`, n ? "success" : "info");
