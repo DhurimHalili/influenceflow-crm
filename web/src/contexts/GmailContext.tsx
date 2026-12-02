@@ -67,6 +67,8 @@ type SendInput = { to: string[]; cc?: string[]; subject: string; body: string; t
 type GmailValue = GmailStatus & {
   syncing: boolean;
   connect: (reconnectEmail?: string) => Promise<void>;
+  /** Step 3 of connecting: this browser confirms Google's answer with the secret it kept. */
+  finishConnect: (pending: string) => Promise<{ result: string; email: string }>;
   disconnect: (id: string, clearHistory?: boolean) => Promise<void>;
   syncNow: (force?: boolean) => Promise<{ ok: boolean; message?: string }>;
   send: (input: SendInput) => Promise<{ ok: boolean; message?: string; statusChanges?: number; from?: string }>;
@@ -109,6 +111,23 @@ export async function invoke<T>(name: string, body: Record<string, unknown>): Pr
   }
   return { error: message, status, body: parsedBody };
 }
+
+// "Connect Gmail" is bound to this browser: a random secret kept here (localStorage, so the tab Google
+// returns to on the same device finds it), only its SHA-256 goes to the server. 30 minutes, then useless.
+const CONNECT_KEY = "if.gmail.connect";
+const connectSecret = () => {
+  const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+  try { localStorage.setItem(CONNECT_KEY, JSON.stringify({ secret, at: Date.now() })); } catch { /* private mode: the confirm step will say so */ }
+  return secret;
+};
+const readConnectSecret = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CONNECT_KEY) || "null") as { secret?: string; at?: number } | null;
+    return saved?.secret && Date.now() - (saved.at || 0) < 30 * 60 * 1000 ? saved.secret : "";
+  } catch { return ""; }
+};
+const clearConnectSecret = () => { try { localStorage.removeItem(CONNECT_KEY); } catch { /* nothing kept */ } };
+const sha256Hex = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), (b) => b.toString(16).padStart(2, "0")).join("");
 
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const toMailbox = (m: Record<string, unknown>): Mailbox => ({ id: text(m.id), email: text(m.email).toLowerCase(), canRead: !!m.canRead, canSend: !!m.canSend, canModify: !!m.canModify, lastSyncAt: text(m.lastSyncAt) || null, error: text(m.error), connectedAt: text(m.connectedAt) || null, sentToday: Number(m.sentToday) || 0, coverage: toCoverage(m.coverage) });
@@ -249,12 +268,25 @@ export function GmailProvider({ children }: { children: ReactNode }) {
   }, [active, syncNow]);
 
   const connect = useCallback(async (reconnectEmail?: string) => {
-    const res = await invoke<{ url?: string }>("gmail-oauth-start", reconnectEmail ? { reconnect: reconnectEmail } : {});
+    // This device keeps a secret; the server only sees its hash. Google's answer is saved as a mailbox only
+    // when THIS browser confirms with it (finishConnect) — a forwarded consent link can't attach anyone's inbox.
+    const secret = connectSecret();
+    const browser = await sha256Hex(secret);
+    const res = await invoke<{ url?: string }>("gmail-oauth-start", { browser, ...(reconnectEmail ? { reconnect: reconnectEmail } : {}) });
     if (res.data?.url && /^https:\/\/accounts\.google\.com\//.test(res.data.url)) {
       window.location.assign(res.data.url);
       return;
     }
     throw new Error(res.error || "Couldn't start the Gmail connection.");
+  }, []);
+
+  const finishConnect = useCallback<GmailValue["finishConnect"]>(async (pending) => {
+    const secret = readConnectSecret();
+    if (!secret) return { result: "other-browser", email: "" };
+    const res = await invoke<{ result?: string; email?: string; code?: string }>("gmail-oauth-start", { action: "confirm", pending, secret });
+    clearConnectSecret();
+    if (res.data?.result) return { result: res.data.result, email: res.data.email || "" };
+    return { result: res.data?.code === "other_browser" ? "other-browser" : res.data?.code === "expired" ? "expired" : "failed", email: "" };
   }, []);
 
   const disconnect = useCallback(async (id: string, clearHistory = false) => {
@@ -285,7 +317,7 @@ export function GmailProvider({ children }: { children: ReactNode }) {
     return { ok: false, url: text(b.url), mailbox: text(b.mailbox), code: text(b.code), message: res.error || "The reply couldn't be made." };
   }, []);
 
-  const value = useMemo<GmailValue>(() => ({ ...status, syncing, connect, disconnect, syncNow, send, refreshStatus, cancelScheduled, replyDraft }), [status, syncing, connect, disconnect, syncNow, send, refreshStatus, cancelScheduled, replyDraft]);
+  const value = useMemo<GmailValue>(() => ({ ...status, syncing, connect, finishConnect, disconnect, syncNow, send, refreshStatus, cancelScheduled, replyDraft }), [status, syncing, connect, finishConnect, disconnect, syncNow, send, refreshStatus, cancelScheduled, replyDraft]);
   return <GmailContext.Provider value={value}>{children}</GmailContext.Provider>;
 }
 

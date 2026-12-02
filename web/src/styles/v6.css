@@ -1021,3 +1021,7 @@
 .excel-crm-ico { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: #16a34a; color: #fff; }
 .excel-crm-ico svg { width: 20px; height: 20px; }
 @media (prefers-reduced-motion: reduce) { .excel-crm { transition: none; } }
+
+/* A deleted person / brand still counted in your numbers (lib/ghosts.ts): its name, no page to open. */
+.ob-gone-name, .gone-name { color: var(--muted); font-style: italic; }
+.ob-ledger li .ob-gone-name { display: block; min-width: 0; font-weight: 650; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

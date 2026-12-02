@@ -110,8 +110,9 @@ export function build({ creators, brands, contacts = [], followups, events, now 
         prev = t;
         continue;
       }
-      // A stamped contact date only counts while the record is still live outreach.
-      const stale = t.source === "legacy" && (!!record.archived_at || record.pipeline_status === "new");
+      // A stamped contact date counts unless the record is back at New (never really contacted). Archiving
+      // someone never takes back the email you sent them (owner, Dec 2026: history never shrinks).
+      const stale = t.source === "legacy" && record.pipeline_status === "new";
       if (!stale) {
         const key = t.source === "gmail" ? t.id : `${record.id}:${t.id}`;
         if (!seen.has(key)) {

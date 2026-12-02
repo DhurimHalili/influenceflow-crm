@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { blankWorkspace } from "../lib/seed";
+import { ghostOf } from "../lib/ghosts";
 import { EMPTY_RATES, normalizePreferences, normalizeRates } from "../lib/prefs";
 import { cleanWebsite, normalize, OUTREACH_STAGES, setActiveCurrency, overallStars, RATING_DIMS, ratedCount, sanitize, today, uid } from "../lib/utils";
 import { hasSupabase, supabase } from "../lib/supabase";
@@ -1153,6 +1154,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (deadFollowups.length)
       followupTombstones.current = [...followupTombstones.current, ...deadFollowups.filter((id) => !followupTombstones.current.includes(id))];
     setData((current) => {
+      // Your numbers stay true: each deleted influencer / brand leaves a ghost (lib/ghosts.ts) — kept only for
+      // history (emails sent, replies, reply rate, roster joins, money), saved before the record is removed.
+      const doomedRecords = type === "creator" ? current.creators.filter((c) => ids.includes(c.id)) : type === "brand" ? current.brands.filter((b) => ids.includes(b.id)) : [];
+      const had = new Set((current.ghosts || []).map((g) => g.id));
+      const ghosts = [...(current.ghosts || []), ...doomedRecords.filter((r) => !had.has(r.id)).map((r) => ghostOf(type as "creator" | "brand", r, current))];
       const activities = current.activities.filter((a) => !(a.entity_id && doomed.has(a.entity_id)));
       // Calendar entries survive (they are your schedule) but lose the link
       // to a record that no longer exists.
@@ -1165,6 +1171,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             activities,
             meetings,
             followups,
+            ghosts,
             creators: current.creators.filter((item) => !ids.includes(item.id)),
             campaigns: current.campaigns.map((item) => ({ ...item, creator_ids: item.creator_ids.filter((cid) => !ids.includes(cid)) })),
           },
@@ -1177,6 +1184,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             ...current,
             activities,
             meetings,
+            ghosts,
             brands: current.brands.filter((item) => !ids.includes(item.id)),
             contacts: current.contacts.filter((item) => !ids.includes(item.brand_id)),
             campaigns: current.campaigns.filter((item) => !ids.includes(item.brand_id)),
@@ -1278,7 +1286,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const resetWorkspace = () => {
     activityTombstones.current = [...activityTombstones.current, ...data.activities.map((a) => a.id)];
     followupTombstones.current = [...followupTombstones.current, ...data.followups.map((f) => f.id)];
-    setData((current) => addActivity({ ...blankWorkspace(userId), profile: current.profile }, "Workspace reset — all records removed", "system"));
+    // Starting over keeps your history: every record leaves a ghost, so past numbers don't drop to 0.
+    setData((current) => {
+      const had = new Set((current.ghosts || []).map((g) => g.id));
+      const ghosts = [
+        ...(current.ghosts || []),
+        ...current.creators.filter((c) => !had.has(c.id)).map((c) => ghostOf("creator", c, current)),
+        ...current.brands.filter((b) => !had.has(b.id)).map((b) => ghostOf("brand", b, current)),
+      ];
+      return addActivity({ ...blankWorkspace(userId), profile: current.profile, ghosts }, "Workspace reset — all records removed (your past numbers are kept)", "system");
+    });
   };
 
   // Marks a next action as done: logs it to the record's audit trail and

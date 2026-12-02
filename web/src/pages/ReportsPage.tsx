@@ -17,6 +17,7 @@ import { declined, replyTone } from "../lib/replyReader";
 import { DEFAULT_FOLLOWUP_RULES } from "../lib/prefs";
 import { lossReasonLabel, money } from "../lib/utils";
 import type { Activity, Brand, Creator, EntityStatus } from "../types";
+import { useStatsData } from "../hooks/useStatsData";
 
 // What's working: how many people you reach turn into replies, deals and
 // roster signings; how fast; which follow-up and which mailbox earns them;
@@ -94,20 +95,23 @@ export default function ReportsPage() {
     return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([m]) => m);
   }, [data.emailEvents, gmail.mailboxes]);
   const box = mailboxes.includes(boxPick) ? boxPick : "";
+  // History counts everyone you ever worked: archived people and the ghosts of deleted ones (lib/ghosts.ts).
+  // Archiving or deleting never lowers a reply rate, a funnel step or money already earned.
+  const hist = useStatsData();
   const report = useMemo(() => {
     const events = data.emailEvents || [];
     const acts = new Map<string, Activity[]>();
-    for (const a of data.activities) if (a.entity_id) acts.set(a.entity_id, [...(acts.get(a.entity_id) || []), a]);
-    const wonByCampaign = new Set(data.campaigns.filter((c) => !c.archived_at && c.status !== "cancelled" && c.brand_id).map((c) => c.brand_id as string));
+    for (const a of hist.activities) if (a.entity_id) acts.set(a.entity_id, [...(acts.get(a.entity_id) || []), a]);
+    const wonByCampaign = new Set(hist.campaigns.filter((c) => c.status !== "cancelled" && c.brand_id).map((c) => c.brand_id as string));
 
     type Item = { type: Who; record: Creator | Brand; niche: string; country: string };
     const items: Item[] = [
-      ...data.creators.filter((c) => !c.archived_at).map((c) => ({ type: "creator" as const, record: c, niche: c.niche || "No niche", country: c.country || "Not set" })),
-      ...data.brands.filter((b) => !b.archived_at).map((b) => ({ type: "brand" as const, record: b, niche: b.brand_type || "No industry", country: (b.brief?.markets || [])[0] || "Not set" })),
+      ...hist.creators.map((c) => ({ type: "creator" as const, record: c, niche: c.niche || "No niche", country: c.country || "Not set" })),
+      ...hist.brands.map((b) => ({ type: "brand" as const, record: b, niche: b.brand_type || "No industry", country: (b.brief?.markets || [])[0] || "Not set" })),
     ];
     const everyone = items.map((item) => {
       // An out-of-office or a management auto-decline isn't a reply.
-      const all = timeline({ type: item.type, record: item.record as Creator }, data.followups, events);
+      const all = timeline({ type: item.type, record: item.record as Creator }, hist.followups, events);
       const managedNo = all.some((t) => t.dir === "in" && t.kind === "managed_no");
       const touches = all.filter((t) => !(t.dir === "in" && (t.kind === "auto" || t.kind === "reaction" || t.kind === "managed_no")));
       const first = touches[0];
@@ -161,14 +165,14 @@ export default function ReportsPage() {
     // the people first contacted in the range.
     const joined = side(box ? everyone.filter((p) => p.mailbox === box) : everyone)
       .filter((p) => p.wonAt && new Date(p.wonAt).getTime() >= from)
-      .map((p) => ({ id: p.record.id, name: p.record.name, at: p.wonAt!, startAt: p.startAt, inbound: p.inbound, still: ["roster", "signed", "active", "completed"].includes(p.record.pipeline_status), earlier: p.inbound || !p.startAt || new Date(p.startAt).getTime() < from }))
+      .map((p) => ({ id: p.record.id, name: p.record.name, at: p.wonAt!, startAt: p.startAt, inbound: p.inbound, still: !p.record.archived_at && ["roster", "signed", "active", "completed"].includes(p.record.pipeline_status), earlier: p.inbound || !p.startAt || new Date(p.startAt).getTime() < from }))
       .sort((a, b) => b.at.localeCompare(a.at));
     const leftLater = joined.filter((j) => !j.still).length;
     const funnel = [
       { key: "reached", label: "Reached out", value: cohort.length, icon: Send, now: "" },
       { key: "replied", label: "Replied", value: stage(2), icon: Reply, now: "" },
-      ...(who === "brand" ? [{ key: "interested", label: "Got interested", value: stage(2.5), icon: Sparkles, now: `${cohort.filter((p) => p.record.pipeline_status === "interested").length} interested now` }] : []),
-      { key: "negotiating", label: "Got to negotiating", value: stage(3), icon: HandCoins, now: `${cohort.filter((p) => p.record.pipeline_status === "negotiating").length} negotiating now` },
+      ...(who === "brand" ? [{ key: "interested", label: "Got interested", value: stage(2.5), icon: Sparkles, now: `${cohort.filter((p) => !p.record.archived_at && p.record.pipeline_status === "interested").length} interested now` }] : []),
+      { key: "negotiating", label: "Got to negotiating", value: stage(3), icon: HandCoins, now: `${cohort.filter((p) => !p.record.archived_at && p.record.pipeline_status === "negotiating").length} negotiating now` },
       { key: "won", label: who === "creator" ? "Joined roster" : "Deal signed", value: joined.length, icon: Trophy, now: leftLater > 0 ? `${joined.length - leftLater} ${who === "creator" ? "on roster" : "signed"} now · ${leftLater} left later` : "" },
     ];
     const inboundSide = side(inbound);
@@ -215,7 +219,8 @@ export default function ReportsPage() {
 
     // Money: agreed deals (live or delivered) started — or created — in the
     // range. A deal still being negotiated isn't revenue yet; cancelled never is.
-    const agreed = data.campaigns.filter((c) => !c.archived_at && (c.status === "active" || c.status === "completed") && (!box || homeOf.get(c.brand_id || "") === box));
+    // Money earned stays earned: an archived deal, or one whose brand you deleted, still counts.
+    const agreed = hist.campaigns.filter((c) => (c.status === "active" || c.status === "completed") && (!box || homeOf.get(c.brand_id || "") === box));
     const campaigns = agreed.filter((c) => new Date(c.start_date || c.created_at).getTime() >= from);
     const months = new Map<string, { name: string; Revenue: number; Profit: number }>();
     for (let i = 0; i < 12; i++) {
@@ -231,7 +236,7 @@ export default function ReportsPage() {
     }
     const brandRows = new Map<string, { name: string; deals: number; revenue: number; profit: number }>();
     for (const c of campaigns) {
-      const name = data.brands.find((b) => b.id === c.brand_id)?.name || "No brand";
+      const name = hist.brands.find((b) => b.id === c.brand_id)?.name || "No brand";
       const row = brandRows.get(name) || { name, deals: 0, revenue: 0, profit: 0 };
       row.deals++;
       row.revenue += c.agreed_payment || 0;
@@ -271,7 +276,7 @@ export default function ReportsPage() {
       boxes,
       gmail: events.length > 0,
     };
-  }, [data.creators, data.brands, data.campaigns, data.followups, data.emailEvents, data.activities, gmail.mailboxes, from, rules, who, range, box]);
+  }, [hist, data.emailEvents, gmail.mailboxes, from, rules, who, range, box]);
 
   const top = report.funnel[0].value;
   const conversion = rateText(report.wonCount, report.contacted);

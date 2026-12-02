@@ -1,4 +1,4 @@
-import { ArrowRight, BadgeCheck, CircleAlert, Handshake, Loader2, Plus, RefreshCw, Send, Sparkles } from "lucide-react";
+import { ArrowRight, BadgeCheck, CircleAlert, Handshake, History, Loader2, Plus, RefreshCw, Send, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -12,6 +12,8 @@ import { compact, money } from "../lib/utils";
 import { STATUS_LABELS, type Brand, type Creator } from "../types";
 import { ContentBar, CreatorChip, DealChip, EditTopicsButton, EvidenceModal, ReadState, ScoreRing, TopicChips, TopicPicker, useBrandDeals, useCreatorDeals } from "./MatchBits";
 import { Avatar, Button } from "./ui";
+import { CreatorDeals } from "./CreatorDeals";
+import { lastDealAt, PITCH_BACK_DAYS, sinceWords } from "../lib/webDeals";
 
 // The Match engine on profiles: a brand's page shows what it sells, who
 // already works with it and the creators that fit best; a creator's page
@@ -34,7 +36,11 @@ export function BrandMatchPanel({ brand }: { brand: Brand }) {
   const program = intel?.programs.find((p) => p.kind === "affiliate") || intel?.programs.find((p) => p.kind !== "partner");
   const domain = brandDomain(brand);
   const byId = new Map(creators.map((c) => [c.id, c]));
-  const workers = Array.from(new Map(works.filter(isDeal).map((l) => [l.creator_id, l])).values());
+  const workersAll = Array.from(new Map(works.filter(isDeal).map((l) => [l.creator_id, l])).values());
+  // A deal whose newest video is over a year old is a chance to pitch them back, not "already working together".
+  const isOld = (l: BrandLink) => { const at = lastDealAt(l); return !!at && Date.now() - new Date(at).getTime() > PITCH_BACK_DAYS * 86400_000; };
+  const workers = workersAll.filter((l) => !isOld(l));
+  const formers = workersAll.filter(isOld);
   const affiliates = Array.from(new Map(works.filter((l) => !isDeal(l) && !workers.some((w) => w.creator_id === l.creator_id)).map((l) => [l.creator_id, l])).values());
   // Add an influencer you know works with them (from the brand's side — the same deal as on the creator's profile).
   const [adding, setAdding] = useState(false);
@@ -63,6 +69,7 @@ export function BrandMatchPanel({ brand }: { brand: Brand }) {
     </div>
     {intel?.summary && <p className="mx-words small">“{intel.summary}”</p>}
     {workers.length > 0 && <div className="mx-works"><p><Handshake size={14} /> <b>Already work with them</b> — don't pitch as new</p><div className="mx-works-list">{workers.map((l) => { const c = byId.get(l.creator_id); return c ? <CreatorChip key={l.id} creator={c} onClick={() => setProof({ link: l, creator: c })}><DealChip link={l} showName={false} /></CreatorChip> : null; })}</div></div>}
+    {formers.length > 0 && <div className="mx-works old"><p><History size={14} aria-hidden="true" /> <b>Worked with them over a year ago</b> — pitch them back</p><div className="mx-works-list">{formers.map((l) => { const c = byId.get(l.creator_id); return c ? <CreatorChip key={l.id} creator={c} onClick={() => setProof({ link: l, creator: c })}><small className="mx-works-when">{sinceWords(lastDealAt(l))} ago</small></CreatorChip> : null; })}</div></div>}
     {affiliates.length > 0 && <div className="mx-works aff"><p><b>Affiliate links only</b> — not a brand deal, fine to pitch</p><div className="mx-works-list">{affiliates.map((l) => { const c = byId.get(l.creator_id); return c ? <CreatorChip key={l.id} creator={c} onClick={() => setProof({ link: l, creator: c })}><DealChip link={l} showName={false} compact /></CreatorChip> : null; })}</div></div>}
     {adding ? <form className="mx-add-deal" onSubmit={(e) => { e.preventDefault(); void saveDeal(); }}>
       <p className="mx-add-title"><Handshake size={14} aria-hidden="true" /> An influencer who works with {brand.name}</p>
@@ -115,8 +122,9 @@ export function CreatorMatchPanel({ creator }: { creator: Creator }) {
   return <section className="detail-side-section mx-side">
     <span>Brand deals</span><h2>Who they work with</h2>
     {hasYouTube && <p className="mx-side-state"><ReadState status={row?.status} note={row?.note} scanning={m.scanning.has(creator.id)} when={row?.scanned_at} every={m.status?.rescanDays} onScan={() => void m.scan(creator.id)} /></p>}
-    {brandDeals.length ? <div className="mx-side-deals">{brandDeals.map((l) => <DealChip key={l.id} link={l} onOpen={() => setProof(l)} />)}</div>
-      : row?.status === "ok" ? <p className="muted-copy">No paid deals or seeded products found in their last {content?.videos || ""} videos.</p> : !hasYouTube ? <p className="muted-copy">Add their YouTube channel — the CRM reads their videos for brand deals.</p> : null}
+    {hasYouTube ? <CreatorDeals creator={creator} deals={brandDeals} onOpen={setProof}
+      emptyNote={row?.status === "ok" ? `No sure paid deals or seeded products in their last ${content?.videos || ""} videos yet.` : "Their videos are read for brand deals soon."} />
+      : <p className="muted-copy">Add their YouTube channel — the CRM reads their videos for brand deals.</p>}
     {affiliates.length > 0 && <div className="mx-side-aff"><small>Affiliate links only — not a deal</small><div className="mx-side-deals">{affiliates.map((l) => <DealChip key={l.id} link={l} onOpen={() => setProof(l)} />)}</div></div>}
     {stores.length > 0 && <p className="mx-side-stores">Store affiliate: {stores.map((l) => l.brand_name).join(", ")}</p>}
     {adding ? <form className="mx-add-deal" onSubmit={async (e) => { e.preventDefault(); if (!pick.brand || saving) return; setSaving(true); const ok = await m.addLink(creator.id, pick.brand, pick.kind, { retries: pick.fresh ? 6 : 0 }); setSaving(false); if (ok) { setAdding(false); setPick({ brand: "", kind: "sponsored", fresh: false }); } }}>

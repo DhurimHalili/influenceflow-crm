@@ -276,7 +276,7 @@ function build({ creators, brands, contacts = [], followups, events, now = /* @_
 				prev = t;
 				continue;
 			}
-			if (!(t.source === "legacy" && (!!record.archived_at || record.pipeline_status === "new"))) {
+			if (!(t.source === "legacy" && record.pipeline_status === "new")) {
 				const key = t.source === "gmail" ? t.id : `${record.id}:${t.id}`;
 				if (!seen.has(key)) {
 					seen.add(key);

@@ -212,6 +212,8 @@ export function budgetOf(b: Brand, ctx: { links: BrandLink[]; creators: Creator[
 export type Reason = { text: string; tone: "good" | "warn" | "bad" | "info" };
 export type Flags = {
   works?: BrandLink;
+  /** Their only deals with this brand are over a year old (newest video): a chance to pitch them back, not "works". */
+  formerly?: BrandLink;
   affiliate?: BrandLink;
   rival?: { link: BrandLink; name: string; days: number };
   pitched?: { at: string; how: "pitch" | "campaign" };
@@ -341,8 +343,18 @@ export function matchOf(b: Brand & { match_topics?: string[] }, c: Creator, w: M
 
   // Flags first — they matter even with no score.
   const withBrand = mine.filter((l) => linkIsBrand(l, b) && counts(l));
-  flags.works = withBrand.filter(isDeal).sort((x, y) => Number(proofOf(y).level === "proven") - Number(proofOf(x).level === "proven") || y.confidence - x.confidence)[0];
-  if (!flags.works) flags.affiliate = withBrand[0];
+  const strongest = (list: BrandLink[]) => [...list].sort((x, y) => Number(proofOf(y).level === "proven") - Number(proofOf(x).level === "proven") || y.confidence - x.confidence)[0];
+  // A deal whose newest video is over a year old (owner, Dec 2026): the brand worked with them before — pitch
+  // them back. Not "already works with them" (that hides them from the fits); a deal with no date stays current.
+  const dealsHere = withBrand.filter(isDeal);
+  const stale = (l: BrandLink) => { const at = l.last_at || l.first_at; return !!at && now.getTime() - new Date(at).getTime() > 365 * 86400000; };
+  flags.works = strongest(dealsHere.filter((l) => !stale(l)));
+  if (!flags.works && dealsHere.length) flags.formerly = strongest(dealsHere);
+  if (!flags.works && !flags.formerly) flags.affiliate = withBrand[0];
+  if (flags.formerly) {
+    const at = flags.formerly.last_at || flags.formerly.first_at;
+    reasons.push({ text: `Worked with them${at ? ` in ${new Date(at).toLocaleDateString("en-US", { month: "short", year: "numeric" })}` : ""} — pitch them back`, tone: "good" });
+  }
   const pitch = w.pitches.find((p) => p.brand_id === b.id && p.creator_id === c.id);
   const camp = w.campaigns.find((x) => x.brand_id === b.id && (x.creator_ids || []).includes(c.id) && x.status !== "cancelled");
   if (pitch) flags.pitched = { at: pitch.at, how: "pitch" };

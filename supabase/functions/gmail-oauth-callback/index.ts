@@ -6,7 +6,8 @@ import { sealToken } from "../_shared/googleTokens.ts";
 // Runs without a Supabase session (Google calls it), so it authenticates the
 // request by the one-time state nonce issued in gmail-oauth-start, and
 // redeems the code with the PKCE verifier stored next to that nonce.
-// Tokens are encrypted before they are stored. Every value echoed into HTML
+// Tokens are encrypted before they are stored, and parked until the browser that started the connection
+// confirms it (step 3, gmail-oauth-start `confirm`). Every value echoed into HTML
 // is escaped. Each Google account becomes its own mailbox row, so connecting
 // a second account adds it instead of replacing the first.
 
@@ -50,7 +51,7 @@ Deno.serve(async (req) => {
 
   const admin = createClient(supabaseUrl, serviceKey);
   // Consume the nonce: valid once, for 15 minutes, for the user it was issued to.
-  const { data: stateRow } = await admin.from("oauth_states").delete().eq("nonce", state).eq("purpose", "gmail").select("user_id, created_at, code_verifier").maybeSingle();
+  const { data: stateRow } = await admin.from("oauth_states").delete().eq("nonce", state).eq("purpose", "gmail").select("user_id, created_at, code_verifier, browser_hash").maybeSingle();
   if (url.searchParams.get("error")) return back("cancelled");
   if (!code || code.length > 2048) return page("Invalid link", "This Gmail connection link is not valid. Start again from Settings.", appUrl);
   if (!stateRow || Date.now() - new Date(stateRow.created_at).getTime() > 15 * 60 * 1000) {
@@ -85,8 +86,6 @@ Deno.serve(async (req) => {
     if (!refresh) return back("no-refresh", email);
 
     const fields = {
-      user_id: userId,
-      email,
       access_token: await sealToken(admin, token.access_token),
       refresh_token: refresh,
       expiry: token.expires_in ? new Date(Date.now() + Number(token.expires_in) * 1000).toISOString() : null,
@@ -94,12 +93,14 @@ Deno.serve(async (req) => {
       sync_error: "",
       updated_at: new Date().toISOString(),
     };
-    const { error } = existing
-      ? await admin.from("gmail_tokens").update(fields).eq("id", existing.id)
-      : await admin.from("gmail_tokens").insert({ ...fields, history_id: null, backfilled: [], connected_at: new Date().toISOString() });
+    // Not saved yet: parked (sealed) until the browser that pressed "Connect Gmail" confirms with the secret it
+    // kept (gmail-oauth-start `confirm`). Someone who got a member's consent link and approved it in their own
+    // browser can't finish it — so nobody's inbox is attached to another person's CRM by a forwarded link.
+    if (!stateRow.browser_hash) return back("failed");
+    const pending = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const { error } = await admin.from("oauth_states").insert({ nonce: pending, user_id: userId, purpose: "gmail-confirm", browser_hash: stateRow.browser_hash, consent: { email, scopes, fields } });
     if (error) return back("failed");
-    await admin.from("profiles").update({ gmail_connected: true, updated_at: new Date().toISOString() }).eq("id", userId);
-    return back(scopes.includes("gmail.readonly") ? (existing ? "reconnected" : "connected") : "missing-read", email);
+    return new Response(null, { status: 302, headers: { Location: `${appUrl}/#/app/settings?gmail=confirm&pending=${pending}`, ...SECURITY_HEADERS } });
   } catch {
     return back("failed");
   }

@@ -292,7 +292,8 @@ export async function channelFacts(input: string, now = new Date(), opts: { incl
 
 // ---- reading a channel's videos (brand-match) ------------------------------------
 
-export type FullVideo = { id: string; title: string; description: string; tags: string[]; at: string; secs: number; views: number; paid: boolean; live: string; stream: boolean };
+/** `channel`: the channel that posted it — a video found on the web counts for a creator only when it's theirs. */
+export type FullVideo = { id: string; title: string; description: string; tags: string[]; at: string; secs: number; views: number; paid: boolean; live: string; stream: boolean; channel: string };
 
 /**
  * The channel id already stored for a creator, when it still belongs to the link on file (the same
@@ -335,6 +336,7 @@ export async function videoDetails(ids: string[]): Promise<FullVideo[]> {
       tags: Array.isArray(v.snippet?.tags) ? v.snippet.tags.map(String).slice(0, 40) : [], at: String(v.snippet?.publishedAt || ""),
       secs: seconds(v.contentDetails?.duration || ""), views: Number(v.statistics?.viewCount || 0),
       paid: v.paidProductPlacementDetails?.hasPaidProductPlacement === true, live: String(v.snippet?.liveBroadcastContent || "none"), stream: !!v.liveStreamingDetails?.actualStartTime,
+      channel: String(v.snippet?.channelId || ""),
     });
   }
   return out;

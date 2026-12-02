@@ -28,7 +28,8 @@ const xml = crmWorkbookParts(input).filter(([p]) => p.startsWith("xl/worksheets/
 eq("MAXIFS / MINIFS carry Excel's _xlfn. prefix", [/(?<!_xlfn\.)\bMAXIFS\(/.test(xml), /(?<!_xlfn\.)\bMINIFS\(/.test(xml)], [false, false]);
 const log = sheets.find((s) => s.name === "Email log")!;
 const logged = log.rows.slice(1).filter((r) => r && typeof r[1] === "string");
-eq("log: 3 real messages + 1 waiting, oldest first", logged.map((r) => [r![1], r![3], r![4], r![8]]), [["Beta", "Sent", "First email", ""], ["Beta", "Received", "Reply", ""], ["Alpha", "Sent", "First email", ""], ["Alpha", "Sent", "Follow-up", "Scheduled"]]);
+// "Gone" is archived but was contacted (a stamped date): archiving never takes back an email you sent (Dec 2026).
+eq("log: 4 real messages (one to an archived person) + 1 waiting, oldest first", logged.map((r) => [r![1], r![3], r![4], r![8]]), [["Gone", "Sent", "First email", ""], ["Beta", "Sent", "First email", ""], ["Beta", "Received", "Reply", ""], ["Alpha", "Sent", "First email", ""], ["Alpha", "Sent", "Follow-up", "Scheduled"]]);
 const inf = sheets.find((s) => s.name === "Influencers")!;
 eq("influencers: every person + 1,000 rows ready for new ones", inf.rows.length, 1 + 3 + 1000);
 eq("archived kept, marked", inf.rows.slice(1, 4).map((r) => [r![0], r![1]]), [["Alpha", "Contacted"], ["Beta", "Replied"], ["Gone", "Denied"]]);
@@ -45,6 +46,6 @@ const impBr = readSheet(asGrid("Import · Brands"), "brand");
 eq("Import tabs are recognised as a CRM export", [isCrmExport(impInf, "creator"), isCrmExport(impBr, "brand")], [true, true]);
 eq("…with every influencer (archived too) and every brand", [impInf.rows.map((r) => r[0]), impBr.rows.length], [["Alpha", "Beta", "Gone"], 1]);
 // Dates follow the member's zone, not the server's clock (a server runs on UTC).
-const at = (tz: string) => { const l = crmWorkbookSheets({ ...input, timeZone: tz }).sheets.find((s) => s.name === "Email log")!; return Math.round(((l.rows[1]![0] as { v: number }).v % 1) * 24 * 60); };
+const at = (tz: string) => { const l = crmWorkbookSheets({ ...input, timeZone: tz }).sheets.find((s) => s.name === "Email log")!; const row = l.rows.find((r) => r && r[1] === "Beta")!; return Math.round(((row[0] as { v: number }).v % 1) * 24 * 60); };
 eq("an email at 09:00 UTC reads 10:00 in Belgrade, 04:00 in New York", [at("Europe/Belgrade"), at("America/New_York")], [(new Date(iso("2026-11-12T09:00:00")).getUTCHours() + 1) * 60, (new Date(iso("2026-11-12T09:00:00")).getUTCHours() - 5) * 60]);
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all workbook tests pass");

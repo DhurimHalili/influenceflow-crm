@@ -4,6 +4,7 @@ import nodemailer from "npm:nodemailer@6.9.16";
 import { safeZone, tzParts, weekStart, weeklyReport, type WeeklyReport } from "../../../web/src/lib/weekly.ts";
 import { renderWeeklyEmail, type BackupNote } from "../../../web/src/lib/weeklyEmail.ts";
 import { rulesFrom } from "../../../web/src/lib/followupEngine.ts";
+import { statsData } from "../../../web/src/lib/ghosts.ts";
 import { Buffer } from "node:buffer";
 // Compiled from web/src/lib/backupBook.ts by `npm run build`: the whole CRM as one workbook (the app's "Work in Excel" file).
 import { backupFiles } from "../_shared/generated/backupBook.js";
@@ -72,16 +73,24 @@ async function reportFor(admin: SupabaseClient, userId: string, which: "last" | 
   const followupRows = followups.map(followup);
   const activityRows = activities.map((a) => ({ ...a, text: text(a.text) }));
   const ruleSet = rulesFrom(prefs.followup_rules);
+  // People you deleted for good leave a ghost (lib/ghosts.ts): the report's history numbers keep them, exactly like
+  // the app. A missing table / failed read just means none — never a failed report. Small (one row per delete).
+  const { data: ghostRows } = await admin.from("record_ghosts").select("id, user_id, kind, deleted_at, record, activities, followups, campaigns").eq("user_id", userId).limit(5000);
+  const hist = statsData({
+    creators: creators.map(record) as never[], brands: brands.map(record) as never[], campaigns: campaigns as never[],
+    activities: activityRows as never[], followups: followupRows as never[], ghosts: (ghostRows || []) as never[],
+  });
 
   const report = weeklyReport({
     // Every record, archived too — the same as the dashboard: an email that went out counts even if you
-    // archived that person later (archived records are never chased; the engine skips them by itself).
-    creators: creators.map(record) as never[],
-    brands: brands.map(record) as never[],
+    // archived that person later (archived records are never chased; the engine skips them by itself) — plus
+    // the ghosts of deleted ones.
+    creators: hist.creators,
+    brands: hist.brands,
     contacts: contacts.map(record) as never[],
-    campaigns: campaigns as never[],
-    activities: activityRows as never[],
-    followups: followupRows as never[],
+    campaigns: hist.campaigns,
+    activities: hist.activities,
+    followups: hist.followups,
     events: mailEvents as never[],
     goal,
     rules: ruleSet,

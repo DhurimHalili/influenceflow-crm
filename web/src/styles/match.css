@@ -732,3 +732,49 @@ button.mx-deal:hover { border-color: var(--kc); box-shadow: var(--shadow-sm); }
 @container (max-width: 360px) { .pk-foot em, .pk-count { display: none; } }
 .pk > * { min-width: 0; }
 @container (max-width: 270px) { .pk-foot .pk-esc { display: none; } }
+
+/* ---- a creator's deals: this year · over a year ago (pitch back) · likely · look deeper (CreatorDeals.tsx) ---- */
+.cd { display: grid; gap: 12px; min-width: 0; }
+.cd-group { display: grid; gap: 6px; min-width: 0; }
+.cd-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.cd-old .cd-label { color: color-mix(in srgb, var(--mx-fair) 70%, var(--text)); }
+.cd-old-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cd-old-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding: 6px 8px; border: 1px dashed color-mix(in srgb, var(--mx-fair) 40%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--mx-fair) 5%, var(--surface-solid)); }
+/* The brand's name matters here: it wraps instead of being cut. */
+.cd-old-list .mx-deal { max-width: 100%; height: auto; min-height: 26px; padding-block: 3px; white-space: normal; text-align: left; flex-wrap: wrap; row-gap: 0; }
+.cd-old-list .mx-deal b { overflow-wrap: anywhere; }
+.cd-when { color: var(--text-soft); font-size: 11.5px; }
+.cd-pitch { margin-left: auto; color: var(--accent); font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.cd-pitch:hover, .cd-pitch:focus-visible { text-decoration: underline; }
+.cd-likely { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-alt); }
+.cd-likely > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 10px 12px; cursor: pointer; list-style: none; border-radius: 12px; }
+.cd-likely > summary::-webkit-details-marker { display: none; }
+.cd-likely > summary::before { content: ""; flex: none; align-self: center; width: 6px; height: 6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s ease-out; }
+.cd-likely[open] > summary::before { transform: rotate(45deg); }
+.cd-likely > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cd-likely > summary span { font-size: 13px; font-weight: 700; color: var(--text); }
+.cd-likely > summary b { min-width: 20px; padding: 0 6px; border-radius: 10px; background: color-mix(in srgb, var(--mx-fair) 16%, var(--surface-solid)); color: color-mix(in srgb, var(--mx-fair) 75%, var(--text)); font-size: 11.5px; text-align: center; }
+.cd-likely > summary small { flex: 1 1 100%; color: var(--muted); font-size: 11.5px; padding-left: 14px; }
+.cd-likely-note { margin: 0 12px 8px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.cd-likely ul { display: grid; gap: 8px; margin: 0; padding: 0 12px 12px; list-style: none; }
+.cd-likely li { display: grid; gap: 4px; min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--surface-solid); border: 1px solid var(--line); }
+.cd-likely-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.cd-likely-head b { font-size: 13px; overflow-wrap: anywhere; }
+.cd-likely-head span { color: var(--text-soft); font-size: 11.5px; }
+.cd-likely-head em { margin-left: auto; color: var(--muted); font-size: 11.5px; font-style: normal; white-space: nowrap; }
+.cd-source { display: flex; gap: 6px; margin: 0; color: var(--text-soft); font-size: 12px; line-height: 1.45; min-width: 0; }
+.cd-source > svg { flex: none; margin-top: 3px; color: var(--muted); }
+.cd-source > span { min-width: 0; overflow-wrap: anywhere; }
+.cd-source a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.cd-source a:hover, .cd-source a:focus-visible { text-decoration: underline; }
+.cd-source a svg { margin-left: 2px; vertical-align: -1px; }
+.cd-source q { color: var(--text); font-style: italic; }
+.cd-why { justify-self: start; padding: 0; border: 0; background: none; color: var(--accent); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.cd-why:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.cd-deeper { display: grid; gap: 4px; justify-items: start; padding-top: 10px; border-top: 1px solid var(--line); }
+.cd-deeper .btn { display: inline-flex; align-items: center; gap: 6px; }
+.cd-deeper small { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.cd-deeper .cd-warn { color: color-mix(in srgb, var(--warning) 75%, var(--text)); }
+.mx-works.old { border-color: color-mix(in srgb, var(--mx-fair) 30%, var(--line)); background: color-mix(in srgb, var(--mx-fair) 6%, var(--surface-solid)); }
+.mx-works-when { margin-left: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .cd-likely > summary::before { transition: none; } }
