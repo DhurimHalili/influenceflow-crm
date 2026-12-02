@@ -51,7 +51,7 @@ eq("team only when the title says it", [mergePlan(rule, logi[6].title, "Logitech
 
 // Stored choices.
 eq("readPlan validates", [readPlan({ role: "boss" }), readPlan({ role: "lead", by: "you", order: 2.4, why: "<b>x</b>", at: "2026-12-01T00:00:00Z" })?.order, readPlan({ role: "lead", why: "<b>x</b>" })?.why], [null, 2, "bx/b"]);
-const people = logi.map((p) => ({ ...p, plan: p.id === "emma" ? { role: "lead" as const, by: "you" as const, why: "", team: "", order: 0, at: "", title: "", ai: false } : p.id === "ben" ? { role: "backup" as const, by: "auto" as const, why: "AI", team: "Logitech G", order: 0, at: "", title: "old title", ai: true } : null }));
+const people = logi.map((p) => ({ ...p, plan: p.id === "emma" ? { role: "lead" as const, by: "you" as const, why: "", team: "", order: 0, at: "", title: "", ai: false, locked: false } : p.id === "ben" ? { role: "backup" as const, by: "auto" as const, why: "AI", team: "Logitech G", order: 0, at: "", title: "old title", ai: true, locked: false } : null }));
 const arr = arrange(people, "Logitech", { employees: 7000 });
 eq("your choice wins (Emma first), a stale AI pick (title changed) doesn't", [arr[0].id, arr[0].by, arr.find((a) => a.id === "ben")?.role], ["emma", "you", "skip"]);
 const moved = reorder(arr, "amanda", "lead", 0);
@@ -59,6 +59,11 @@ eq("move Amanda to the top of the budget owners", moved.map((m) => [m.id, m.orde
 eq("move Lucie into Plan B at the end", reorder(arr, "lucie", "backup", 99).pop(), { id: "lucie", role: "backup", order: 3, moved: true });
 
 eq("a stored pick survives a title with double spaces", arrange([{ id: "g", name: "Gabriel Costa", title: "Head of Marketing  |  CMO", plan: readPlan({ role: "skip", by: "auto", why: "AI", title: "Head of Marketing  |  CMO", ai: true }) }], "Logitech")[0].role, "skip");
+
+{ const a = arrange([{ id: "i", name: "In Tern", title: "Marketing Intern (now Head of Influencer)", plan: readPlan({ role: "skip", by: "you", locked: true, title: "Marketing Intern", order: 0 }) }, { id: "h", name: "He Ad", title: "Head of Influencer Marketing" }], "Co"); eq("a locked person stays exactly as set (an intern can be left as you put them)", [a.find((x) => x.id === "i")?.role, a.find((x) => x.id === "i")?.locked], ["skip", true]); }
+eq("locked flag read", [readPlan({ role: "skip", locked: true })?.locked, readPlan({ role: "skip" })?.locked], [true, false]);
+
+{ const people2 = logi.map((p) => ({ ...p, plan: p.id === "lucie" ? readPlan({ role: "backup", by: "you", locked: true, order: 3 }) : null })); const b = arrange(people2, "Logitech", { employees: 7000 }).filter((a) => a.role === "backup").map((a) => a.id); eq("a pinned #4 stays 4th in Plan B", b.indexOf("lucie"), 3); }
 
 // Plan B waits.
 eq("plan B: lead in follow-ups → wait", planB([{ name: "Mary Peppi", phase: "sequence", next: "Dec 7" }]).text, "Wait — Mary is still in follow-ups (next Dec 7)");

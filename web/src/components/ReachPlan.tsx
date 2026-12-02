@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Crown, Hand, LifeBuoy, Loader2, Lock, LockOpen, Sparkles, UserX, Wand2 } from "lucide-react";
+import { BadgeCheck, Check, ChevronDown, CircleMinus, Hand, Hourglass, Loader2, Lock, LockOpen, Pin, Sparkles, Wand2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
@@ -13,7 +13,8 @@ import type { Brand, BrandContact } from "../types";
 // move in one line; every card can be moved (drag, or the arrows) and re-roled by hand — "Rank again" (or a new
 // people search) lets the CRM decide again, with the AI reading every title together.
 
-export const ROLE_ICON: Record<Role, typeof Crown> = { lead: Crown, backup: LifeBuoy, skip: UserX };
+// Plain, friendly marks: a check for "the right person to write", an hourglass for "waits its turn", a minus for "not this one".
+export const ROLE_ICON: Record<Role, typeof BadgeCheck> = { lead: BadgeCheck, backup: Hourglass, skip: CircleMinus };
 
 /** Where this person stands with you, for the plan: not written yet, in follow-ups, gone quiet, said no, answered. */
 export function phaseOf(l: Lane): Phase {
@@ -35,11 +36,15 @@ const first = (s: string) => String(s || "").trim().split(/\s+/)[0] || s;
 
 /** The plan to store for one person (validated again by setPlans → readPlan). */
 export const storedOf = (a: Arranged, c: BrandContact, over: Partial<StoredPlan> = {}): StoredPlan => ({
-  role: a.role, by: a.by === "you" ? "you" : "auto", why: a.by === "rules" ? a.rule.why : a.why === "Set by you" ? "" : a.why, team: a.team, order: a.order >= 1000 ? null : a.order, at: a.by === "rules" ? "" : c.plan?.at || "", title: c.title, ai: a.ai, ...over,
+  role: a.role, by: a.by === "you" ? "you" : "auto", why: a.by === "rules" ? a.rule.why : a.why === "Set by you" ? "" : a.why, team: a.team, order: a.order >= 1000 ? null : a.order, at: a.by === "rules" ? "" : c.plan?.at || "", title: c.title, ai: a.ai, locked: !!c.plan?.locked, ...over,
 });
 
 type RankAnswer = { ok: boolean; plans: { id: string; role: Role; why: string; team: string; order: number; ai: boolean }[]; ai: boolean; at: string };
-/** "Rank again": the server reads everyone at the brand (rules + AI) and the app stores it — replacing your own moves. */
+/**
+ * "Rank again" (and every new search): the server reads everyone at the brand (rules + AI) and the app stores it —
+ * for everyone whose "Update on new searches" is on (yours included). People you switched it off for are never
+ * touched; the AI is told where they sit so it plans around them. Nobody is ever removed.
+ */
 export function useRank(brand: Brand, contacts: BrandContact[]) {
   const data = useData();
   const live = useRef(data);
@@ -49,20 +54,22 @@ export function useRank(brand: Brand, contacts: BrandContact[]) {
   const rank = useCallback(async (why: "button" | "search") => {
     if (busy) return;
     setBusy(true);
-    const r = await keysCall<RankAnswer>({ action: "people_plan", id: brand.id });
+    const pinned = live.current.contacts.filter((c) => c.brand_id === brand.id && c.plan?.locked);
+    const r = await keysCall<RankAnswer>({ action: "people_plan", id: brand.id, fixed: pinned.slice(0, 60).map((c) => ({ id: c.id, role: c.plan!.role })) });
     setBusy(false);
     if (!r.data?.ok) { if (why === "button") toast(r.error || "Couldn't rank them this time — your order is unchanged. Try again in a minute.", "error"); return; }
     const now = live.current.contacts.filter((c) => c.brand_id === brand.id);
     const before = now.map((c) => ({ id: c.id, plan: c.plan ?? null }));
-    const mine = now.filter((c) => c.plan?.by === "you").length;
-    const plans = r.data.plans.filter((p) => now.some((c) => c.id === p.id)).map((p) => {
+    const mine = now.filter((c) => c.plan?.by === "you" && !c.plan.locked).length;
+    const kept = now.filter((c) => c.plan?.locked).length;
+    const plans = r.data.plans.filter((p) => now.some((c) => c.id === p.id && !c.plan?.locked)).map((p) => {
       const c = now.find((x) => x.id === p.id)!;
-      return { id: p.id, plan: { role: p.role, by: "auto" as const, why: p.why, team: p.team, order: p.order, at: r.data!.at, title: c.title, ai: p.ai } };
+      return { id: p.id, plan: { role: p.role, by: "auto" as const, why: p.why, team: p.team, order: p.order, at: r.data!.at, title: c.title, ai: p.ai, locked: false } };
     });
     if (!plans.length) return;
     const count = (role: Role) => plans.filter((p) => p.plan.role === role).length;
     live.current.setPlans(brand.id, plans, `Ranked who to email at ${brand.name}: ${count("lead")} budget owner${count("lead") === 1 ? "" : "s"}, ${count("backup")} plan B, ${count("skip")} left out`);
-    toast(`${why === "search" ? "New search · " : ""}${count("lead")} budget owner${count("lead") === 1 ? "" : "s"} · ${count("backup")} plan B · ${count("skip")} left out${r.data.ai ? " — the AI read every title" : " — by the rules (no AI answered)"}${mine ? ` · your ${mine} change${mine === 1 ? "" : "s"} replaced` : ""}`, "success", { label: "Undo", run: () => live.current.setPlans(brand.id, before) });
+    toast(`${why === "search" ? "New search · " : ""}${count("lead")} budget owner${count("lead") === 1 ? "" : "s"} · ${count("backup")} plan B · ${count("skip")} left out${r.data.ai ? " — the AI read every title" : " — by the rules (no AI answered)"}${mine ? ` · ${mine} you'd moved updated` : ""}${kept ? ` · ${kept} pinned by you kept as is` : ""}`, "success", { label: "Undo", run: () => live.current.setPlans(brand.id, before) });
   }, [brand.id, brand.name, busy, toast]);
   // A new people search (or paste) re-ranks the whole brand (owner: "when searched again it arranges automatically").
   const ranked = useRef(rank);
@@ -78,8 +85,11 @@ export function useRank(brand: Brand, contacts: BrandContact[]) {
 /** Tell the brand's People section that a search / paste just finished (it re-ranks). */
 export const announceSearch = (brandId: string) => window.dispatchEvent(new CustomEvent("if:people-searched", { detail: { brandId } }));
 
-/** The role chip on a card: tap to set Budget owner / Plan B / Leave out, or let the CRM decide again. */
-export function RoleChip({ a, name, onSet }: { a: Arranged; name: string; onSet: (role: Role | null) => void }) {
+/**
+ * The role chip on a card: tap to set Budget owner / Plan B / Leave out, switch "Update on new searches" (off = pinned:
+ * nothing but you ever moves them), or let the CRM decide again.
+ */
+export function RoleChip({ a, name, onSet, onPin }: { a: Arranged; name: string; onSet: (role: Role | null) => void; onPin: (locked: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -90,14 +100,15 @@ export function RoleChip({ a, name, onSet }: { a: Arranged; name: string; onSet:
   }, [open]);
   const Icon = ROLE_ICON[a.role];
   return <div className="rp-chip-wrap" ref={ref}>
-    <button type="button" className={`rp-chip role-${a.role}`} onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} aria-label={`${name}: ${ROLE_LABEL[a.role]}${a.by === "you" ? ", set by you" : ""}. Change`}>
-      <Icon size={11} aria-hidden="true" />{ROLE_LABEL[a.role]}{a.by === "you" && <Hand size={10} className="rp-chip-by" aria-hidden="true" />}<ChevronDown size={11} aria-hidden="true" />
+    <button type="button" className={`rp-chip role-${a.role}`} onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} aria-label={`${name}: ${ROLE_LABEL[a.role]}${a.locked ? ", pinned by you" : a.by === "you" ? ", set by you" : ""}. Change`}>
+      <Icon size={12} aria-hidden="true" />{ROLE_LABEL[a.role]}{a.locked ? <Pin size={10} className="rp-chip-by" aria-hidden="true" /> : a.by === "you" && <Hand size={10} className="rp-chip-by" aria-hidden="true" />}<ChevronDown size={11} aria-hidden="true" />
     </button>
     {open && <div className="bpl-menu rp-menu" role="menu">
       {ROLES.map((r) => { const I = ROLE_ICON[r]; return <button key={r} type="button" role="menuitemradio" aria-checked={a.role === r} className={`rp-opt role-${r}`} onClick={() => { setOpen(false); if (r !== a.role || a.by !== "you") onSet(r); }}>
         <I size={14} aria-hidden="true" /><span><b>{ROLE_LABEL[r]}</b><small>{ROLE_HINT[r]}</small></span>{a.role === r && <Check size={14} aria-hidden="true" />}
       </button>; })}
-      {a.by === "you" && <button type="button" role="menuitem" className="rp-opt reset" onClick={() => { setOpen(false); onSet(null); }}><Wand2 size={14} aria-hidden="true" /><span><b>Let the CRM decide</b><small>It says: {ROLE_LABEL[a.rule.role]} — {a.rule.why}</small></span></button>}
+      <label className="rp-pin switch-row"><input type="checkbox" role="switch" checked={!a.locked} onChange={(e) => onPin(!e.target.checked)} /><span className="switch" aria-hidden="true" /><span><b>Update on new searches</b><small>{a.locked ? "Off — stays exactly where you put them" : "On — a new search can move them (never removes them)"}</small></span></label>
+      {(a.by === "you" || a.locked) && <button type="button" role="menuitem" className="rp-opt reset" onClick={() => { setOpen(false); onSet(null); }}><Wand2 size={14} aria-hidden="true" /><span><b>Let the CRM decide</b><small>It says: {ROLE_LABEL[a.rule.role]} — {a.rule.why}</small></span></button>}
     </div>}
   </div>;
 }
@@ -108,7 +119,7 @@ export type Step = { id: string; name: string; role: Role; phase: Phase; next?: 
  * quiet), the next move in one sentence, and "Rank again" with when / how the order was set.
  */
 export function PlanBar({ brand, steps, skipped, move, meta, busy, onRank, onJump }: {
-  brand: Brand; steps: Step[]; skipped: number; move: { text: string; tone: "go" | "wait" | "done" | "none" }; meta: { ai: boolean; at: string; mine: number }; busy: boolean; onRank: () => void; onJump: (id: string) => void;
+  brand: Brand; steps: Step[]; skipped: number; move: { text: string; tone: "go" | "wait" | "done" | "none" }; meta: { ai: boolean; at: string; mine: number; pinned: number }; busy: boolean; onRank: () => void; onJump: (id: string) => void;
 }) {
   const leads = steps.filter((s) => s.role === "lead");
   const backs = steps.filter((s) => s.role === "backup");
@@ -135,7 +146,7 @@ export function PlanBar({ brand, steps, skipped, move, meta, busy, onRank, onJum
       {!steps.length && <li className="rp-empty">Add the people you know at {brand.name} — the CRM puts the budget owners first.</li>}
     </ol>
     <p className={`rp-move tone-${move.tone}`}><i aria-hidden="true" />{move.text}</p>
-    <small className="rp-meta" id={`rp-meta-${brand.id}`}>{meta.at ? `Ranked ${daysAgoLabel(meta.at).toLowerCase()} by ${meta.ai ? "the AI and the rules" : "the rules"}${meta.mine ? ` · you changed ${meta.mine}` : ""} · a new people search ranks again` : meta.mine ? `You placed ${meta.mine} by hand · the rest by the rules from each title · a new people search ranks again` : "Placed by the rules from each title · Rank with AI to read them all together"}</small>
+    <small className="rp-meta" id={`rp-meta-${brand.id}`}>{[meta.at ? `Ranked ${daysAgoLabel(meta.at).toLowerCase()} by ${meta.ai ? "the AI and the rules" : "the rules"}` : "Placed by the rules from each title", meta.mine ? `${meta.mine} placed by you` : "", meta.pinned ? `${meta.pinned} pinned (new searches leave ${meta.pinned === 1 ? "them" : "those"})` : "", meta.at || meta.mine || meta.pinned ? "a new people search ranks the rest again" : "Rank with AI to read them all together"].filter(Boolean).join(" · ")}</small>
   </div>;
 }
 
@@ -147,4 +158,23 @@ export function Tier({ role, count, note, children, onDropEnd, collapsible, open
     {collapsible ? <button type="button" className="rp-tier-head" onClick={onToggle} aria-expanded={!!open}>{head}<ChevronDown size={15} className={`rp-tier-caret${open ? " flip" : ""}`} aria-hidden="true" /></button> : <div className="rp-tier-head">{head}</div>}
     {(!collapsible || open) && (count ? <div className="bpp-grid">{children}</div> : <p className="rp-tier-empty">Nobody here — drag a card in, or use its role chip.</p>)}
   </section>;
+}
+
+/** In the Add / Edit person form: where they go in the email order, and whether new searches may move them. */
+export function PlanPick({ role, auto, onRole, onAuto }: { role: "" | Role; auto: boolean; onRole: (r: "" | Role) => void; onAuto: (on: boolean) => void }) {
+  const opts: { v: "" | Role; label: string; hint: string; Icon: typeof BadgeCheck }[] = [
+    { v: "", label: "Let the CRM decide", hint: "Placed from their title", Icon: Wand2 },
+    ...ROLES.map((r) => ({ v: r, label: ROLE_LABEL[r], hint: r === "lead" ? "Email first" : r === "backup" ? "If the first ones go quiet" : "Don't email", Icon: ROLE_ICON[r] })),
+  ];
+  return <fieldset className="rp-pick">
+    <legend>Where they go in the email order</legend>
+    <div className="rp-pick-opts" role="radiogroup" aria-label="Where they go in the email order">
+      {opts.map((o) => <label key={o.v || "auto"} className={`rp-pick-opt role-${o.v || "auto"}${role === o.v ? " on" : ""}`}>
+        <input type="radio" name="rp-pick" checked={role === o.v} onChange={() => onRole(o.v)} />
+        <o.Icon size={15} aria-hidden="true" /><span><b>{o.label}</b><small>{o.hint}</small></span>
+      </label>)}
+    </div>
+    <label className="switch-row rp-pick-auto"><input type="checkbox" role="switch" checked={auto} onChange={(e) => onAuto(e.target.checked)} /><span className="switch" aria-hidden="true" />
+      <span><b>Update on new searches</b><small>{auto ? "On — every new search re-checks where they belong. They're never removed." : "Off — they stay exactly where you put them, whatever a search finds."}</small></span></label>
+  </fieldset>;
 }
