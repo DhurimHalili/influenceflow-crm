@@ -76,7 +76,7 @@ NOT moved) and every public table, then verifies row count + checksum per table.
 
 - `.github/workflows/deploy-pages.yml`: NEW URL + NEW **publishable** key (`sb_publishable_…`, from
   `GET /api-keys`). Never the legacy anon JWT or a secret key (GitGuardian flagged the JWT once).
-- Every other place the old ref appears: `grep -rn OLDREF` (README, CLAUDE.md "Supabase home", docs).
+- Every other place the old ref appears: `grep -rn OLDREF` (README, `docs/product/platform.md` "Supabase home", CLAUDE.md deploy command, docs).
 
 ## 6. Cutover (owner says go)
 
@@ -96,7 +96,7 @@ NOT moved) and every public table, then verifies row count + checksum per table.
 
 ## 7. After the move
 
-- Update CLAUDE.md "Supabase home" (refs, org, what changed), and the deploy command if needed.
+- Update "Supabase home" in `docs/product/platform.md` (refs, org, what changed), and the deploy command in CLAUDE.md if needed.
 - If a member lost data in the move (see Lessons log), `scripts/restore.py OLD NEW USER_ID --dry` first,
   then without `--dry`: only rows missing on NEW are inserted, their own deal verdicts re-applied.
 - **Update this skill**: fix any step that was wrong, add Lessons log lines, commit with the next push.
