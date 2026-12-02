@@ -91,7 +91,7 @@ export function CoachCard() {
   const Icon = stats.unit === "found" ? Radar : TONE_ICON[nudge.tone];
   const ch = nudge.challenge;
   return <section className={`coach-card tone-${nudge.tone}${stats.unit === "found" ? " is-scout" : ""}`} aria-live="polite">
-    <div className="coach-goal"><div className="coach-dial"><Ring value={stats.value} goal={stats.target} stats={stats} size={64} /><div><b>{stats.value}</b><small>of {stats.target}{stats.unit === "found" ? " found" : ""}</small></div></div><RingKey stats={stats} /></div>
+    <div className="coach-goal"><div className="coach-dial" role="img" aria-label={`${stats.value} of ${stats.target} ${stats.unit === "found" ? "influencers found" : "emails"} today`}><Ring value={stats.value} goal={stats.target} stats={stats} size={64} /><div><b>{stats.value}</b><small>of {stats.target}{stats.unit === "found" ? " found" : ""}</small></div></div><RingKey stats={stats} /></div>
     <div className="coach-body"><span className="coach-kicker"><Icon size={13} /> {stats.unit === "found" ? "Scout day" : stats.mode === "light" ? "Today's challenge · no follow-ups" : "Today's challenge"}</span><h2>{nudge.title}</h2><p>{nudge.body}</p>
       {ch && <div className="coach-progress"><i><b style={{ width: `${Math.min(100, (ch.current / Math.max(1, ch.target)) * 100)}%` }} /></i><small>{ch.label}: {ch.current}/{ch.target}</small></div>}
     </div>

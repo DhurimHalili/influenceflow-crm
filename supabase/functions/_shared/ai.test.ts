@@ -34,7 +34,9 @@ plan = {
 };
 calls.length = 0;
 const r1 = await readCreatorEmail(email);
-check("gemini quota → groq does it", r1?.statedRates[0]?.amount === 1500 && calls[0].startsWith("generativelanguage") && calls[1] === "api.groq.com:openai/gpt-oss-120b", calls.join(" → "));
+// Each Gemini model has its own daily quota, so the whole model ladder is tried before Groq.
+const g1 = calls.findIndex((c) => !c.startsWith("generativelanguage"));
+check("gemini quota → groq does it", r1?.statedRates[0]?.amount === 1500 && g1 >= 1 && calls[g1] === "api.groq.com:openai/gpt-oss-120b" && calls.length === g1 + 1, calls.join(" → "));
 check("gpt-oss on groq gets a strict JSON schema", groqMode === "json_schema", groqMode);
 
 // 2. Next call skips Gemini (cooling down) without asking it.
