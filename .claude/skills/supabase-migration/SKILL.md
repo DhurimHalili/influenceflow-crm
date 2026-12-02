@@ -63,7 +63,7 @@ log or commit a token, key, password, row content or email. Only names, counts a
 Deploy every folder in `supabase/functions/` that is live on OLD (`api.sh GET /v1/projects/OLD/functions`
 lists them, with `verify_jwt`) to NEW with the same verify_jwt (ours: `--no-verify-jwt`):
 `SUPABASE_ACCESS_TOKEN=<from PAT_FILE> npx supabase functions deploy <fn> --project-ref NEW --use-api --no-verify-jwt`.
-Old/unused folders (find-brands, find-creators) are NOT deployed. Smoke test: `OPTIONS` → 200 each.
+The old find-brands / find-creators / send-emails folders were removed (Dec 2026); deploy every folder that is left. Smoke test: `OPTIONS` → 200 each.
 
 ## 4. Rehearsal copy (old keeps running)
 
