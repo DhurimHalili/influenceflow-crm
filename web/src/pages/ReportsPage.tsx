@@ -1,9 +1,9 @@
 import { BestTimeCard } from "../components/Insights";
 import { BarChart3, BellOff, Clock3, HandCoins, Inbox, Mail, MailPlus, Reply, Send, Smile, Sparkles, Target, ThumbsDown, TrendingDown, Trophy, Users } from "lucide-react";
-import { useEffect, useMemo, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { BrandDealsReport } from "../components/BrandReport";
 import { Link, useSearchParams } from "react-router-dom";
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis, type YAxisTickContentProps } from "recharts";
 import { Metric, PageHeader, Tabs } from "../components/ui";
 import { WeeklyReportButton } from "../components/WeeklyReport";
 import { MailboxName, mailboxTone } from "../components/MailboxBits";
@@ -47,6 +47,32 @@ const rankFromText = (text: string) => {
   const m = text.match(/(?:updated to|moved to) (\w+)/i);
   return m ? RANK[m[1].toLowerCase() as EntityStatus] || 0 : 0;
 };
+
+
+// Which message people answered. Six round names don't fit side by side in a narrow panel (they ran
+// together on a phone), so under 460 px of panel width the bars lie down and the names get their own column.
+type Round = { name: string; Interested: number; "Not interested": number; Unclear: number };
+// One line, right-aligned (Recharts' own tick wraps "4th+ follow-up" onto two lines).
+function NameTick({ x, y, payload }: YAxisTickContentProps) {
+  return <text className="recharts-cartesian-axis-tick-value" x={Number(x) || 0} y={Number(y) || 0} dy="0.35em" textAnchor="end" fontSize={11} fill="var(--muted)">{String(payload?.value ?? "")}</text>;
+}
+function RoundsChart({ data }: { data: Round[] }) {
+  const [narrow, setNarrow] = useState(false);
+  const tick = { fontSize: 11, fill: "var(--muted)" };
+  return <ResponsiveContainer width="100%" height="100%" onResize={(w) => setNarrow(w > 0 && w < 460)}>
+    <BarChart data={data} layout={narrow ? "vertical" : "horizontal"} margin={narrow ? { top: 4, right: 8, left: 0, bottom: 0 } : { top: 10, right: 8, left: -18, bottom: 0 }}>
+      <CartesianGrid strokeDasharray="3 3" vertical={narrow} horizontal={!narrow} stroke="var(--line)" />
+      {narrow
+        ? <><XAxis type="number" allowDecimals={false} tick={tick} axisLine={false} tickLine={false} /><YAxis type="category" dataKey="name" width={104} tick={NameTick} axisLine={false} tickLine={false} interval={0} /></>
+        : <><XAxis dataKey="name" tick={tick} axisLine={false} tickLine={false} interval={0} /><YAxis allowDecimals={false} tick={tick} axisLine={false} tickLine={false} /></>}
+      <Tooltip cursor={{ fill: "var(--surface-alt)" }} contentStyle={{ borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface-solid)" }} />
+      <Legend wrapperStyle={{ fontSize: 12 }} />
+      <Bar dataKey="Interested" stackId="r" fill="var(--success)" />
+      <Bar dataKey="Not interested" stackId="r" fill="#d9534f" />
+      <Bar dataKey="Unclear" stackId="r" fill="color-mix(in srgb, var(--accent) 45%, var(--line))" radius={narrow ? [0, 6, 6, 0] : [6, 6, 0, 0]} />
+    </BarChart>
+  </ResponsiveContainer>;
+}
 
 export default function ReportsPage() {
   const data = useData();
@@ -155,7 +181,7 @@ export default function ReportsPage() {
     const bucket = (p: (typeof replied)[number]) => (p.replyInNewThread ? 6 : Math.min(5, Math.max(1, p.outsBefore)));
     const byRound = [1, 2, 3, 4, 5, 6].map((b) => {
       const list = sideReplied.filter((p) => bucket(p) === b);
-      return { name: b === 1 ? "First email" : b === 6 ? "New thread" : b === 5 ? "4th follow-up +" : `${["1st", "2nd", "3rd"][b - 2]} follow-up`, Interested: list.filter((p) => p.tone === "yes").length, "Not interested": list.filter((p) => p.tone === "no").length, Unclear: list.filter((p) => p.tone === "neutral").length };
+      return { name: b === 1 ? "First email" : b === 6 ? "New thread" : b === 5 ? "4th+ follow-up" : `${["1st", "2nd", "3rd"][b - 2]} follow-up`, Interested: list.filter((p) => p.tone === "yes").length, "Not interested": list.filter((p) => p.tone === "no").length, Unclear: list.filter((p) => p.tone === "neutral").length };
     });
     const cohortSide = side(outreach);
     const quality = {
@@ -294,7 +320,7 @@ export default function ReportsPage() {
           <div className="q-tile"><Clock3 size={15} /><strong>{report.quality.waiting}</strong><small>Still waiting</small><em>last email under 7 days ago</em></div>
           <div className="q-tile"><MailPlus size={15} /><strong>{report.quality.newThreads}</strong><small>Got a new thread</small><em>{report.quality.newThreadReplies} answered the new · {report.quality.oldThreadReplies} the old</em></div>
         </div>
-        <div className="report-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={report.byRound} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--line)" /><XAxis dataKey="name" tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} interval={0} /><YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} /><Tooltip cursor={{ fill: "var(--surface-alt)" }} contentStyle={{ borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface-solid)" }} /><Legend wrapperStyle={{ fontSize: 12 }} /><Bar dataKey="Interested" stackId="r" fill="var(--success)" /><Bar dataKey="Not interested" stackId="r" fill="#d9534f" /><Bar dataKey="Unclear" stackId="r" fill="color-mix(in srgb, var(--accent) 45%, var(--line))" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div>
+        <div className="report-chart"><RoundsChart data={report.byRound} /></div>
         <p className="muted-copy">Which message people answered and how — {report.quality.avgFollowups ? `on average after ${report.quality.avgFollowups} follow-up${report.quality.avgFollowups === 1 ? "" : "s"}` : "most answer the first email"}. A “new thread” answer came after you started a fresh email.</p>
       </div>
 

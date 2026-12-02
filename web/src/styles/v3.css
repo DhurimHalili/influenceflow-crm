@@ -716,22 +716,36 @@ body:has(.kit-page) { background: #fbfaf7; }
 @media (prefers-reduced-motion: reduce) { .write-menu { animation: none; } .write-go, .write-more { transition: none; } }
 
 /* ---------- Reports: conversion funnel ---------- */
-.funnel-hero { margin-bottom: 16px; }
+.funnel-hero { margin-bottom: 16px; container: funnel / inline-size; }
 .funnel-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .funnel-headline { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .funnel-big { font-size: 46px; font-weight: 850; letter-spacing: -1.6px; line-height: 1; background: linear-gradient(120deg, var(--accent), var(--success)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .funnel-headline strong { display: block; font-size: 15px; line-height: 1.35; }
 .funnel-headline small { color: var(--muted); font-size: 12.5px; }
-.funnel-steps { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(var(--steps, 4), minmax(0, 1fr)); gap: 26px; }
-.funnel-steps li { position: relative; }
-.fs-conv { position: absolute; left: -26px; top: 50%; transform: translate(-50%, -50%); translate: 13px 0; z-index: 1; color: var(--muted); font-size: 14px; font-weight: 700; line-height: 1; }
-.fs-card { display: grid; gap: 4px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-alt); }
+/* Each arrow lives in its own column inside the step it points to (never on top of the gap between cards).
+   Later steps start at 26px so the free space splits evenly and every card is the same width. */
+.funnel-steps { list-style: none; margin: 18px 0 0; padding: 0; display: flex; }
+.funnel-steps li { display: flex; align-items: stretch; flex: 1 1 26px; min-width: 0; }
+.funnel-steps li:first-child { flex-basis: 0; }
+.fs-conv { flex: 0 0 26px; align-self: center; text-align: center; color: var(--muted); font-size: 14px; font-weight: 700; line-height: 1; }
+.fs-card { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-alt); }
+/* A narrow panel: one step per row, read top to bottom, the arrow turned down in its own row. */
+@container funnel (max-width: 640px) {
+  .funnel-steps { flex-direction: column; }
+  .funnel-steps li, .funnel-steps li:first-child { flex: none; flex-direction: column; }
+  .fs-conv { flex: 0 0 22px; display: grid; place-items: center; rotate: 90deg; }
+  .fs-card { display: grid; grid-template-columns: 28px minmax(44px, auto) minmax(0, 1fr); column-gap: 12px; row-gap: 1px; align-items: center; padding: 11px 14px; }
+  .fs-card .fs-icon { grid-column: 1; grid-row: 1 / 4; }
+  .fs-card > b { grid-column: 2; grid-row: 1 / 4; }
+  .fs-card > small, .fs-card > .fs-step, .fs-card > .fs-now { grid-column: 3; }
+  .fs-card > .fs-bar { grid-column: 1 / -1; grid-row: 4; margin-top: 7px; }
+}
 .fs-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: var(--surface-solid); color: var(--accent); }
 .fs-card b { font-size: 26px; font-weight: 850; letter-spacing: -.6px; line-height: 1.1; }
 .fs-card small { color: var(--muted); font-size: 12px; font-weight: 650; }
 .fs-step { color: var(--text-soft); font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .fs-won .fs-step { color: color-mix(in srgb, var(--success) 70%, var(--text)); }
-.fs-bar { display: block; height: 5px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 4px; }
+.fs-bar { display: block; align-self: stretch; height: 5px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: auto; }
 .fs-bar em { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
 .fs-won .fs-card { background: color-mix(in srgb, var(--success) 9%, var(--surface-solid)); border-color: color-mix(in srgb, var(--success) 30%, var(--line)); }
 .fs-won .fs-icon { color: var(--success); }
@@ -752,11 +766,6 @@ body:has(.kit-page) { background: #fbfaf7; }
 .loss-bars b { text-align: right; }
 .mbx-cell { display: inline-flex; align-items: center; gap: 5px; overflow-wrap: anywhere; }
 .mbx-cell svg { color: #c99512; flex: none; }
-@media (max-width: 860px) {
-  .funnel-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 22px; }
-  .funnel-steps li:nth-child(3) .fs-conv { left: 50%; top: -18px; translate: 0 0; transform: translateX(-50%); }
-  .fs-conv { left: -22px; translate: 11px 0; }
-}
 @media (max-width: 520px) {
   .funnel-big { font-size: 38px; }
   .funnel-headline { align-items: flex-start; }
