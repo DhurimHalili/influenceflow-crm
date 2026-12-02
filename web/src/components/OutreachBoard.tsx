@@ -11,6 +11,7 @@ import { MailboxName, mailboxTone } from "./MailboxBits";
 import { sendsAt } from "../lib/followupEngine";
 import { dateLabel, relativeTime, stampLabel, timeLabel } from "../lib/utils";
 import { Tabs } from "./ui";
+import { useStatsData } from "../hooks/useStatsData";
 
 // The outreach scoreboard: what you sent and what came back, for everyone or
 // for one side (influencers / brands), over a range you pick. Every number
@@ -78,7 +79,9 @@ export function OutreachBoard() {
   }, [sent, received, gmail.mailboxes]);
   const [boxPick, setBoxPick] = useState(() => { try { return localStorage.getItem("if.dash-mailbox") || ""; } catch { return ""; } });
   const box = mailboxes.includes(boxPick) ? boxPick : "";
-  const base = useMemo(() => ({ sent, received, creators: data.creators, brands: data.brands, contacts: data.contacts, campaigns: data.campaigns, activities: data.activities }), [sent, received, data.creators, data.brands, data.contacts, data.campaigns, data.activities]);
+  // History counts archived people and the ghosts of deleted ones (lib/ghosts.ts): tidying up never shrinks a number.
+  const stats0 = useStatsData();
+  const base = useMemo(() => ({ sent, received, creators: stats0.creators, brands: stats0.brands, contacts: data.contacts, campaigns: stats0.campaigns, activities: stats0.activities }), [sent, received, stats0, data.contacts]);
   const stats = useMemo(() => makeStats({ ...base, mailbox: box }), [base, box]);
   // Each mailbox's share, for the "who sent it" split (only with 2+ mailboxes).
   const perBox = useMemo(() => (mailboxes.length > 1 ? mailboxes.map((m) => ({ mailbox: m, stats: makeStats({ ...base, mailbox: m }) })) : []), [base, mailboxes]);
@@ -238,7 +241,7 @@ export function OutreachBoard() {
           </button>)}{ahead.length > 7 && <span className="ob-ahead-more">+{ahead.slice(7).reduce((n, d) => n + d.n, 0)} later</span>}</div>
           {openDay && <ul className="ob-ahead-list" aria-label={`Scheduled for ${openDay.day.toLocaleDateString("en-US", { weekday: "long" })}`}>{openDay.items.map((x) => { const k = AHEAD_KINDS.find((y) => y.role === x.role)!; return <li key={x.key}>
             <span className={`ahd-pill ${k.cls}`}>{k.one}</span>
-            <Link to={x.to}>{x.name}</Link>
+            {x.to ? <Link to={x.to}>{x.name}</Link> : <span>{x.name}</span>}
             <small>{new Date(x.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}{x.mailbox ? ` · ${x.mailbox}` : ""}</small>
           </li>; })}</ul>}
         </div>}
@@ -323,7 +326,7 @@ function Ledger({ open, rows, onClose }: { open: NonNullable<Open>; rows: Row[];
   return <div className="ob-ledger" role="region" aria-label={open.title}>
     <div className="ob-ledger-head"><strong>{open.title}</strong><span>{rows.length} {rows.length === 1 ? "item" : "items"}</span><button type="button" onClick={onClose} aria-label="Close the list"><X size={14} /></button></div>
     {rows.length ? <ol>{shown.map((r) => <li key={r.key}>
-      <Link to={r.to}><b>{r.name}</b></Link>
+      {r.to ? <Link to={r.to}><b>{r.name}</b></Link> : <b className="ob-gone-name" title="Deleted — still counted in your numbers">{r.name}</b>}
       <span className={`ob-tag tag-${r.segment}`}>{r.tag}</span>
       <time dateTime={r.at} title={stampLabel(r.at)}>{sameDay(r.at) ? timeLabel(r.at) : stampLabel(r.at).split(" · ")[0]}</time>
       {r.sub && <small>{r.sub}</small>}

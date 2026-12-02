@@ -131,7 +131,11 @@ export const ownWords = (body: string) => {
   return out.join("\n").slice(0, 8000);
 };
 
-export type Precheck = { ok: false } | { ok: true; sender: string; viaForm: boolean };
+/** viaForm: a website-form email (the visitor's address is in Reply-To / the body). formTrust: "service" = sent by a
+ * form service (Wix, Squarespace, Typeform…) or your own domain; "claimed" = only SAYS so (form-like subject, a
+ * no-reply name or a Reply-To on some other domain) — anyone can write that, so it earns no bonus, skips no filter
+ * and is never trusted on its own. */
+export type Precheck = { ok: false } | { ok: true; sender: string; viaForm: boolean; formTrust: "service" | "claimed" | null };
 
 /** Cheap filters on headers + preview, before the server spends a call on the body. */
 export function precheck(input: ScanInput): Precheck {
@@ -146,9 +150,13 @@ export function precheck(input: ScanInput): Precheck {
   if (!sender || own.has(sender)) return { ok: false };
   const subject = input.subject || "";
   const senderDomain = domainOf(sender);
-  const viaForm = FORM_SUBJECT.test(subject) && (FORM_SENDERS.test(senderDomain) || ROBOT.test(sender.split("@")[0]) || ownDomains.has(senderDomain) || !!input.replyTo);
-  if (!viaForm) {
-    if (ROBOT.test(sender.split("@")[0])) return { ok: false };
+  const formy = FORM_SUBJECT.test(subject);
+  const service = formy && (FORM_SENDERS.test(senderDomain) || ownDomains.has(senderDomain));
+  const claimed = formy && !service && (ROBOT.test(sender.split("@")[0]) || !!input.replyTo);
+  const viaForm = service || claimed;
+  const formTrust = service ? "service" as const : claimed ? "claimed" as const : null;
+  if (!service) {
+    if (!claimed && ROBOT.test(sender.split("@")[0])) return { ok: false };
     if (ownDomains.has(senderDomain)) return { ok: false }; // a colleague
     if (labels.some((l) => ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"].includes(l))) return { ok: false };
     if (h("list-id") || /^(bulk|list|junk)$/i.test(h("precedence").trim())) return { ok: false };
@@ -158,7 +166,7 @@ export function precheck(input: ScanInput): Precheck {
   // Only read the body when the preview is even remotely about our business.
   const hint = /\b(creator|influencer|talent|management|manager|agency|roster|brand|sponsor|collab|partner|campaign|channel|subscribers|followers|youtube|tiktok|instagram|twitch|represent)/i;
   if (!viaForm && !hint.test(`${subject} ${decodeEntities(input.snippet || "")}`)) return { ok: false };
-  return { ok: true, sender, viaForm };
+  return { ok: true, sender, viaForm, formTrust };
 }
 
 export function scanForLead(input: ScanInput): Lead | null {
@@ -200,7 +208,8 @@ export function scanForLead(input: ScanInput): Lead | null {
   if (!category) return null;
 
   let score = 6;
-  if (pre.viaForm) { score += 2; reasons.unshift("Came through your website contact form"); }
+  if (pre.formTrust === "service") { score += 2; reasons.unshift("Came through your website contact form"); }
+  else if (pre.formTrust === "claimed") reasons.unshift(`Says it's from a website form, but ${domainOf(pre.sender)} isn't a form service — check the address before you reply`);
   if (input.labels.includes("SPAM")) reasons.push("Found in your spam folder — reply from Gmail so it lands in their inbox");
   const company = !FREE_MAIL.has(domainOf(email)) ? companyFrom(domainOf(email)) : "";
   if (company && category !== "creator_management") { score += 1; reasons.push(`Company email · ${domainOf(email)}`); }

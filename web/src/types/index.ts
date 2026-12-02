@@ -613,7 +613,26 @@ export interface WorkspaceData {
   bounces?: EmailEvent[];
   meetings: Meeting[];
   activities: Activity[];
+  /** Influencers / brands you deleted for good — kept ONLY so your numbers stay true (see lib/ghosts.ts). */
+  ghosts?: RecordGhost[];
   demoSeeded: boolean;
+}
+
+/**
+ * What stays of a record after you delete it for good: enough to keep every number you already earned (emails
+ * sent, replies, reply rate, roster joins, deals and money up to that day) and nothing it doesn't need — no
+ * notes, drafts, email addresses or files. Never shown as a record, never followed up, never matched.
+ */
+export interface RecordGhost {
+  id: string;
+  user_id: string;
+  kind: "creator" | "brand";
+  deleted_at: string;
+  record: Record<string, unknown>;
+  activities: Activity[];
+  followups: Followup[];
+  /** Brands: their agreed deals (money history). */
+  campaigns: Campaign[];
 }
 
 export type SearchResult = {

@@ -76,7 +76,10 @@ export type InsightInput = { brands: Brand[]; contacts: BrandContact[]; events: 
 
 export function brandInsights(input: InsightInput): BrandInsights {
   const now = input.now ?? Date.now();
-  const brands = input.brands.filter((b) => !b.archived_at);
+  // History (moves, funnel, wins, why they said no) counts every brand you worked, archived or deleted
+  // (ghosts, lib/ghosts.ts) — tidying up never shrinks it. "Now" counts only brands still live.
+  const brands = input.brands;
+  const current = brands.filter((b) => !b.archived_at);
   const js = journeys(brands, input.activities);
   const byBrand = new Map<string, EmailEvent[]>();
   for (const e of input.events) if (e.entity_type === "brand" && !e.bounced_at) { const l = byBrand.get(e.entity_id); if (l) l.push(e); else byBrand.set(e.entity_id, [e]); }
@@ -84,7 +87,7 @@ export function brandInsights(input: InsightInput): BrandInsights {
   const contactsOf = new Map<string, BrandContact[]>();
   for (const c of input.contacts) { const l = contactsOf.get(c.brand_id); if (l) l.push(c); else contactsOf.set(c.brand_id, [c]); }
   const campaignsOf = new Map<string, Campaign[]>();
-  for (const c of input.campaigns) if (c.brand_id && !c.archived_at && c.status !== "cancelled") { const l = campaignsOf.get(c.brand_id); if (l) l.push(c); else campaignsOf.set(c.brand_id, [c]); }
+  for (const c of input.campaigns) if (c.brand_id && c.status !== "cancelled") { const l = campaignsOf.get(c.brand_id); if (l) l.push(c); else campaignsOf.set(c.brand_id, [c]); }
   const named = (b: Brand): Named => ({ id: b.id, name: b.name });
   const { from, to } = input;
 
@@ -103,8 +106,8 @@ export function brandInsights(input: InsightInput): BrandInsights {
   const value = (b: Brand) => (campaignsOf.get(b.id) || []).reduce((sum, c) => sum + (Number(c.agreed_payment) || 0), 0);
 
   // ---- now
-  const live = brands.filter((b) => b.pipeline_status !== "denied" && b.pipeline_status !== "new");
-  const zone = brands.filter((b) => b.pipeline_status === "interested" || b.pipeline_status === "negotiating");
+  const live = current.filter((b) => b.pipeline_status !== "denied" && b.pipeline_status !== "new");
+  const zone = current.filter((b) => b.pipeline_status === "interested" || b.pipeline_status === "negotiating");
   let dealValue = 0, dealValued = 0;
   for (const b of zone) {
     const v = value(b) || Number(b.brief?.budget_max) || Number(b.brief?.budget_min) || 0;
@@ -183,7 +186,7 @@ export function brandInsights(input: InsightInput): BrandInsights {
   });
   const won = brands.filter((b) => b.pipeline_status === "signed");
   const lostAll = brands.filter((b) => b.pipeline_status === "denied" && js.get(b.id)?.closed?.kind === "lost");
-  const openAll = brands.filter((b) => b.pipeline_status === "interested" || b.pipeline_status === "negotiating");
+  const openAll = current.filter((b) => b.pipeline_status === "interested" || b.pipeline_status === "negotiating");
 
   // ---- how they answer, and who
   const answers = { interested: 0, redirect: 0, away: 0, noBrand: 0, noPerson: 0, plain: 0 };
@@ -211,7 +214,7 @@ export function brandInsights(input: InsightInput): BrandInsights {
   }
 
   return {
-    now: { open: live.length, replied: brands.filter((b) => b.pipeline_status === "replied").length, interested: brands.filter((b) => b.pipeline_status === "interested").length, negotiating: brands.filter((b) => b.pipeline_status === "negotiating").length, signed: won.length, stalled: stalls, dealValue, dealValued },
+    now: { open: live.length, replied: current.filter((b) => b.pipeline_status === "replied").length, interested: current.filter((b) => b.pipeline_status === "interested").length, negotiating: current.filter((b) => b.pipeline_status === "negotiating").length, signed: won.filter((w) => current.some((b) => b.id === w.id)).length, stalled: stalls, dealValue, dealValued },
     period,
     funnel,
     speed,

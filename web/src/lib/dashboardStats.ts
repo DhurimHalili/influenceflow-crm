@@ -136,8 +136,11 @@ export function makeStats(all: DashInput) {
       const b = c ? brandById.get(c.brand_id) : undefined;
       return { name: [`${c?.first_name || ""} ${c?.last_name || ""}`.trim(), b?.name].filter(Boolean).join(" · ") || "Brand contact", to: b ? `/app/brands/${b.id}` : "/app/brands" };
     }
-    if (s.segment === "creator") return { name: creatorById.get(s.entityId)?.name || "Influencer (deleted)", to: `/app/influencers/${s.entityId}` };
-    return { name: brandById.get(s.entityId)?.name || "Brand (deleted)", to: `/app/brands/${s.entityId}` };
+    // A deleted record (its ghost, lib/ghosts.ts) still counts but has no page to open: no link.
+    const gone = (r: { deleted_at?: unknown } | undefined) => !r || !!r.deleted_at;
+    if (s.segment === "creator") { const c = creatorById.get(s.entityId); return gone(c as never) ? { name: `${c?.name || "Influencer"} · deleted`, to: "" } : { name: c!.name, to: `/app/influencers/${s.entityId}` }; }
+    const b = brandById.get(s.entityId);
+    return gone(b as never) ? { name: `${b?.name || "Brand"} · deleted`, to: "" } : { name: b!.name, to: `/app/brands/${s.entityId}` };
   };
 
   // First moment each record reached a won status, counted once.
@@ -206,7 +209,7 @@ export function makeStats(all: DashInput) {
         break;
       }
       case "wins":
-        if (matches(view, "creator")) for (const [id, at] of rosterAt) if (within(at, s, e) && counted.has(id)) out.push({ key: `ros-${id}`, at, name: creatorById.get(id)!.name, to: `/app/influencers/${id}`, tag: "Joined your roster", sub: "", segment: "creator" });
+        if (matches(view, "creator")) for (const [id, at] of rosterAt) if (within(at, s, e) && counted.has(id)) out.push({ key: `ros-${id}`, at, ...who({ entityId: id, segment: "creator" }), tag: "Joined your roster", sub: "", segment: "creator" });
         if (matches(view, "brand")) for (const [id, at] of dealAt) if (within(at, s, e) && countedDeals.has(id)) { const c = campaignById.get(id)!; out.push({ key: `deal-${id}`, at, name: c.name, to: `/app/campaigns?id=${id}`, tag: "Deal closed", sub: brandById.get(c.brand_id)?.name || "", segment: "brand" }); }
         break;
       case "lost":

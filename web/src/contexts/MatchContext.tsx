@@ -26,6 +26,16 @@ import { useToast } from "./ToastContext";
 
 export type MatchStatus = { stamp?: string; creators: number; read: number; failed?: number; backfilling?: number; videos?: number; paidVideos?: number; transcripts?: number; noCaptions?: number; transcriptWaiting?: number; listened?: number; listenQueue?: number; noYoutube?: number; lastRead?: string | null; everyMin?: number; perRun?: number; rescanDays?: number; brandDays?: number; brands: number; researched: number; youtube: boolean; clef: { configured: boolean; left: number; cap: number; pausedUntil: string | null }; listen: { configured: boolean; secondsLeft: number }; tx?: { services: string[]; left: number; out?: { name: string; why: "credits" | "key"; until: string }[] }; hunter?: { configured: boolean; own?: boolean; left: number }; clay?: { configured: boolean; own?: boolean; left: number }; apollo?: { configured: boolean; own?: boolean; used: number; paused: boolean }; web?: { brave: boolean; gemini: boolean } };
 type Result = { ok: boolean; message: string };
+/** What "Look deeper" did (brand-match web_deals). */
+export type DeeperOutcome = { status: "ok" | "no_channel"; read: number; found: number; deals: number; searches: number; web: "" | "no_key" | "quota" | "bad_key" | "error"; likely: number; single: number; sites: number };
+type DeeperResult = Result & { outcome?: DeeperOutcome };
+/** One sentence for the toast: what was read, what was found. */
+export function deeperWords(d: DeeperOutcome): string {
+  if (d.status === "no_channel") return "No YouTube channel to look at.";
+  const parts = [d.read ? `read ${d.read} older video${d.read === 1 ? "" : "s"}` : "", d.searches ? `searched the web ${d.searches === 1 ? "once" : `${d.searches} times`}` : ""].filter(Boolean);
+  const found = d.deals || d.likely ? [d.deals ? `${d.deals} deal${d.deals === 1 ? "" : "s"} in their videos` : "", d.likely ? `${d.likely} likely from sponsor sites` : ""].filter(Boolean).join(" and ") : "nothing new";
+  return `${parts.length ? `${parts.join(" and ").replace(/^./, (c) => c.toUpperCase())} — ` : ""}${found}.`;
+}
 type Value = {
   ready: boolean;
   loading: boolean;
@@ -44,6 +54,10 @@ type Value = {
   load: () => void;
   refresh: () => Promise<void>;
   scan: (creatorId: string, opts?: { quiet?: boolean }) => Promise<Result>;
+  /** "Look deeper": their older videos + deals on the open web (brand-match web_deals). */
+  deeper: (creatorId: string) => Promise<DeeperResult>;
+  /** Creators being looked at more deeply right now. */
+  deepening: Set<string>;
   research: (brandId: string) => Promise<Result>;
   /** Clay + Hunter: the company record ("company") or the people who work there ("people") for one of your brands, by its website. */
   lookup: (brandId: string, what: "company" | "people") => Promise<Result>;
@@ -254,6 +268,21 @@ export function MatchProvider({ children }: { children: ReactNode }) {
     }
   }, [refresh, toast]);
 
+  const [deepening, setDeepening] = useState<Set<string>>(new Set());
+  const deeper = useCallback(async (creatorId: string): Promise<DeeperResult> => {
+    setDeepening((s) => new Set(s).add(creatorId));
+    try {
+      const r = await matchCall<DeeperOutcome & { ok: boolean }>({ action: "web_deals", id: creatorId });
+      if (r.error || !r.data) { toast(r.error || "Couldn't look deeper right now.", "error"); return { ok: false, message: r.error || "" }; }
+      await refresh();
+      const message = deeperWords(r.data);
+      toast(message, r.data.status === "no_channel" ? "info" : "success");
+      return { ok: true, message, outcome: r.data };
+    } finally {
+      setDeepening((s) => { const n = new Set(s); n.delete(creatorId); return n; });
+    }
+  }, [refresh, toast]);
+
   const research = useCallback(async (brandId: string): Promise<Result> => {
     setResearching((s) => new Set(s).add(brandId));
     try {
@@ -367,8 +396,8 @@ export function MatchProvider({ children }: { children: ReactNode }) {
     intel, content, seen, criteria,
   }), [shown, linksBy, pitches, data.campaigns, data.creators, data.brands, activeBrands, intel, content, seen, criteria]);
 
-  const value = useMemo<Value>(() => ({ ready, loading, error, links: shown, linksBy, intel, content, seen, pitches, status, scanning, researching, world, load, refresh, scan, research, lookup, looking, refreshStatus, verdict, addLink, hide, pitch, unpitch }),
-    [ready, loading, error, shown, linksBy, intel, content, seen, pitches, status, scanning, researching, world, load, refresh, scan, research, lookup, looking, refreshStatus, verdict, addLink, hide, pitch, unpitch]);
+  const value = useMemo<Value>(() => ({ ready, loading, error, links: shown, linksBy, intel, content, seen, pitches, status, scanning, researching, world, load, refresh, scan, deeper, deepening, research, lookup, looking, refreshStatus, verdict, addLink, hide, pitch, unpitch }),
+    [ready, loading, error, shown, linksBy, intel, content, seen, pitches, status, scanning, researching, world, load, refresh, scan, deeper, deepening, research, lookup, looking, refreshStatus, verdict, addLink, hide, pitch, unpitch]);
   return <MatchContext.Provider value={value}>{children}</MatchContext.Provider>;
 }
 

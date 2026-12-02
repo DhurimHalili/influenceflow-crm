@@ -32,6 +32,16 @@ eq("video editor for hire", readInbound(mail("Ed <ed@gmail.com>", "Editing", "Hi
 eq("newsletter", readInbound(mail("Brand News <news@brand.com>", "Our new launch", "Our brand is launching a creator program on YouTube! View this email in your browser. Unsubscribe")), null);
 eq("a lead's old thread reply is weak", readInbound(mail("Mia <mia@glowskin.com>", "Re: rates", "We're looking for creators on YouTube for our launch.", { headers: { "in-reply-to": "<x>" } })), null);
 
+// Website forms (security pass Dec 2026): a real form service earns the bonus; a sender that only SAYS it's a form
+// (its own domain, a Reply-To pointing at someone else) is never trusted on its own.
+const formBody = "Name: Anna Berg\nCompany: Northstar\nEmail: anna@northstar.com\nMessage: We're looking for 3 tech YouTube creators for a sponsored video campaign next month.";
+const viaWix = readInbound(mail("Wix Forms <no-reply@wix.com>", "New form submission", formBody, { replyTo: "Anna Berg <anna@northstar.com>" }));
+eq("form service → lead under the visitor's address, with the bonus", [viaWix?.email, viaWix?.unverified, viaWix?.reasons[0]], ["anna@northstar.com", false, "Came through your website contact form"]);
+const faked = readInbound(mail("Site <noreply@cheap-sender.biz>", "New form submission", formBody, { replyTo: "Anna Berg <anna@northstar.com>" }));
+eq("claimed form → flagged, unverified", [faked?.unverified, /isn't a form service/.test(faked?.reasons[0] || "")], [true, true]);
+eq("…never 'new' on rules alone, even with the AI's yes", [mergeInbound(faked, null)?.status, mergeInbound(faked, { verdict: "yes", kind: "brand", why: "", confidence: 0.95, wants: "" })?.status], ["unsure", "unsure"]);
+eq("…never told it came through your form", (faked?.reasons || []).includes("Came through your website contact form"), false);
+
 // Worth asking the AI?
 eq("ask the AI on a close call", worthAsking(mail("Nora <nora@acme.com>", "Collab", "Hi, we'd love to collab with one of your YouTube creators on a review.")), true);
 eq("never on a pitch", worthAsking(mail("Ali <ali@webstudio.io>", "Collab", "We build websites. Book a call to collab?")), false);

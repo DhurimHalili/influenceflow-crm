@@ -1,4 +1,4 @@
-import { spendReport, useSpendStore } from "../_shared/aiSpend.ts";
+import { braveOk, noteBrave, spendReport, useSpendStore } from "../_shared/aiSpend.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { channelIdOf, flushYoutubeMeter, uploadsPage, useYoutubeMeter, videoDetails, youtubeBackgroundOk, youtubeConfigured, youtubeUsage, YouTubeQuota, type FullVideo } from "../_shared/youtube.ts";
@@ -13,6 +13,8 @@ import { askBrand, askFamily, brandAskConfigured, searchSite, useBrandAskBudget 
 import { asMember, cred, forgetRing, ringFor, runInRing, scoped, type Ring } from "../_shared/keyring.ts";
 import { companyCountry, duckSite, officialSite } from "../_shared/officialSite.ts";
 import { publicUrl, readCapped, resolvesPrivate, safeFetch } from "../_shared/safeUrl.ts";
+import { aboutCreator, braveWeb, claimsFrom, countsAsSource, judgeClaims, plain, queriesFor, siteOf, videoIdsIn, worthReading, type WebClaim, type WebResult } from "../_shared/webDeals.ts";
+import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
 import { clayCompany, clayPeople, hunterCompany, hunterEmail, hunterPeople, hunterVerify, mergePeople, siteLinkedin, wikidataFacts, wikidataLinkedin, type CompanyFacts, type People, type Person } from "../_shared/companyInfo.ts";
 import { withSite, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
 import { apolloCompany, apolloPeople, apolloUnlock, type FoundPerson } from "../_shared/apollo.ts";
@@ -537,6 +539,131 @@ async function rebuildLinks(admin: SupabaseClient, c: CreatorRow, rows: VideoRow
   const seen = payload.filter((p) => !p.brand_id && !p.store && p.kind !== "affiliate").map((p) => ({ user_id: c.user_id, brand_key: p.brand_key, name: p.brand_name, domain: p.domain }));
   if (seen.length) await admin.from("seen_brands").upsert(wellFormed(seen), { onConflict: "user_id,brand_key", ignoreDuplicates: true });
   return links.length;
+}
+
+// ---- deals on the open web + their older videos (owner, Dec 2026) ------------------------------------------
+// "Look deeper" on a profile (and slowly in the background): (1) their own uploads older than the year Match
+// reads, back ~3 years — their own words, YouTube units only; (2) two Brave searches for sponsor trackers and
+// their videos that say "sponsored by". Every video a page links is fetched from YouTube, kept only when it's on
+// THEIR channel and read with the usual rules — so it lands as a normal Sure / Likely deal with its date and
+// line. Tracker claims become "Likely" only when 2+ different sites agree (webDeals.ts); never a lone or
+// AI-only one. Only videos with a deal signal are stored (an old video without one tells us nothing).
+
+const DEEP_DAYS = 1100;
+const WEB_BG_MONTHLY = 200;
+/** Background web searches left this month for this member (cron only; "Look deeper" by hand isn't capped here). */
+async function bgSearchesLeft(admin: SupabaseClient, userId: string) {
+  const d = new Date();
+  const month = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+  const { data } = await admin.from("ai_budget").select("units").eq("route", `webdeals-bg:${userId}`).gte("day", month).limit(40);
+  return Math.max(0, (Number(Deno.env.get("WEB_BG_MONTHLY")) || WEB_BG_MONTHLY) - ((data || []) as { units: number }[]).reduce((n, r) => n + (Number(r.units) || 0), 0));
+}
+const DEEP_PAGES = 8;
+const WEB_DAYS = 90;
+type Deep = { token?: string; done?: boolean; read?: number; at?: string };
+type WebOutcome = { status: "ok" | "no_channel"; read: number; found: number; deals: number; searches: number; web: "" | "no_key" | "quota" | "bad_key" | "error"; likely: number; single: number; sites: number };
+
+async function webDealsFor(admin: SupabaseClient, c: CreatorRow, deadline: number, opts: { search: boolean }): Promise<WebOutcome> {
+  const now = new Date();
+  let channel = typeof c.youtube?.channel_id === "string" ? c.youtube.channel_id : "";
+  if (!/^UC[\w-]{22}$/.test(channel)) { const link = youtubeOf(c.socials); channel = link ? (await channelIdOf(link)) || "" : ""; }
+  const empty: WebOutcome = { status: "no_channel", read: 0, found: 0, deals: 0, searches: 0, web: "", likely: 0, single: 0, sites: 0 };
+  if (!channel) return empty;
+  const stored = await linkRows(admin, c.user_id, c.id);
+  const have = new Set(stored.map((r) => r.video_id));
+  const { data: prev } = await admin.from("creator_web").select("deep").eq("creator_id", c.id).maybeSingle();
+  let deep = ((prev?.deep || {}) as Deep);
+  const cutoff = now.getTime() - DEEP_DAYS * DAY;
+  const ids: string[] = [];
+  const add = (id: string) => { if (!have.has(id) && !ids.includes(id)) ids.push(id); };
+
+  // 1. Their own older uploads, a few pages a call, skipping what Match already stored.
+  let read = 0;
+  for (let p = 0; !deep.done && p < DEEP_PAGES && Date.now() < deadline - 45_000; p++) {
+    const page = await uploadsPage(channel, deep.token || "");
+    let old = false;
+    for (const it of page.items) { if (it.at && new Date(it.at).getTime() < cutoff) { old = true; break; } read++; add(it.id); }
+    deep = old || !page.next ? { token: "", done: true, read: (deep.read || 0) + page.items.length, at: now.toISOString() } : { token: page.next, done: false, read: (deep.read || 0) + page.items.length, at: now.toISOString() };
+  }
+
+  // 2. The web: Brave (the member's own key, inside the free monthly credit).
+  const names = Array.from(new Set([c.name, typeof c.youtube?.handle === "string" ? c.youtube.handle : "", typeof c.youtube?.title === "string" ? c.youtube.title : ""].filter((n) => n && n.length >= 3)));
+  const { known } = await knownFor(admin, c.user_id);
+  const claims: WebClaim[] = [];
+  const sites = new Map<string, { site: string; url: string; title: string }>();
+  let searches = 0, web: WebOutcome["web"] = "";
+  if (opts.search) {
+    const key = cred("BRAVE_API_KEY");
+    const results: WebResult[] = [];
+    if (!key) web = "no_key";
+    else for (const q of queriesFor(c.name)) {
+      if (Date.now() > deadline - 35_000) break;
+      if (!(await braveOk(1))) { web = "quota"; break; }
+      await noteBrave(1);
+      searches++;
+      const ans = await braveWeb(q, key);
+      if (!ans.ok) { web = ans.why; if (ans.why === "bad_key" || ans.why === "quota") break; continue; }
+      results.push(...ans.results);
+    }
+    for (const r of results) {
+      for (const id of videoIdsIn(r.url)) add(id);
+      claims.push(...claimsFrom(r, names, known));
+      if (countsAsSource(r.url) && aboutCreator(r, names)) sites.set(r.url, { site: siteOf(r.url), url: r.url, title: r.title.slice(0, 140) });
+    }
+    // The pages that list their sponsors: opened (public web only, size-capped) for the videos they link
+    // and their full text — up to 3.
+    const toRead = results.filter((r) => worthReading(r, names)).slice(0, 3);
+    await pool(toRead, 3, async (r) => {
+      if (Date.now() > deadline - 30_000) return;
+      const hit = await safeFetch(r.url, { headers: { "User-Agent": UA, Accept: "text/html" }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+      if (!hit || !hit.res.ok) { hit?.res.body?.cancel().catch(() => null); return; }
+      const html = await readCapped(hit.res, 800_000).catch(() => "");
+      for (const id of videoIdsIn(html)) add(id);
+      const text = plain(mapTags(dropBlocks(html, ["script", "style", "noscript"]), () => " "));
+      claims.push(...claimsFrom({ url: r.url, title: r.title, text }, names, known));
+    });
+  }
+
+  // 3. Every video found, fetched from YouTube: only THEIR channel's, read with the usual rules.
+  const vids = ids.length ? (await videoDetails(ids.slice(0, 300))).filter((v) => v.channel === channel && (v.live === "none" || v.live === "")) : [];
+  const handle = typeof c.youtube?.handle === "string" ? c.youtube.handle : "";
+  const ownDomains = (c.socials || []).filter((s) => s && !["YouTube", "Instagram", "TikTok", "X", "Twitch", "Kick", "Facebook", "LinkedIn", "Snapchat", "Pinterest", "Threads", "WhatsApp"].includes(s.platform)).map((s) => normalizeDomain(s.url)).filter(Boolean);
+  const toFollow = Array.from(new Set(vids.flatMap((v) => linksToFollow(v.description)))).slice(0, 40);
+  const resolved: Record<string, string> = {};
+  if (toFollow.length && Date.now() < deadline - 20_000) {
+    const got = await pool(toFollow, 6, async (u) => [u, Date.now() < deadline - 15_000 ? await follow(admin, u) : ""] as const);
+    for (const [u, f] of got) if (f) resolved[u] = f;
+  }
+  const ctx = { creator: c.name, handle, ownDomains, known, resolved };
+  const rows: VideoRow[] = [];
+  for (const v of vids) {
+    const reading = readVideo({ id: v.id, title: v.title, description: v.description, tags: v.tags, paid: v.paid, segments: [], at: v.at, secs: v.secs }, ctx);
+    if (!reading.mentions.length && !v.paid) continue;
+    const lead = v.description.split(/\r?\n/).filter((l) => l.trim() && !/https?:\/\//.test(l)).slice(0, 2).join(" ");
+    rows.push({
+      user_id: c.user_id, creator_id: c.id, video_id: v.id, title: v.title, published_at: v.at || null, secs: v.secs, views: v.views, paid: v.paid, tags: v.tags.slice(0, 20),
+      description: v.description.slice(0, 4000), topics: videoTopics({ title: v.title, tags: v.tags, lead }), topics_by: "rules", mentions: reading.mentions, segments: [],
+      // Never queued for listening: Gemini's free minutes go to recent videos.
+      listen: null, listened_at: null, sb_at: null, reader_v: READER_V, judged_at: null,
+    });
+  }
+  if (rows.length) {
+    await saveVideos(admin, rows, now.toISOString());
+    await rebuildLinks(admin, c, [...stored, ...rows]);
+  }
+
+  // 4. The web's verdict: 2+ different sites = Likely; brands already on file from their videos are shown there.
+  const { data: onFile } = await admin.from("creator_brands").select("brand_key, domain").eq("user_id", c.user_id).eq("creator_id", c.id).neq("kind", "affiliate");
+  const skip = new Set<string>();
+  for (const l of (onFile || []) as { brand_key: string; domain: string | null }[]) { skip.add(l.brand_key); if (l.domain) skip.add(l.domain); }
+  const judged = judgeClaims(claims.filter((x) => !(x.domain && skip.has(x.domain))), skip);
+  const deals = new Set(rows.flatMap((r) => r.mentions.filter((m) => m.kind !== "affiliate").map((m) => m.key))).size;
+  await admin.from("creator_web").upsert({
+    creator_id: c.id, user_id: c.user_id, checked_at: now.toISOString(), deep,
+    searches, web, read, found: rows.length, deals, likely: judged.likely, single: judged.single,
+    sites: [...sites.values()].slice(0, 30), updated_at: now.toISOString(),
+  });
+  return { status: "ok", read, found: rows.length, deals, searches, web, likely: judged.likely.length, single: judged.single, sites: sites.size };
 }
 
 // ---- listening ----------------------------------------------------------------------------
@@ -1386,6 +1513,30 @@ async function cron(admin: SupabaseClient) {
     const { data: list } = bids.length ? await admin.from("brands").select("id, user_id, name, domain, archived_at").in("id", bids).is("archived_at", null) : { data: [] };
     for (const b of (list || []) as BrandRow[]) { if (Date.now() > deadline - 35_000) break; await as(b.user_id, () => researchBrand(admin, b)).catch(() => null); log.brands = Number(log.brands) + 1; }
   }
+  // 5b. Look deeper (their older videos + the open web), one creator a run: the people you're closest to a
+  // deal with first, each again after WEB_DAYS. Background web searches stay small (≤ WEB_BG_MONTHLY a month per
+  // key owner, and never the last 300 of the free Brave credit — the people finder keeps those).
+  // On a slow clock (one run in three ≈ every 30 min): its two small reads never run on every 10-minute tick.
+  if (ytUsers.length && Math.floor(start / 60_000) % 30 < 10 && Date.now() < deadline - 70_000) {
+    const { data: checked } = await admin.from("creator_web").select("creator_id, checked_at").in("user_id", ytUsers).limit(20000);
+    const fresh = new Set(((checked || []) as { creator_id: string; checked_at: string }[]).filter((r) => Date.now() - new Date(r.checked_at).getTime() < WEB_DAYS * DAY).map((r) => r.creator_id));
+    const { data: cands } = await admin.from("creators").select("id, pipeline_status").in("user_id", ytUsers).is("archived_at", null).in("pipeline_status", ["roster", "signed", "negotiating", "interested", "replied", "contacted", "inbound"]).limit(5000);
+    const order = ["roster", "signed", "negotiating", "interested", "replied", "inbound", "contacted"];
+    const next = ((cands || []) as { id: string; pipeline_status: string }[]).filter((x) => !fresh.has(x.id)).sort((a, b) => order.indexOf(a.pipeline_status) - order.indexOf(b.pipeline_status))[0];
+    const { data: c } = next ? await admin.from("creators").select("id, user_id, name, socials, youtube, created_at, archived_at").eq("id", next.id).maybeSingle() : { data: null };
+    if (c && youtubeOf((c as CreatorRow).socials) && !quotaUsers.has((c as CreatorRow).user_id) && rings.has((c as CreatorRow).user_id)) {
+      const u = (c as CreatorRow).user_id;
+      try {
+        await as(u, async () => {
+          if (!(await youtubeBackgroundOk())) return;
+          const search = ["roster", "signed", "negotiating", "interested"].includes(next!.pipeline_status) && (await braveOk(300)) && (await bgSearchesLeft(admin, u)) >= 2;
+          const r = await webDealsFor(admin, c as CreatorRow, deadline - 20_000, { search });
+          if (r.searches) await admin.rpc("ai_budget_use", { p_route: `webdeals-bg:${u}`, p_units: r.searches });
+          log.deeper = Number(log.deeper || 0) + 1;
+        });
+      } catch (e) { if (e instanceof YouTubeQuota) quotaUsers.add(u); }
+    }
+  }
   // 6. Listen to promoted clips nothing written names.
   // Transcript services first (they read the whole video for a credit), Gemini listens to what's left.
   if (Date.now() < deadline - 50_000) log.transcribed = await txSome(admin, deadline, owners).catch(() => 0);
@@ -1628,6 +1779,26 @@ Deno.serve(async (req) => {
     } catch (e) {
       if (e instanceof YouTubeQuota) return json({ error: "YouTube's daily limit is reached — it resets at midnight Pacific time; the CRM reads them then.", quota: true }, 429);
       return json({ error: e instanceof Error ? e.message : "Couldn't read their videos." }, 502);
+    }
+  }
+
+  // "Look deeper" on a creator's profile: their older videos + deals on the open web (webDealsFor).
+  if (input.action === "web_deals") {
+    const id = typeof input.id === "string" && UUID.test(input.id) ? input.id : "";
+    if (!id) return json({ error: "Pick an influencer." }, 400);
+    if (!youtubeConfigured()) return json({ error: "Add your YouTube API key first — Settings → Your API keys. It's free from Google Cloud.", code: "no_key" }, 412);
+    const { data: c } = await admin.from("creators").select("id, user_id, name, socials, youtube, created_at, archived_at").eq("id", id).eq("user_id", userId).maybeSingle();
+    if (!c) return json({ error: "That influencer isn't in your CRM (or hasn't saved yet) — try again in a moment." }, 404);
+    if (!youtubeOf((c as CreatorRow).socials)) return json({ error: "Add their YouTube channel first." }, 400);
+    try {
+      const r = await webDealsFor(admin, c as CreatorRow, Date.now() + 110_000, { search: input.web !== false });
+      // New brands found: check their websites now, so the list shows real ones.
+      const { data: seen } = await admin.from("seen_brands").select("user_id, brand_key, name, domain, domain_check, checked_at").eq("user_id", userId).is("checked_at", null).limit(8);
+      await pool((seen || []) as SeenRow[], 4, async (s) => { const ch = await checkSeen(admin, s).catch(() => null); if (ch) await autoAdd(admin, s, ch).catch(() => null); });
+      return json({ ok: true, ...r });
+    } catch (e) {
+      if (e instanceof YouTubeQuota) return json({ error: "YouTube's daily limit is reached — it resets at midnight Pacific time. Try again then.", quota: true }, 429);
+      return json({ error: e instanceof Error ? e.message : "Couldn't look deeper right now." }, 502);
     }
   }
 

@@ -8,6 +8,7 @@ import { weeklyReport } from "../lib/weekly";
 import { useCrmWorkbookInput } from "./ExcelCrm";
 import { backupName, backupSummary, renderWeeklyEmail, type BackupNote } from "../lib/weeklyEmail";
 import { Button, Modal } from "./ui";
+import { statsData } from "../lib/ghosts";
 
 // The weekly report in the app: the exact email you get, rendered from your
 // own data on this device (instant, nothing leaves the browser), plus
@@ -51,7 +52,9 @@ export function WeeklyReportDialog({ open, onClose }: { open: boolean; onClose: 
   }, [open, prefs.weekly_backup, workbookInput]);
   const mail = useMemo(() => {
     if (!open) return null;
-    const report = weeklyReport({ creators: data.creators, brands: data.brands, contacts: data.contacts, followups: data.followups, events: data.emailEvents || [], activities: data.activities, campaigns: data.campaigns, goal: prefs.daily_email_goal || 50, rules: prefs.followup_rules || DEFAULT_FOLLOWUP_RULES, name: data.profile.display_name, timeZone: prefs.timezone || browserZone(), which, appUrl: `${window.location.origin}${window.location.pathname}` });
+    // Same history as the dashboard and the emailed report: archived people + ghosts of deleted ones count.
+    const hist = statsData(data);
+    const report = weeklyReport({ creators: hist.creators, brands: hist.brands, contacts: data.contacts, followups: hist.followups, events: data.emailEvents || [], activities: hist.activities, campaigns: hist.campaigns, goal: prefs.daily_email_goal || 50, rules: prefs.followup_rules || DEFAULT_FOLLOWUP_RULES, name: data.profile.display_name, timeZone: prefs.timezone || browserZone(), which, appUrl: `${window.location.origin}${window.location.pathname}` });
     return renderWeeklyEmail(report, { backup });
   }, [backup, open, which, data.creators, data.brands, data.contacts, data.followups, data.emailEvents, data.activities, data.campaigns, prefs, data.profile.display_name]);
 

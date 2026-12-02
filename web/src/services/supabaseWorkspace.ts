@@ -3,7 +3,7 @@ import { normalizeContract } from "../lib/money";
 import { supabase } from "../lib/supabase";
 import { blankWorkspace } from "../lib/seed";
 import { normalizePreferences, normalizeRates } from "../lib/prefs";
-import { PLATFORMS, type Activity, type AudienceSnapshot, type CreatorAudience, type EmailEvent, type Brand, type BrandContact, type Campaign, type Creator, type Followup, type Meeting, type Platform, type Profile, type TeamMember, type WorkspaceData } from "../types";
+import { PLATFORMS, type Activity, type AudienceSnapshot, type CreatorAudience, type EmailEvent, type Brand, type BrandContact, type Campaign, type Creator, type Followup, type Meeting, type Platform, type Profile, type RecordGhost, type TeamMember, type WorkspaceData } from "../types";
 import { asPlatform, detectPlatform, normalizeSocials, socialsWithChannel } from "../lib/socials";
 import { normalizeBrief } from "../lib/brandBrief";
 import { changedRows, removedIds, sameRecord, type Deleted } from "../lib/sync";
@@ -391,6 +391,13 @@ export async function mustLoad(read: () => Promise<PagedResult>, wait = 600): Pr
   throw last instanceof Error ? last : new Error(String((last as { message?: string })?.message || "load failed"));
 }
 
+const normalizeGhost = (row: Record<string, unknown>): RecordGhost | null => {
+  const kind = row.kind === "brand" ? "brand" : row.kind === "creator" ? "creator" : null;
+  if (!kind || typeof row.id !== "string" || !row.record || typeof row.record !== "object") return null;
+  const list = <T,>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
+  return { id: row.id, user_id: text(row.user_id), kind, deleted_at: text(row.deleted_at), record: row.record as Record<string, unknown>, activities: list<Activity>(row.activities), followups: list<Followup>(row.followups), campaigns: list<Campaign>(row.campaigns) };
+};
+
 /**
  * The member's workspace. With `only` + `prev`, just the changed parts are downloaded and the rest
  * is taken from `prev` (the last full copy) — a tab left open used to re-download every table every
@@ -411,6 +418,9 @@ export async function loadCloudWorkspace(userId: string, opts?: { only?: Set<Wor
     need("meetings") ? fetchAll("meetings", userId) : skip,
     need("activities") ? fetchAll("activities", userId, { order: "at", max: 3000 }) : skip,
   ]);
+  // Ghosts change only when something is deleted for good — which also changes creators / brands.
+  const wantGhosts = need("creators") || need("brands");
+  const ghostRows = wantGhosts ? await fetchAll("record_ghosts", userId).catch(() => ({ data: null, error: null })) : { data: null, error: null };
   // Every part must load. A part that quietly came back empty (emails, follow-ups, settings) used to be
   // taken as the truth — and since its fingerprint was then "known", it stayed empty until something in
   // it changed: follow-ups, filters and Autopilot numbers showed up minutes or hours late. A failed read
@@ -452,11 +462,14 @@ export async function loadCloudWorkspace(userId: string, opts?: { only?: Set<Wor
     activities: need("activities") ? full.activities : prev.activities,
     emailEvents: need("events") ? full.emailEvents : prev.emailEvents,
     bounces: need("events") ? full.bounces : prev.bounces,
+    ghosts: wantGhosts ? full.ghosts : prev.ghosts,
   };
 
   function buildWorkspace(): WorkspaceData {
   return {
     // A bounced email never arrived: it counts nowhere (sent, follow-ups, statuses) — it's kept apart for the "Wrong email" flag.
+    // A table that isn't there yet (or a failed read) gives no ghosts: never a reason to fail the load.
+    ghosts: ((ghostRows.data || []) as Record<string, unknown>[]).map(normalizeGhost).filter((g): g is RecordGhost => !!g),
     emailEvents: eventRows.map(normalizeEmailEvent).filter((e) => !e.bounced_at),
     bounces: eventRows.map(normalizeEmailEvent).filter((e) => !!e.bounced_at),
     profile: storedProfile
@@ -660,6 +673,14 @@ export async function persistCloudWorkspace(
     }
   }
 
+  // Ghosts of records deleted for good (lib/ghosts.ts) are saved BEFORE the records go, so a delete never
+  // takes your numbers with it. Insert-only.
+  const newGhosts = (full.ghosts || []).filter((g) => !(base?.ghosts || []).some((b) => b.id === g.id));
+  if (newGhosts.length) {
+    const rows = newGhosts.map((g) => ({ id: g.id, user_id: userId, kind: g.kind, deleted_at: g.deleted_at, record: g.record, activities: g.activities, followups: g.followups, campaigns: g.campaigns }));
+    const { error: ghostError } = await supabase.from("record_ghosts").upsert(rows, { onConflict: "id", ignoreDuplicates: true });
+    if (ghostError) throw ghostError;
+  }
   const removals: [string, string[]][] = [
     ["brand_contacts", removedIds(full.contacts, base?.contacts ?? null, deleted.contacts)],
     ["meetings", removedIds(full.meetings, base?.meetings ?? null, deleted.meetings)],

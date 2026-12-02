@@ -24,6 +24,8 @@ const RESULT: Record<string, { ok: boolean; text: string }> = {
   "too-many": { ok: false, text: "You've reached the mailbox limit. Disconnect one first." },
   "in-use": { ok: false, text: "That mailbox is already connected to another InfluenceFlow account." },
   failed: { ok: false, text: "Gmail couldn't be connected. Please try again." },
+  "other-browser": { ok: false, text: "Nothing was connected: finish in the same browser where you pressed “Connect Gmail”. Start again here if this is your mailbox." },
+  expired: { ok: false, text: "That Gmail connection expired or was already finished. Connect again if the mailbox isn't listed." },
 };
 
 function Spark({ values }: { values: number[] }) {
@@ -47,12 +49,21 @@ export function GmailSettings() {
     const params = new URLSearchParams(location.search);
     const result = params.get("gmail");
     if (!result) return;
-    const info = RESULT[result] || RESULT.failed;
-    const mailbox = params.get("mailbox");
-    toast(mailbox && info.ok ? `${mailbox}: ${info.text}` : info.text, info.ok ? "success" : "error");
+    const pending = params.get("pending") || "";
     navigate({ pathname: location.pathname, hash: "#gmail" }, { replace: true });
-    void gmail.refreshStatus().then(() => (info.ok ? gmail.syncNow(true) : undefined));
-    window.setTimeout(() => document.getElementById("gmail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+    const show = (code: string, mailbox: string) => {
+      const info = RESULT[code] || RESULT.failed;
+      toast(mailbox && info.ok ? `${mailbox}: ${info.text}` : info.text, info.ok ? "success" : "error");
+      void gmail.refreshStatus().then(() => (info.ok ? gmail.syncNow(true) : undefined));
+      window.setTimeout(() => document.getElementById("gmail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+    };
+    // Google said yes: this browser confirms it was the one that asked (bound by a secret kept here).
+    if (result === "confirm" && /^[0-9a-f]{48}$/.test(pending)) {
+      setBusy("connect");
+      void gmail.finishConnect(pending).then(({ result: done, email }) => show(done, email)).catch(() => show("failed", "")).finally(() => setBusy(""));
+      return;
+    }
+    show(result, params.get("mailbox") || "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.search]);
 

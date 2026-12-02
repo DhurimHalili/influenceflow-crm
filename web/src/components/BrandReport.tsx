@@ -8,6 +8,7 @@ import { useData } from "../contexts/DataContext";
 import { brandInsights, type BrandInsights, type Named, type ReasonLine, type Traits } from "../lib/brandInsights";
 import { BRAND_LABELS } from "../types";
 import { money } from "../lib/utils";
+import { useStatsData } from "../hooks/useStatsData";
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 const days = (d: number | null) => (d === null ? "—" : d < 1 ? "same day" : `${d} day${d === 1 ? "" : "s"}`);
@@ -17,10 +18,19 @@ const stageLink = (stage: string) => `/app/brands?stage=${stage}`;
 
 function useInsights(from: number, to = Date.now()) {
   const data = useData();
-  return useMemo(() => brandInsights({ brands: data.brands, contacts: data.contacts, events: data.emailEvents || [], activities: data.activities, campaigns: data.campaigns, from, to }),
+  // History counts archived brands and the ghosts of deleted ones (lib/ghosts.ts); "now" stays live-only.
+  const hist = useStatsData();
+  return useMemo(() => brandInsights({ brands: hist.brands, contacts: data.contacts, events: data.emailEvents || [], activities: hist.activities, campaigns: hist.campaigns, from, to }),
     // `to` moves every render; the day is enough.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data.brands, data.contacts, data.emailEvents, data.activities, data.campaigns, from, Math.floor(to / 3600000)]);
+    [hist, data.contacts, data.emailEvents, from, Math.floor(to / 3600000)]);
+}
+
+/** A brand you deleted still counts, but has no page: its name without a link. */
+function BrandName({ id, name, bold }: { id: string; name: string; bold?: boolean }) {
+  const hist = useStatsData();
+  if (hist.gone.has(id)) return <span className="gone-name" title="Deleted — still counted in your numbers">{bold ? <b>{name}</b> : name}</span>;
+  return <Link to={`/app/brands/${id}`}>{bold ? <b>{name}</b> : name}</Link>;
 }
 
 function Reasons({ lines, total, tone }: { lines: ReasonLine[]; total: number; tone: "no" | "lost" }) {
@@ -28,7 +38,7 @@ function Reasons({ lines, total, tone }: { lines: ReasonLine[]; total: number; t
   return <ul className="br-reasons">{lines.map((l) => <li key={l.key}>
     <span className="br-r-top"><b>{l.label}</b><em>{l.count}</em></span>
     <i className={`br-bar tone-${tone}`}><span style={{ width: `${Math.max(6, pct(l.count, total))}%` }} /></i>
-    <small>{l.brands.slice(0, 4).map((b, i) => <span key={b.id}>{i ? ", " : ""}<Link to={`/app/brands/${b.id}`}>{b.name}</Link></span>)}{l.brands.length > 4 ? ` +${l.brands.length - 4}` : ""}</small>
+    <small>{l.brands.slice(0, 4).map((b, i) => <span key={b.id}>{i ? ", " : ""}<BrandName id={b.id} name={b.name} /></span>)}{l.brands.length > 4 ? ` +${l.brands.length - 4}` : ""}</small>
   </li>)}</ul>;
 }
 
@@ -112,7 +122,7 @@ export function BrandDealsReport({ from, scoped }: { from: number; scoped?: bool
           <TraitRow label="Days from first email to the end" won={t.won.days} lost={t.lost.days} open={t.open.days} unit="d" better="less" />
         </tbody></table>
         <p className="br-note">{tip}</p>
-        {r.wins.length > 0 && <ul className="br-wins">{r.wins.map((w) => <li key={w.id}><CircleCheck size={15} aria-hidden="true" /><span><Link to={`/app/brands/${w.id}`}><b>{w.name}</b></Link><small>{[w.value ? money(w.value) : "", w.days !== null ? `${days(w.days)} to sign` : "", w.people ? `${w.people} ${w.people === 1 ? "person" : "people"} emailed` : "", w.firstFrom ? `first answer from ${w.firstFrom}` : ""].filter(Boolean).join(" · ")}</small></span></li>)}</ul>}
+        {r.wins.length > 0 && <ul className="br-wins">{r.wins.map((w) => <li key={w.id}><CircleCheck size={15} aria-hidden="true" /><span><BrandName id={w.id} name={w.name} bold /><small>{[w.value ? money(w.value) : "", w.days !== null ? `${days(w.days)} to sign` : "", w.people ? `${w.people} ${w.people === 1 ? "person" : "people"} emailed` : "", w.firstFrom ? `first answer from ${w.firstFrom}` : ""].filter(Boolean).join(" · ")}</small></span></li>)}</ul>}
       </div>
       <div className="dash-panel"><div className="panel-heading"><div><span>Who answers</span><h2>The people behind the replies</h2></div><Users size={16} aria-hidden="true" /></div>
         {r.whoAnswers.length ? <ul className="br-roles">{r.whoAnswers.map((w) => <li key={w.role}>

@@ -41,6 +41,18 @@ eq("already pitched", !!matchOf(tryx, w1.creators[2], w1).flags.pitched, true);
 eq("an affiliate link is not a deal", (() => { const x = matchOf(tryx, w1.creators[0], world({ links: [link({ creator_id: "builder", brand_key: "tryx.com", domain: "tryx.com", kind: "affiliate" })] })); return [!!x.flags.works, x.flags.affiliate?.kind]; })(), [false, "affiliate"]);
 eq("a rejected link doesn't count", matchOf(tryx, w1.creators[0], world({ links: [link({ creator_id: "builder", brand_key: "tryx.com", domain: "tryx.com", verdict: "no" })] })).flags.works, undefined);
 
+// A deal over a year old (newest video): pitch them back — a fit with a reason, not "already works with them".
+{
+  const oldDeal = world({ links: [link({ creator_id: "builder", brand_key: "tryx.com", brand_name: "TRYX", domain: "tryx.com", kind: "sponsored", first_at: "2024-03-01T00:00:00Z", last_at: "2024-06-10T00:00:00Z" })] });
+  const x = matchOf(tryx, oldDeal.creators[0], oldDeal);
+  eq("old deal → formerly, not works", [!!x.flags.works, x.flags.formerly?.brand_name], [false, "TRYX"]);
+  eq("…said in the reasons", x.reasons.some((r) => r.text === "Worked with them in Jun 2024 — pitch them back"), true);
+  const both = world({ links: [link({ creator_id: "builder", brand_key: "tryx.com", brand_name: "TRYX", domain: "tryx.com", kind: "sponsored", first_at: "2024-03-01T00:00:00Z", last_at: "2026-10-01T00:00:00Z" })] });
+  eq("a deal that ran again this year is current", !!matchOf(tryx, both.creators[0], both).flags.works, true);
+  const undated = world({ links: [link({ creator_id: "builder", brand_key: "tryx.com", brand_name: "TRYX", domain: "tryx.com", kind: "sponsored", manual: true, first_at: null, last_at: null })] });
+  eq("a deal you added with no date stays current", !!matchOf(tryx, undated.creators[0], undated).flags.works, true);
+}
+
 // What a brand sells: yours wins, then the site, then its type.
 eq("sells: your pick", sellsOf(brand({ match_topics: ["keyboards", "mice"] })), [{ key: "keyboards", weight: 0.5 }, { key: "mice", weight: 0.5 }]);
 eq("sells: from the brand type", sellsOf(brand({ brand_type: "Laptops" })).map((s) => s.key), ["laptops"]);

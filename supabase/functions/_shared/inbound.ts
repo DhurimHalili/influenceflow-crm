@@ -21,6 +21,8 @@ export type InboundKind = "brand" | "creator" | "agency";
 export type InboundRead = {
   email: string; name: string; company: string; kind: InboundKind; category: InboundCategory;
   score: number; reasons: string[]; viaForm: boolean; summary: string; budget: boolean;
+  /** Claimed to be a website form by a sender that isn't one: never "new" on the rules alone — you confirm it. */
+  unverified?: boolean;
 };
 
 // ---- what an agency's inbound looks like, beyond the classic phrasing ----------------------------------------
@@ -86,7 +88,7 @@ export function readInbound(input: ScanInput): InboundRead | null {
   if (formName && formName.split(" ").length <= 5) name = formName;
   const formCompany = fieldOf(words, "company(?: name)?") || fieldOf(words, "brand");
   const fields = (words.match(FORM_FIELDS) || []).length;
-  const isForm = pre.viaForm || fields >= 3;
+  const isForm = pre.formTrust === "service" || fields >= 3;
 
   const reasons: string[] = [];
   let category: InboundCategory | null = null;
@@ -109,7 +111,9 @@ export function readInbound(input: ScanInput): InboundRead | null {
   if (pitch && category !== "creator_management" && !isForm) return null;
 
   let score = 6;
-  if (isForm) { score += 2; reasons.unshift(pre.viaForm ? "Came through your website contact form" : "A filled-in enquiry (name, company, objective)"); }
+  if (isForm) { score += 2; reasons.unshift(pre.formTrust === "service" ? "Came through your website contact form" : "A filled-in enquiry (name, company, objective)"); }
+  // A form email from a sender that isn't a form service: the address in Reply-To / the body is unproven.
+  if (pre.formTrust === "claimed") reasons.unshift(`Says it's from a website form, but ${domainOf(pre.sender)} isn't a form service — check the address before you reply`);
   if (input.labels.includes("SPAM")) reasons.push("Found in your spam folder — reply from Gmail so it lands in their inbox");
   const company = formCompany || (!FREE_MAIL.has(domainOf(email)) ? companyFrom(domainOf(email)) : "");
   if (!FREE_MAIL.has(domainOf(email)) && category !== "creator_management") { score += 1; reasons.push(`Company email · ${domainOf(email)}`); }
@@ -123,7 +127,7 @@ export function readInbound(input: ScanInput): InboundRead | null {
   if (/^re:/i.test(subject) && (input.headers["in-reply-to"] || input.headers["references"])) { score -= 4; reasons.push("− Reply in an older thread"); }
   if (score < 6) return null;
   const kind: InboundKind = category === "creator_management" ? "creator" : category === "agency_partnership" ? "agency" : "brand";
-  return { email, name: name.slice(0, 120), company: company.slice(0, 80), kind, category, score, reasons: reasons.slice(0, 6), viaForm: pre.viaForm, summary: summaryOf(words), budget };
+  return { email, name: name.slice(0, 120), company: company.slice(0, 80), kind, category, score, reasons: reasons.slice(0, 6), viaForm: pre.viaForm, unverified: pre.formTrust === "claimed", summary: summaryOf(words), budget };
 }
 
 /** Is it worth asking the AI at all? (a close call: passed the cheap filters, talks business, not a pitch / list). */
@@ -141,6 +145,7 @@ export type AiInbound = { verdict: "yes" | "no" | "unsure"; kind: InboundKind | 
  * them thinks so, or the AI is unsure → you confirm or reject. Null = drop.
  */
 export function mergeInbound(rules: InboundRead | null, ai: AiInbound | null): { status: "new" | "unsure"; by: "both" | "rules" | "ai" } | null {
+  if (rules?.unverified) return { status: "unsure", by: ai?.verdict === "yes" ? "both" : "rules" };
   if (rules && ai?.verdict === "yes") return { status: "new", by: "both" };
   if (rules && !ai) return { status: rules.score >= 8 ? "new" : "unsure", by: "rules" };
   if (rules) return { status: "unsure", by: "rules" }; // the AI said no / unsure: you decide
