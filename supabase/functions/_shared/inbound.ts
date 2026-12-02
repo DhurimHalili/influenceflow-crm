@@ -10,6 +10,7 @@
 // sure — the lead is kept as "unsure" for you to confirm or reject; nothing enters your lists until you add it.
 // Pure TypeScript; the server and the tests use it.
 
+import { addressList } from "./addresses.ts";
 import {
   AGENCY_ASK, AGENCY_ASSETS, AGENCY_SELF, BRAND_ASK, BRAND_SELF, BUDGET, CREATOR_ASK, CREATOR_SELF, FREE_MAIL, LINK, PITCH,
   WARMUP_PHONE, WARMUP_TAG, WARMUP_WORDS, addressesIn, companyFrom, decodeEntities, displayName, domainOf, ownWords, precheck, ROBOT, type ScanInput,
@@ -76,7 +77,7 @@ export function readInbound(input: ScanInput): InboundRead | null {
   let email = pre.sender;
   let name = displayName(input.from);
   if (pre.viaForm) {
-    const candidate = [...addressesIn(input.replyTo), ...addressesIn(words)].find((e) => !own.has(e) && e !== pre.sender && !ROBOT.test(e.split("@")[0]));
+    const candidate = [...addressList(input.replyTo), ...addressesIn(words)].find((e) => !own.has(e) && e !== pre.sender && !ROBOT.test(e.split("@")[0]));
     if (!candidate) return null;
     email = candidate;
     name = input.replyTo ? displayName(input.replyTo) : "";

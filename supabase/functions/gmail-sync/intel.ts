@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { aiCan, aiEnabled, aiReadyAt, hasAudience, QuotaExhausted, readAttachment, readCreatorEmail, type AudienceFacts, type FileReading } from "../_shared/ai.ts";
 import { decodeEntities } from "../_shared/leadScanner.ts";
+import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
 import { backfillList, dropRepeatOffers, negotiate, normalizeRateHistory, normalizeRateMeta, offerEvent, openOffers, reanchor, setListPrices, theirPrices, type RateEvent, type RateKey, type RateMetaMap, type Rates } from "../_shared/negotiation.ts";
 import { isPlainYes, mentionsMoneyOrAudience, moneyMentions, ownText, readAgainstOffer, readMine, readOffer, readPrices, saysAmount, statesAudience, type PriceHit } from "../_shared/priceReader.ts";
 import { listPrice } from "../_shared/negotiation.ts";
@@ -65,8 +66,13 @@ const bytesToB64 = (bytes: Uint8Array) => {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 };
+/** Plain text of a sender's HTML — one linear pass (htmlText.ts), so no email can stall the read. Links keep their address. */
 const htmlToText = (html: string) =>
-  decodeEntities(html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<a\s[^>]*href=["']([^"']+)["'][^>]*>/gi, " $1 ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, " ")).replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
+  decodeEntities(mapTags(dropBlocks(html, ["script", "style"]), (tag) => {
+    if (/^a\s/i.test(tag)) { const href = /href=["']([^"']{1,4000})["']/i.exec(tag)?.[1]; return href ? ` ${href} ` : " "; }
+    if (/^br\b/i.test(tag)) return "\n";
+    return /^\/(p|div|tr|li|h\d)$/i.test(tag) ? "\n" : " ";
+  })).replace(/[^\S\n]+/g, " ").replace(/ ?\n[\s]*/g, "\n").trim();
 
 /** Plain text of a message and its attachment list — read in memory only. */
 export function bodyOf(message: FullMessage): { text: string; html: string; attachments: Attachment[] } {
@@ -676,8 +682,17 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
 
 const FILE_COLS = "id, creator_id, path, filename, mime, size, received_at, storage, gmail_id, part_id, mailbox, kind, ai_attempts";
 
+/** A storage path that stays inside its own folder: plain segments only, no "..", no "\", no encoded dots. */
+export const safeStoragePath = (path: string) => {
+  if (!path || path.length > 1024 || path.startsWith("/") || /[\\\0]|%2e|%2f|%5c/i.test(path)) return false;
+  return path.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+};
+
 async function fileBytes(admin: Admin, file: FileRow, get: Fetcher | null): Promise<Uint8Array | null> {
   if (file.storage === "bucket") {
+    // The path is written by the member (RLS checks only its "<uid>/<creator>/" start). The service key reads
+    // any folder, so a path that climbs out ("../", "\", "%2e%2e", a leading "/") is never followed.
+    if (!safeStoragePath(file.path)) return null;
     const { data: blob, error } = await admin.storage.from("creator-files").download(file.path);
     return error || !blob ? null : new Uint8Array(await blob.arrayBuffer());
   }

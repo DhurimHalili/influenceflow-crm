@@ -99,6 +99,15 @@ const hasStoredSession = () => {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+/** The account an access token belongs to (its "sub"), read without trusting it — only to compare. */
+const tokenSubject = (jwt: string) => {
+  try {
+    const part = jwt.split(".")[1] || "";
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "="));
+    return String((JSON.parse(json) as { sub?: unknown }).sub || "");
+  } catch { return ""; }
+};
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
@@ -107,7 +116,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     pendingAuthRedirect?.kind === "error"
       ? /expired|otp_expired/i.test(`${pendingAuthRedirect.code} ${pendingAuthRedirect.description}`)
         ? "That reset link has expired or was already used. Links work once and only for a short time — request a fresh one below."
-        : pendingAuthRedirect.description || "That link is invalid. Request a fresh one below."
+        // The link's own error text is never shown: anyone can write it into a URL. Our words only.
+        : "That link is invalid or was already used. Request a fresh one below."
       : "",
   );
 
@@ -120,8 +130,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const redirect = pendingAuthRedirect;
       try {
         if (redirect?.kind === "session") {
-          const { error } = await supabase.auth.setSession({ access_token: redirect.accessToken, refresh_token: redirect.refreshToken });
-          if (error && mounted) setLinkError("That reset link has expired or was already used. Request a fresh one below.");
+          // A link never silently swaps who is signed in here: if this browser already holds ANOTHER account,
+          // a crafted link can't drop you into someone else's workspace. Sign out first, then open it again.
+          const { data: held } = await supabase.auth.getSession();
+          const current = held.session?.user.id;
+          if (current && current !== tokenSubject(redirect.accessToken)) {
+            if (mounted) setLinkError("This link is for a different account than the one signed in here. Sign out first, then open the link again.");
+          } else {
+            const { error } = await supabase.auth.setSession({ access_token: redirect.accessToken, refresh_token: redirect.refreshToken });
+            if (error && mounted) setLinkError("That reset link has expired or was already used. Request a fresh one below.");
+          }
         } else if (redirect?.kind === "code") {
           const { error } = await supabase.auth.exchangeCodeForSession(redirect.code);
           if (error && mounted) setLinkError(/verifier/i.test(error.message) ? "Open the reset link in the same browser you requested it from, or request a new one here." : "That reset link has expired or was already used. Request a fresh one below.");

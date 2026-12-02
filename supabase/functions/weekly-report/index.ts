@@ -245,21 +245,28 @@ Deno.serve(async (req) => {
 
   if (input.action === "send_now") {
     if (!SMTP_PASSWORD) return json({ error: "The mailer isn't set up yet — the owner adds the SMTP_PASSWORD secret (a Google app password).", code: "not_configured" }, 503);
-    const { count } = await admin.from("weekly_reports").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("kind", "manual").gte("sent_at", new Date(Date.now() - 3600000).toISOString());
-    if ((count || 0) >= 3) return json({ error: "That's 3 reports this hour — try again a bit later.", code: "rate_limited" }, 429);
     const which = input.which === "this" ? "this" : "last";
     const to = who.user.email;
     if (!to) return json({ error: "Your account has no email address." }, 400);
     const tz = safeZone(((me.preferences || {}) as Prefs).timezone);
     const week = dateOf(weekStart(Date.now(), tz, which === "last" ? -1 : 0), tz);
+    // 3 an hour. The slot is taken BEFORE the slow build-and-send, then counted: requests sent all at once
+    // each see the others' rows, so they can't all slip under the limit.
+    const { data: slot, error: slotError } = await admin.from("weekly_reports").insert({ user_id: userId, week_start: week, kind: "manual", status: "sending" }).select("id").single();
+    if (slotError || !slot) return json({ error: "Couldn't start the report — try again in a moment.", code: "load" }, 502);
+    const { count } = await admin.from("weekly_reports").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("kind", "manual").gte("sent_at", new Date(Date.now() - 3600000).toISOString());
+    if ((count || 0) > 3) {
+      await admin.from("weekly_reports").delete().eq("id", slot.id);
+      return json({ error: "That's 3 reports this hour — try again a bit later.", code: "rate_limited" }, 429);
+    }
     try {
       const report = await reportFor(admin, userId, which);
       await send(to, report);
-      await admin.from("weekly_reports").insert({ user_id: userId, week_start: week, kind: "manual", status: "sent", tone: report.verdict.tone });
+      await admin.from("weekly_reports").update({ status: "sent", tone: report.verdict.tone, sent_at: new Date().toISOString() }).eq("id", slot.id);
       return json({ ok: true, to });
     } catch (e) {
       const code = why(e);
-      await admin.from("weekly_reports").insert({ user_id: userId, week_start: week, kind: "manual", status: "failed", error: code });
+      await admin.from("weekly_reports").update({ status: "failed", error: code }).eq("id", slot.id);
       return json({ error: code === "smtp_auth" ? "Gmail refused the mailer's password — it needs a Google app password, not the normal one." : code === "load" ? "Couldn't read your workspace — try again in a moment." : "The email couldn't be sent — try again in a moment.", code }, 502);
     }
   }

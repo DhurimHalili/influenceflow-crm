@@ -109,7 +109,8 @@ const approvedUser = async (admin: SupabaseClient, auth: string) => {
   const { data } = await createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } }).auth.getUser();
   if (!data.user) return null;
   const { data: me } = await admin.from("profiles").select("access").eq("id", data.user.id).maybeSingle();
-  return me && me.access && me.access !== "approved" ? null : data.user.id;
+  // Fails closed: no profile row, or a read that failed, is never "approved".
+  return me?.access === "approved" ? data.user.id : null;
 };
 
 const isChannelId = (x: unknown): x is string => typeof x === "string" && /^UC[\w-]{22}$/.test(x);

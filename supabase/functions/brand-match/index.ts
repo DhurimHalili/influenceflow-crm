@@ -12,6 +12,7 @@ import { fetchTranscript, txConfigured, txLeft, txOut, txProviders } from "../_s
 import { askBrand, askFamily, brandAskConfigured, searchSite, useBrandAskBudget } from "../_shared/brandAsk.ts";
 import { asMember, cred, forgetRing, ringFor, runInRing, scoped, type Ring } from "../_shared/keyring.ts";
 import { companyCountry, duckSite, officialSite } from "../_shared/officialSite.ts";
+import { publicUrl, readCapped, resolvesPrivate, safeFetch } from "../_shared/safeUrl.ts";
 import { clayCompany, clayPeople, hunterCompany, hunterEmail, hunterPeople, hunterVerify, mergePeople, siteLinkedin, wikidataFacts, wikidataLinkedin, type CompanyFacts, type People, type Person } from "../_shared/companyInfo.ts";
 import { withSite, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
 import { apolloCompany, apolloPeople, apolloUnlock, type FoundPerson } from "../_shared/apollo.ts";
@@ -149,21 +150,14 @@ const youtubeOf = (socials: Social[] | null | undefined) => {
 
 // ---- the web ------------------------------------------------------------------------
 
-/** GET a page as text (size-capped). Null on network errors. */
+/** GET a page as text (size-capped). Null on network errors — and for anything that isn't the public web
+ * (private / internal hosts, odd ports, non-http schemes), checked again on every redirect (safeFetch). */
 async function getText(url: string, opts: { timeout?: number; max?: number; accept?: string } = {}): Promise<{ status: number; url: string; text: string; type: string } | null> {
   try {
-    const res = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "en-US,en;q=0.9", Accept: opts.accept || "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8" }, redirect: "follow", signal: AbortSignal.timeout(opts.timeout || 12_000) });
-    const max = opts.max || 2_500_000;
-    const reader = res.body?.getReader();
-    if (!reader) return { status: res.status, url: res.url, text: "", type: res.headers.get("content-type") || "" };
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (size < max) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); size += value.length; }
-    reader.cancel().catch(() => null);
-    const buf = new Uint8Array(Math.min(size, max));
-    let off = 0;
-    for (const c of chunks) { const take = Math.min(c.length, buf.length - off); buf.set(c.subarray(0, take), off); off += take; if (off >= buf.length) break; }
-    return { status: res.status, url: res.url, text: new TextDecoder().decode(buf), type: res.headers.get("content-type") || "" };
+    const hit = await safeFetch(url, { headers: { "User-Agent": UA, "Accept-Language": "en-US,en;q=0.9", Accept: opts.accept || "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8" }, signal: AbortSignal.timeout(opts.timeout || 12_000) });
+    if (!hit) return null;
+    const { res } = hit;
+    return { status: res.status, url: hit.url, text: await readCapped(res, opts.max || 2_500_000), type: res.headers.get("content-type") || "" };
   } catch { return null; }
 }
 const getJson = async (url: string) => {
@@ -171,6 +165,19 @@ const getJson = async (url: string) => {
   if (!r || r.status !== 200 || !/json/i.test(r.type) && !/^\s*[[{]/.test(r.text)) return null;
   try { return JSON.parse(r.text); } catch { return null; }
 };
+
+/** A page that redirects by itself: <meta http-equiv="refresh" content="0;url=…"> or location = "https://…".
+ * Tag by tag with indexOf (no regex that backtracks over a hostile page). */
+function refreshTarget(body: string): string {
+  for (let i = body.toLowerCase().indexOf("<meta"); i >= 0; i = body.toLowerCase().indexOf("<meta", i + 5)) {
+    const end = body.indexOf(">", i);
+    const tag = body.slice(i, end < 0 ? Math.min(body.length, i + 1000) : Math.min(end, i + 1000));
+    if (!/http-equiv\s*=\s*["']?refresh/i.test(tag)) continue;
+    const url = /content\s*=\s*["'][^"']{0,40}?url\s*=\s*([^"'>\s]{1,2000})/i.exec(tag)?.[1];
+    if (url) return url;
+  }
+  return /(?:window\.)?location(?:\.href)?\s{0,5}=\s{0,5}["'](https?:\/\/[^"'\s]{1,2000})["']/i.exec(body)?.[1] || "";
+}
 
 /** Where a short / affiliate link really goes (cached forever — a link's target doesn't change). */
 async function follow(admin: SupabaseClient, url: string): Promise<string> {
@@ -180,12 +187,15 @@ async function follow(admin: SupabaseClient, url: string): Promise<string> {
   let current = url, final = "";
   for (let hop = 0; hop < 7; hop++) {
     let res: Response;
-    try { res = await fetch(current, { redirect: "manual", headers: { "User-Agent": UA }, signal: AbortSignal.timeout(7000) }); } catch { break; }
+    // Only public web addresses are ever asked (a description's link can't point this server inward).
+    const target = publicUrl(current);
+    if (!target || await resolvesPrivate(target.hostname)) break;
+    try { res = await fetch(target.toString(), { redirect: "manual", headers: { "User-Agent": UA }, signal: AbortSignal.timeout(7000) }); } catch { break; }
     const loc = res.headers.get("location");
     if (res.status >= 300 && res.status < 400 && loc) { current = new URL(loc, current).toString(); res.body?.cancel().catch(() => null); if (hostKind(hostOf(current)) !== "redirect") { final = current; break; } continue; }
-    // Some trackers redirect from the page itself.
-    const body = res.status === 200 ? (await res.text().catch(() => "")).slice(0, 60_000) : "";
-    const meta = /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'>\s]+)/i.exec(body)?.[1] || /(?:window\.)?location(?:\.href)?\s*=\s*["'](https?:\/\/[^"']+)["']/i.exec(body)?.[1];
+    // Some trackers redirect from the page itself (read at most 60 KB: a huge or endless body stops there).
+    const body = res.status === 200 ? await readCapped(res, 60_000).catch(() => "") : (res.body?.cancel().catch(() => null), "");
+    const meta = refreshTarget(body);
     if (meta) { current = new URL(meta.replace(/&amp;/g, "&"), current).toString(); if (hostKind(hostOf(current)) !== "redirect") { final = current; break; } continue; }
     if (hostKind(hostOf(current)) !== "redirect") final = current;
     break;
@@ -1173,7 +1183,8 @@ const approvedUser = async (admin: SupabaseClient, auth: string) => {
   const { data } = await createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } }).auth.getUser();
   if (!data.user) return null;
   const { data: me } = await admin.from("profiles").select("access").eq("id", data.user.id).maybeSingle();
-  return me && me.access && me.access !== "approved" ? null : data.user.id;
+  // Fails closed: no profile row, or a read that failed, is never "approved".
+  return me?.access === "approved" ? data.user.id : null;
 };
 
 async function cron(admin: SupabaseClient) {

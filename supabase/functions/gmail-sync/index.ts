@@ -10,6 +10,7 @@ import { asMember } from "../_shared/keyring.ts";
 import { decodeEntities, isWarmup, precheck, type ScanInput } from "../_shared/leadScanner.ts";
 import { bounceOf } from "../_shared/bounce.ts";
 import { fillReply, templateFor } from "../../../web/src/lib/replyTemplate.ts";
+import { addressList } from "../_shared/addresses.ts";
 import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, replyRaw, replyRecipients, replySubject, threadUrl, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import { brandClosedBy, readBrandReply, type BrandIntent } from "../_shared/brandReply.ts";
 import { classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
@@ -21,7 +22,7 @@ import { awakeAt, planTimes } from "../../../web/src/lib/smartTime.ts";
 import { dayEndIn, dayKeyIn, validZone } from "../../../web/src/lib/zones.ts";
 import { fillTemplate, readAutopilot, readTemplates, roomMap, ROUNDS, type Round } from "../../../web/src/lib/autopilot.ts";
 import { applyStyle, bodyOf as templateBody, claimProblem, styleOf, suggestTemplates, tooSimilar } from "../../../web/src/lib/templateSuggest.ts";
-import { analyzeStoredFile, bodyOf, drainQueue, gmailAttachment, processCreatorMail, processMyMail, repairAnchors, repairKitLists, sniff, type Fetcher, type FullMessage } from "./intel.ts";
+import { aiAllowed, analyzeStoredFile, bodyOf, drainQueue, gmailAttachment, processCreatorMail, processMyMail, repairAnchors, repairKitLists, sniff, type Fetcher, type FullMessage } from "./intel.ts";
 
 // Gmail ⇄ CRM sync, for every mailbox a user connected (an agency often runs
 // two or three).
@@ -76,7 +77,6 @@ const corsFor = (req: Request) => {
 };
 
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
-const EMAIL_RE = /[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const VALID_EMAIL = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
 const BACKFILL_DAYS = 180;
 const USER_MIN_INTERVAL_MS = 30_000;
@@ -115,7 +115,8 @@ const timingSafeEqual = (a: string, b: string) => {
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 };
-const addresses = (value: string | undefined) => Array.from(new Set((value || "").match(EMAIL_RE)?.map((e) => e.toLowerCase()) || []));
+/** Real addresses in a header or contact field — never a display name ("you@agency.com" <x@evil.com> → x@evil.com). */
+const addresses = (value: string | undefined) => addressList(value);
 const header = (meta: Meta, name: string) => meta.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";
 const mailboxOf = (row: TokenRow) => (row.email || "").toLowerCase();
 const normKey = (value: string) => value.trim().replace(/^<|>$/g, "").toLowerCase().slice(0, 300);
@@ -267,7 +268,7 @@ async function loadAddressBook(admin: Admin, userId: string, own: Set<string>) {
   return map;
 }
 
-const DRIVE_SHARE = /drive-shares-(dm-)?noreply@google\.com/i;
+const DRIVE_SHARE = /^drive-shares-(dm-)?noreply@google\.com$/i;
 const DRIVE_SHARES_DONE = "__drive_shares_v1";
 const isOutgoing = (meta: Meta, own: Set<string>) => (meta.labelIds || []).includes("SENT") || addresses(header(meta, "From")).some((e) => own.has(e));
 const sentAt = (meta: Meta) => (meta.internalDate ? new Date(Number(meta.internalDate)) : new Date(header(meta, "Date") || Date.now())).toISOString();
@@ -285,7 +286,9 @@ function eventsFor(meta: Meta, userId: string, book: Map<string, Entity[]>, own:
   // scheduled even when the label hasn't caught up yet.
   const scheduled = out && (isFuture(meta) || (labels.includes("SCHEDULED") && !labels.includes("SENT")));
   // "X shared a file with you" comes from Google; the person who shared it is in Reply-To.
-  const sender = DRIVE_SHARE.test(header(meta, "From")) ? addresses(header(meta, "Reply-To")) : addresses(header(meta, "From"));
+  // Only when the REAL From address is Google's — a display name saying so counts for nothing.
+  const from = addresses(header(meta, "From"));
+  const sender = from.length === 1 && DRIVE_SHARE.test(from[0]) ? addresses(header(meta, "Reply-To")) : from;
   const counterparts = (out ? [...addresses(header(meta, "To")), ...addresses(header(meta, "Cc"))] : sender).filter((e) => !own.has(e));
   const at = sentAt(meta);
   const subject = decodeEntities(header(meta, "Subject")).slice(0, 300);
@@ -807,6 +810,20 @@ const GONE_RECHECK_DAYS = 7;
 const GONE_SWEEP_DAYS = 120;
 
 /**
+ * A bounce that is NOT in your thread can only mark an email bounced when its real sender is a mail
+ * system (mailer-daemon / postmaster / Exchange) at Google or at the failed address's own domain.
+ * Anyone can write "Undeliverable: …" from their own domain; that never marks your outreach bounced.
+ */
+function looseBounceTrusted(from: string, failed: string[]) {
+  const [local, domain] = from.toLowerCase().split("@");
+  if (!local || !domain || !/^(mailer-daemon|postmaster|microsoftexchange[0-9a-f]*)$/.test(local)) return false;
+  // Google's and Microsoft's own mail systems (nobody else can send as their postmaster).
+  if (/(^|\.)(googlemail\.com|google\.com|outlook\.com)$/.test(domain)) return true;
+  // Their own server: the failed address's domain or a subdomain of it (mx.brand.com for brand.com).
+  return failed.some((e) => { const d = e.split("@")[1] || ""; return !!d && (d === domain || domain.endsWith(`.${d}`)); });
+}
+
+/**
  * Bounces ("Message not delivered", "Address not found"): Gmail files the notice in the thread of the email
  * that failed. That email is kept but marked bounced (never counted as sent or as a follow-up), a status only
  * it moved goes back, and the record shows "Wrong email" until the address is fixed.
@@ -822,7 +839,7 @@ async function markBounces(admin: Admin, userId: string, mailbox: string, metas:
     q = m.threadId ? q.eq("thread_id", m.threadId) : q.gte("at", new Date(new Date(at).getTime() - 3 * 86400000).toISOString());
     const { data } = await q;
     let hits = (data || []).filter((r) => !failed.length || failed.includes(String(r.counterpart || "").toLowerCase()));
-    if (!hits.length && failed.length) {
+    if (!hits.length && failed.length && looseBounceTrusted(addresses(header(m, "From"))[0] || "", failed)) {
       // Not threaded: the latest email to that address in the last 3 days.
       const { data: loose } = await admin.from("email_events").select("id, gmail_id, entity_id, entity_type, subject, counterpart, at").eq("user_id", userId).eq("mailbox", mailbox).eq("direction", "out").eq("scheduled", false).is("bounced_at", null).in("counterpart", failed).gte("at", new Date(new Date(at).getTime() - 3 * 86400000).toISOString()).order("at", { ascending: false }).limit(10);
       hits = loose || [];
@@ -1524,7 +1541,7 @@ async function scanInbound(admin: Admin, row: TokenRow, token: string, own: Set<
   for (const m of metas) {
     if (Date.now() > deadline - 4_000 || bodies <= 0) break;
     const from = header(m, "From");
-    const sender = ((from.match(/[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i) || [""])[0]).toLowerCase();
+    const sender = addresses(from)[0] || "";
     if (!sender || own.has(sender) || book.has(sender)) continue;
     const base: ScanInput = { from, replyTo: header(m, "Reply-To"), to: header(m, "To"), subject: header(m, "Subject"), snippet: decodeEntities(m.snippet || ""), labels: m.labelIds || [], headers: headersOf(m), own: ownList };
     if (!precheck(base).ok) continue;
@@ -1533,7 +1550,8 @@ async function scanInbound(admin: Admin, row: TokenRow, token: string, own: Set<
     const input: ScanInput = { ...base, body: full ? bodyOf(full).text.slice(0, 20_000) : "" };
     const rules = readInbound(input);
     let ai: Awaited<ReturnType<typeof classifyInbound>> = null;
-    if ((rules || worthAsking(input)) && asks > 0 && aiEnabled()) { asks--; ai = await classifyInbound({ from, subject: base.subject, body: input.body || base.snippet, agency: await agencyName() }).catch(() => null); }
+    // Strangers' mail counts against your daily AI limit too (ai_take), like every other AI read.
+    if ((rules || worthAsking(input)) && asks > 0 && (await aiAllowed(admin, row.user_id))) { asks--; ai = await classifyInbound({ from, subject: base.subject, body: input.body || base.snippet, agency: await agencyName() }).catch(() => null); }
     const keep = mergeInbound(rules, ai);
     if (!keep) continue;
     const email = (rules?.email || sender).toLowerCase();
@@ -1921,7 +1939,7 @@ Deno.serve(async (req) => {
         if (row.last_sync_at && Date.now() - new Date(row.last_sync_at).getTime() < 5_000) continue;
         const { data: all } = await admin.from("gmail_tokens").select("*").eq("user_id", row.user_id);
         const { data: member } = await admin.from("profiles").select("access").eq("id", row.user_id).maybeSingle();
-        if (member?.access && member.access !== "approved") continue;
+        if (member?.access !== "approved") continue; // fails closed: an unread profile waits for the next push
         // Track within seconds, then read that mailbox's new mail right away (unless it was read < 45 s ago).
         // On this member's own keys (AI reading uses their keys, never another member's).
         await asMember(admin, row.user_id, async () => {
@@ -2013,7 +2031,7 @@ Deno.serve(async (req) => {
     const { data: row } = await admin.from("gmail_tokens").select("*").eq("id", input.id).maybeSingle();
     if (!row) return json({ skipped: "gone" });
     const { data: member } = await admin.from("profiles").select("access").eq("id", row.user_id).maybeSingle();
-    if (member?.access && member.access !== "approved") return json({ skipped: "not approved" });
+    if (member?.access !== "approved") return json({ skipped: "not approved" });
     const { data: all } = await admin.from("gmail_tokens").select("*").eq("user_id", row.user_id);
     const rowsOf = (all || [row]) as TokenRow[];
     const own = new Set(rowsOf.map(mailboxOf).filter(Boolean));
@@ -2036,7 +2054,7 @@ Deno.serve(async (req) => {
   const userId = userData.user.id;
   // Private circle: only approved members use Gmail through the CRM.
   const { data: member } = await admin.from("profiles").select("access").eq("id", userId).maybeSingle();
-  if (member && member.access && member.access !== "approved") return json({ error: "Your access is waiting for the owner's approval.", code: "not_approved" }, 403);
+  if (member?.access !== "approved") return json({ error: "Your access is waiting for the owner's approval.", code: "not_approved" }, 403);
   // Everything below runs on this member's own keys (keyring.ts) — never another member's or the owner's.
   return await asMember(admin, userId, async () => {
   const { data } = await admin.from("gmail_tokens").select("*").eq("user_id", userId).order("connected_at", { ascending: true, nullsFirst: true }).limit(MAX_MAILBOXES);

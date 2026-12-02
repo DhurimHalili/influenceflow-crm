@@ -7,6 +7,7 @@
 
 export type Product = { title: string; type?: string; tags?: string[]; price?: number; currency?: string };
 import { siteOrg, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
+import { dropBlocks, elements, mapTags, tagsNamed } from "./htmlText.ts";
 export type Program = { kind: "affiliate" | "creator" | "ambassador" | "partner"; url: string; text: string; commission?: string; network?: string };
 export type SiteFacts = {
   title: string; siteName: string; description: string; lang: string; orgName: string; logo: string;
@@ -21,7 +22,8 @@ export const decode = (s: string) => String(s || "")
   .replace(/&#(\d+);/g, (_, n) => { const c = Number(n); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : " "; })
   .replace(/&#x([0-9a-f]+);/gi, (_, n) => { const c = parseInt(n, 16); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : " "; })
   .replace(/&([a-z]+);/gi, (m, n) => ENT[n.toLowerCase()] ?? m);
-const text = (html: string) => decode(String(html || "").replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+// Linear on any page (htmlText.ts): a hostile site can't make these scans backtrack for minutes.
+const text = (html: string) => decode(mapTags(dropBlocks(String(html || ""), ["script", "style"]), () => " ")).replace(/\s+/g, " ").trim();
 const attrs = (tag: string) => {
   const out: Record<string, string> = {};
   for (const m of tag.matchAll(/([a-zA-Z:_-]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/g)) out[m[1].toLowerCase()] = decode(m[3] ?? m[4] ?? m[5] ?? "");
@@ -48,10 +50,10 @@ const NETWORKS: [string, RegExp][] = [
 /** Everything useful on one HTML page. */
 export function parseHtml(html: string, pageUrl: string): SiteFacts {
   const h = String(html || "").slice(0, 2_500_000);
-  const metas = Array.from(h.matchAll(/<meta\s[^>]*>/gi), (m) => attrs(m[0]));
+  const metas = tagsNamed(h, "meta").map((t) => attrs(t.slice(0, 4000)));
   const meta = (key: string) => clip(metas.find((m) => (m.name || m.property || m.itemprop || "").toLowerCase() === key)?.content || "", 400);
-  const title = clip(decode(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(h)?.[1] || "").replace(/<[^>]+>/g, ""), 200);
-  const lang = (/<html[^>]*\blang=["']?([\w-]+)/i.exec(h)?.[1] || "").toLowerCase().slice(0, 10);
+  const title = clip(decode(elements(h, ["title"], { max: 1, innerMax: 4000 })[0]?.inner || "").replace(/<[^<>]{1,4000}>/g, ""), 200);
+  const lang = (/\blang=["']?([\w-]+)/i.exec(tagsNamed(h, "html", 1)[0]?.slice(0, 4000) || "")?.[1] || "").toLowerCase().slice(0, 10);
   // A bot wall instead of the site: its title says so, or a tiny page that is only a challenge.
   const blocked = /^(?:just a moment|attention required|access denied|request unsuccessful|are you a robot|verify you are human|403 forbidden|forbidden|pardon our interruption)/i.test(title)
     || (h.length < 25_000 && /cf-chl|challenge-platform|px-captcha|incapsula|_Incapsula_Resource|perimeterx/i.test(h));
@@ -81,13 +83,15 @@ export function parseHtml(html: string, pageUrl: string): SiteFacts {
     }
     for (const k of ["@graph", "itemListElement", "item", "mainEntity", "hasOfferCatalog", "brand", "publisher"]) if (o[k]) walk(o[k], depth + 1);
   };
-  for (const m of h.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
-    try { walk(JSON.parse(m[1].trim())); } catch { /* broken JSON-LD is common */ }
+  for (const el of elements(h, ["script"], { innerMax: 500_000 })) {
+    if (!/type=["']application\/ld\+json["']/i.test(el.tag)) continue;
+    try { walk(JSON.parse(el.inner.trim())); } catch { /* broken JSON-LD is common */ }
   }
 
   const base = (() => { try { return new URL(pageUrl); } catch { return null; } })();
   const abs = (href: string) => { try { return new URL(href, base || undefined).toString(); } catch { return ""; } };
-  const links = Array.from(h.matchAll(/<a\s[^>]*href\s*=\s*["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi), (m) => ({ url: abs(decode(m[1])), text: clip(text(m[2]), 80) })).filter((l) => l.url);
+  const links = elements(h, ["a"], { innerMax: 20_000 }).map((el) => ({ href: /href\s{0,5}=\s{0,5}["']([^"'#][^"']*)["']/i.exec(el.tag)?.[1], inner: el.inner }))
+    .filter((l) => l.href).map((l) => ({ url: abs(decode(l.href!)), text: clip(text(l.inner), 80) })).filter((l) => l.url);
   const socials: SiteFacts["socials"] = [];
   for (const l of [...links.map((x) => x.url), ...sameAs]) {
     for (const [platform, re] of SOCIAL_RE) if (re.test(l) && !socials.some((s) => s.platform === platform)) socials.push({ platform, url: l.split("?")[0] });
@@ -103,8 +107,8 @@ export function parseHtml(html: string, pageUrl: string): SiteFacts {
     programs.push({ kind, url: l.url.slice(0, 300), text: l.text || kind, ...(net ? { network: net[0] } : {}) });
   }
   // Menu words: what the store files things under ("Cases", "Cooling", "Fans").
-  const navBlocks = Array.from(h.matchAll(/<(nav|header)[\s>][\s\S]*?<\/\1>/gi), (m) => m[0]).join(" ");
-  const nav = Array.from(new Set(Array.from(navBlocks.matchAll(/<a\s[^>]*>([\s\S]*?)<\/a>/gi), (m) => clip(text(m[1]), 40))
+  const navBlocks = elements(h, ["nav", "header"]).map((el) => el.inner).join(" ");
+  const nav = Array.from(new Set(elements(navBlocks, ["a"], { innerMax: 20_000 }).map((el) => clip(text(el.inner), 40))
     .filter((t) => t.length >= 3 && t.length <= 36 && !/^(home|shop|shop all|all|account|log ?in|sign ?in|sign ?up|cart|bag|search|menu|close|support|help|contact(?: us)?|about(?: us)?|blog|news|faq|wishlist|track order|english|usd|eur|gbp|\$|€|£|.*\d{3,}.*)$/i.test(t))))
     .slice(0, 40);
   const platform = /cdn\.shopify\.com|Shopify\.shop|shopify-section|myshopify\.com/i.test(h) ? "shopify"
@@ -112,7 +116,7 @@ export function parseHtml(html: string, pageUrl: string): SiteFacts {
     : /Magento|mage\/cookies|\/static\/version\d+\/frontend\//.test(h) ? "magento" : /static\.wixstatic|wix-site/i.test(h) ? "wix"
     : /static1\.squarespace|squarespace-cdn/i.test(h) ? "squarespace" : /shopware/i.test(h) ? "shopware" : /salesforce-commercecloud|demandware/i.test(h) ? "salesforce" : "";
   const currency = (/Shopify\.currency\s*=\s*\{\s*"active"\s*:\s*"([A-Z]{3})"/.exec(h)?.[1] || meta("og:price:currency") || meta("product:price:currency") || products.find((p) => p.currency)?.currency || "").toUpperCase().slice(0, 3);
-  const locales = Array.from(new Set(Array.from(h.matchAll(/<link[^>]*hreflang=["']([\w-]+)["'][^>]*>/gi), (m) => m[1].toLowerCase()).filter((x) => x !== "x-default"))).slice(0, 40);
+  const locales = Array.from(new Set(tagsNamed(h, "link").map((t) => /hreflang=["']([\w-]+)["']/i.exec(t.slice(0, 4000))?.[1]?.toLowerCase() || "").filter((x) => x && x !== "x-default"))).slice(0, 40);
   return {
     title, siteName: meta("og:site_name"), description: meta("description") || meta("og:description") || meta("twitter:description"), lang, orgName, logo: clip(logo, 300),
     platform, currency, socials, programs, nav, products, collections: [], locales, sameAs: sameAs.slice(0, 12), org, blocked,

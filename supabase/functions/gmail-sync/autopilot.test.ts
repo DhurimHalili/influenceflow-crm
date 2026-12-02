@@ -79,6 +79,16 @@ const firstAt = NOW - 7 * 86400_000;
   const res = await sendOne(db(), kitWith([mine("g1", firstAt), theirs("r1", NOW - 60_000)], sent), q, rows, world([out("g1", firstAt)]), NOW);
   eq("their reply in Gmail (not synced yet) → cancelled, nothing sent", [res.status, res.reason, sent.length], ["cancelled", "replied", 0]);
 }
+// 2b. A stranger writes into the thread pretending to be you (your address in the From name, or a forged From):
+// it never picks who gets your follow-up. Nothing is sent.
+{
+  const fake = (id: string, from: string): Msg => ({ id, internalDate: String(NOW - 60_000), labelIds: ["INBOX"], payload: { headers: [H("From", from), H("To", "victim@else.com, sam@creator.com"), H("Subject", "Re: Collab"), H("Message-ID", `<${id}@evil.com>`)] } });
+  for (const [label, from] of [["display name", `"me@agency.com" <x@evil.com>`], ["forged From", "Dhurim <me@agency.com>"]]) {
+    const sent: string[] = [];
+    const res = await sendOne(db(), kitWith([mine("g1", firstAt), fake("f1", from)], sent), q, rows, world([out("g1", firstAt)]), NOW);
+    eq(`fake "you" in the thread (${label}) → nothing sent`, [res.status, sent.length], ["cancelled", 0]);
+  }
+}
 // 3. An out-of-office isn't an answer: it still goes.
 {
   const sent: string[] = [];
