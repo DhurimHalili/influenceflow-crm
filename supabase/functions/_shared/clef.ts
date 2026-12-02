@@ -129,8 +129,9 @@ async function geminiDecide(state: unknown, questions: Record<string, ClefQuesti
   const scope = scoped("gdecide");
   if ((gPause.get(scope) || 0) > Date.now()) return null;
   if (await taskMonth("decide") >= DECIDE_MONTHLY()) return null;
-  // ONLY the pay-as-you-go key (Google trains on free-tier data), only on "Pay as you go", only inside the cap.
-  const attempts = await geminiTries("decide", { paidOnly: true });
+  // Free keys first, then the pay-as-you-go key (owner, Dec 2026). Whether Google may train on it is the member's
+  // choice: Settings → AI privacy switches the free and/or paid Gemini keys off (keyring.ts), and then they're never tried.
+  const attempts = await geminiTries("decide");
   if (!attempts.length) return null;
   for (const g of attempts) {
     const body = JSON.stringify(geminiDecisionBody(g.model, state, questions));

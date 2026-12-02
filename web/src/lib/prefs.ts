@@ -99,6 +99,13 @@ export const readAiSpend = (value: unknown): { paid: boolean; monthly: number } 
   return { paid: v.paid === true, monthly: Number.isFinite(monthly) && monthly >= 1 ? Math.min(Math.round(monthly * 100) / 100, 10_000) : 10 };
 };
 
+/** Same rules as the server's readAiPrivacy (_shared/keyring.ts): every provider on unless switched off. */
+export type AiPrivacy = { gemini_free: boolean; gemini_paid: boolean; groq: boolean; cloudflare: boolean; openrouter: boolean };
+export const readAiPrivacy = (value: unknown): AiPrivacy => {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return { gemini_free: v.gemini_free !== false, gemini_paid: v.gemini_paid !== false, groq: v.groq !== false, cloudflare: v.cloudflare !== false, openrouter: v.openrouter !== false };
+};
+
 export const normalizePreferences =(value: unknown): WorkspacePreferences => {
   const v = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const pct = Number(v.default_creator_percent);
@@ -119,6 +126,7 @@ export const normalizePreferences =(value: unknown): WorkspacePreferences => {
     ...(v.mailbox_guard !== undefined ? { mailbox_guard: readGuard(v.mailbox_guard) } : {}),
     ...(v.people_finder !== undefined ? { people_finder: readFinder(v.people_finder) } : {}),
     ...(v.ai_spend !== undefined ? { ai_spend: readAiSpend(v.ai_spend) } : {}),
+    ...(v.ai_privacy !== undefined ? { ai_privacy: readAiPrivacy(v.ai_privacy) } : {}),
     action_digest: v.action_digest !== false,
     followup_rules: normalizeFollowupRules(v.followup_rules),
     ...(v.brand_followup_rules && typeof v.brand_followup_rules === "object" ? { brand_followup_rules: normalizeFollowupRules(v.brand_followup_rules) } : {}),

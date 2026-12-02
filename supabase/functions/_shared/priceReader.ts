@@ -263,7 +263,7 @@ export function readOffer(body: string): PriceHit | null {
 // An amount that isn't the fee itself: a deposit, what the product is worth, costs.
 const NOT_FEE = /\b(up-?front|deposit|advance|half|remaining|balance|bonus|expenses?|travel|shipping|product|worth|valued?|retail|invoic\w*|refund\w*|tax(es)?|vat)\b/i;
 // Words that put a price on the table without naming the format.
-const PRICE_CUE = /\b(can\s+do|could\s+do|would\s+do|i['’]?d\s+do|we['’]?d\s+do|do\s+it\s+for|for\s+you|discount(ed)?|lowest|best\s+(i|we)\s+can|meet\s+(you\s+)?(in\s+the\s+middle|half-?way)|come\s+down|go\s+down|drop\s+(it\s+)?to|final|how\s+about|what\s+about|settle\s+(at|on|for)|my\s+(rate|price|fee)|offer|pay|budget|go\s+(up\s+)?to|stretch|propose)\b/i;
+const PRICE_CUE = /\b(can\s+do|could\s+do|would\s+do|i['’]?d\s+do|we['’]?d\s+do|do\s+it\s+for|for\s+you|discount(ed)?|lowest|best\s+(i|we)\s+can|meet\s+(you\s+)?(in\s+the\s+middle|half-?way)|come\s+down|go\s+down|drop\s+(it\s+)?to|final|how\s+about|what\s+about|settle\s+(at|on|for)|my\s+(rate|price|fee)|offer|pay|budget|go\s+(up\s+)?to|stretch|propose|offer(ing|ed)|go\s+for|willing\s+to|meet\s+(us|me)\s+at|finali[sz]e\s+(this|it|things)?\s*at|lock\s+(this|it)\s+in\s+at|would\s+.{0,20}work\s+for\s+you)\b/i;
 
 const oneAmount = (sentence: string) => {
   const plain = withoutDurations(withoutOld(sentence));

@@ -71,6 +71,8 @@ export interface WorkspacePreferences {
   people_finder?: { titles: string[]; seniority: "all" | "manager" | "director" | "head" };
   /** Gemini spending (Settings → AI spending): paid plan on/off and the monthly cap in USD. The server enforces it. */
   ai_spend?: { paid: boolean; monthly: number };
+  /** Settings → AI privacy: each AI provider on/off for your work (server: keyring.ts readAiPrivacy). */
+  ai_privacy?: { gemini_free: boolean; gemini_paid: boolean; groq: boolean; cloudflare: boolean; openrouter: boolean };
   /** "Keep my goal" for this week's ramp number (asked again next week or when the number changes). */
   goal_skip?: { week: string; total: number };
   /** Daily browser summary of due actions. */

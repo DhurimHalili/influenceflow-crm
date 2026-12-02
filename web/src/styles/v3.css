@@ -859,6 +859,7 @@ body:has(.kit-page) { background: #fbfaf7; }
 .rate-trail li small { font-size: 10.5px; font-weight: 650; color: var(--text-soft); white-space: nowrap; }
 .rate-trail li strong { font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .rate-trail li.rt-you > span { border-left-color: var(--accent); }
+.rate-trail li.rt-latest > span { border-left-style: dashed; background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .rate-trail li.rt-them > span { border-left-color: color-mix(in srgb, var(--warning) 70%, var(--line)); }
 .rate-trail li.rt-deal > span { border-left-color: var(--success); background: color-mix(in srgb, var(--success) 9%, var(--surface-solid)); }
 .negotiate-panel { display: grid; gap: 12px; }

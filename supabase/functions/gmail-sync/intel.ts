@@ -163,9 +163,9 @@ class Profile {
     return true;
   }
   /** A price you put on the table: kept in the history (nothing on the card changes). */
-  offered(offer: { key: RateKey; amount: number; currency: string; quote?: string }, at: string) {
+  offered(offer: { key: RateKey; amount: number; currency: string; quote?: string }, at: string, mail?: string) {
     if (offer.currency && offer.currency !== this.currency) return false;
-    const event = offerEvent(this.rates, this.meta, this.history, offer, { at, evidence: offer.quote ? `“${offer.quote}”` : "" });
+    const event = offerEvent(this.rates, this.meta, this.history, offer, { at, evidence: offer.quote ? `“${offer.quote}”` : "", mail });
     if (!event) return false;
     // Newest first — an offer read from older mail goes where it belongs in time.
     const i = this.history.findIndex((e) => e.at <= event.at);
@@ -175,10 +175,10 @@ class Profile {
     this.touched = true;
     return true;
   }
-  /** Your offers still open, and what each format's asking price is. */
-  table() {
+  /** Your offers still open (at the time of `at` when an older email is read again), and each format's asking price. */
+  table(at?: string) {
     const asking = Object.fromEntries((Object.keys(this.rates) as RateKey[]).filter((k) => Number(this.rates[k]) > 0).map((k) => [k, listPrice(this.rates, this.meta, k)])) as Partial<Record<RateKey, number>>;
-    return { offers: openOffers(this.history), asking };
+    return { offers: openOffers(this.history, at), asking };
   }
   /** Their kit's asking price for each key (latest kit sent on or before `at`, else the latest one). */
   kitAsking(at?: string) {
@@ -370,7 +370,7 @@ async function readFile(admin: Admin, p: Profile, file: FileRow, bytes: Uint8Arr
 
 // ---- links to a kit --------------------------------------------------------------
 
-type KitLink = { url: string; label: string; download: string | null };
+type KitLink = { url: string; label: string; download: string | null; folder?: string };
 const LINK_RE = /https:\/\/[^\s<>"'()\]]+/gi;
 const SOCIAL_HOST = /(^|\.)(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|twitter\.com|x\.com|twitch\.tv|kick\.com|facebook\.com|linkedin\.com|threads\.net|snapchat\.com|pinterest\.com|discord\.(gg|com)|patreon\.com|spotify\.com|apple\.com|amazon\.[a-z.]+|google\.com\/maps|calendly\.com)$/;
 const safeDecode = (v: string) => { try { return decodeURIComponent(v); } catch { return v; } };
@@ -389,6 +389,8 @@ function kitLinks(text: string, subject: string, fromDriveShare = false): KitLin
     const id = (re: RegExp) => (u.pathname.match(re) || u.search.match(/[?&]id=([\w-]{20,})/))?.[1] || "";
     if (/(^|\.)canva\.com$/.test(host) && /^\/design\//.test(u.pathname)) link = { url: `https://www.canva.com${u.pathname}`, label: "Canva media kit", download: null };
     else if (host === "drive.google.com" && context) { const f = id(/\/file\/d\/([\w-]{20,})/); if (f) link = { url: `https://drive.google.com/file/d/${f}/view`, label: "Google Drive media kit", download: `https://drive.usercontent.google.com/download?id=${f}&export=download&confirm=t` }; }
+    // A shared Drive FOLDER ("Here's the link to the demographics": Retro Renew, Dec 2026): its files are read one by one.
+    else if (host === "drive.google.com" && context && /\/folders\/[\w-]{20,}/.test(u.pathname)) { const f = u.pathname.match(/\/folders\/([\w-]{20,})/)![1]; link = { url: `https://drive.google.com/drive/folders/${f}`, label: "Google Drive folder", download: null, folder: f }; }
     else if (host === "docs.google.com" && context) {
       const kind = u.pathname.match(/^\/(presentation|document)\/d\/([\w-]{20,})/);
       if (kind) link = { url: `https://docs.google.com/${kind[1]}/d/${kind[2]}/view`, label: kind[1] === "presentation" ? "Google Slides media kit" : "Google Docs media kit", download: kind[1] === "presentation" ? `https://docs.google.com/presentation/d/${kind[2]}/export/pdf` : `https://docs.google.com/document/d/${kind[2]}/export?format=pdf` };
@@ -404,6 +406,27 @@ function kitLinks(text: string, subject: string, fromDriveShare = false): KitLin
     if (link && link.url.length <= 600) out.set(link.url, link);
   }
   return Array.from(out.values()).slice(0, 5);
+}
+
+/**
+ * The files of a publicly shared Drive folder (Google's own no-sign-in folder view): id + name, PDFs and images
+ * only, ≤ 4. Nothing for a private folder (Google shows a sign-in page) — the link is kept for you to open.
+ */
+export async function driveFolderFiles(folderId: string): Promise<{ id: string; name: string }[]> {
+  const res = await fetch(`https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}`, { redirect: "manual", signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  if (!res?.ok) return [];
+  const html = (await res.text().catch(() => "")).slice(0, 400_000);
+  return folderEntries(html);
+}
+/** Pure: the file entries of a Drive folder page (sub-folders and other kinds skipped). */
+export function folderEntries(html: string): { id: string; name: string }[] {
+  const out: { id: string; name: string }[] = [];
+  for (const m of html.matchAll(/id="entry-([\w-]{20,})"[\s\S]{0,1200}?href="https:\/\/drive\.google\.com\/file\/d\/\1[^"]*"[\s\S]{0,800}?flip-entry-title">([^<]{1,200})</g)) {
+    const name = m[2].replace(/&amp;/g, "&").replace(/&#39;/g, "'").trim();
+    if (/\.(pdf|png|jpe?g|webp)$/i.test(name) && !out.some((x) => x.id === m[1])) out.push({ id: m[1], name });
+    if (out.length >= 4) break;
+  }
+  return out;
 }
 
 /** Download a public kit from Google / Dropbox only (hosts fixed in code — no SSRF), ≤ 10 MB, real PDF/image only. */
@@ -523,7 +546,14 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
 
   // ---- links to a kit (Canva, Drive, Dropbox…) ----
   const from = message.payload?.headers?.find((h) => h.name.toLowerCase() === "from")?.value || "";
+  const found: KitLink[] = [];
   for (const link of kitLinks(text, subject, /drive-shares-(dm-)?noreply@google\.com/i.test(from))) {
+    if (!link.folder) { found.push(link); continue; }
+    const files = await driveFolderFiles(link.folder).catch(() => []);
+    for (const f of files) found.push({ url: `https://drive.google.com/file/d/${f.id}/view`, label: f.name.replace(/\.[a-z]+$/i, "").slice(0, 80) || "Google Drive file", download: `https://drive.usercontent.google.com/download?id=${f.id}&export=download&confirm=t` });
+    if (!files.length) found.push(link); // private or empty: keep the link itself
+  }
+  for (const link of found) {
     if (ctx.budget.files <= 0) break;
     const hash = await sha256(new TextEncoder().encode(link.url));
     const [{ data: byHash }, { data: byUrl }] = await Promise.all([
@@ -552,7 +582,7 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
   // Sentences that name an amount but no format, read against the negotiation
   // so far: a yes to the amount you offered, or a number between your offer
   // and their asking price (they came down).
-  const table = p.table();
+  const table = p.table(at);
   const versus = text.length > 5 ? readAgainstOffer(text, table) : { agreed: [] as PriceHit[], countered: [] as PriceHit[] };
   const join = (base: PriceHit[], extra: PriceHit[]) => [...base, ...extra.filter((x) => !base.some((b) => b.key === x.key))];
   const rules = { agreed: join(read.agreed, versus.agreed), stated: [] as PriceHit[] };
@@ -624,7 +654,7 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
   const { text } = bodyOf(ctx.message);
   const at = ctx.message.internalDate ? new Date(Number(ctx.message.internalDate)).toISOString() : new Date().toISOString();
   // Their asking prices (what they first listed) and where each price stands now (their counter).
-  const { asking, offers } = p.table();
+  const { asking, offers } = p.table(at);
   const current = Object.fromEntries((Object.keys(p.meta) as RateKey[]).filter((k) => p.meta[k]?.status === "counter" && Number(p.rates[k]) > 0).map((k) => [k, Number(p.rates[k])])) as Partial<Record<RateKey, number>>;
   // "We can offer $3,500 for our first collaboration" names no format: it is about
   // the only one they priced, else the one you offered on before.
@@ -635,7 +665,7 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
     p.agree([mine.accepted], at, `You agreed: “${mine.accepted.quote}”`, !!ctx.historical, "Agreed by email with");
     p.reach("roster", at, `you agreed ${mine.accepted.amount.toLocaleString("en-US")} by email`);
   } else if (mine.offer) {
-    p.offered(mine.offer, at);
+    p.offered(mine.offer, at, ctx.message.id);
     p.reach("negotiating", at, `you offered ${mine.offer.amount.toLocaleString("en-US")} by email`);
   }
   await p.save();

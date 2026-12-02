@@ -127,7 +127,7 @@ export function AiSpendSettings() {
       <Modal open={asking} onClose={() => setAsking(false)} title="Turn on pay as you go?" description="Google will bill your card for what your pay-as-you-go key uses. The CRM keeps it small and inside your cap.">
         <div className="aisp-ask">
           <ul className="aisp-ask-list">
-            <li><ShieldCheck size={15} aria-hidden="true" /><span><b>Your free key always goes first.</b> The paid key only answers when the free one is out for the day — and for Google's decision model, which never runs on free-tier data.</span></li>
+            <li><ShieldCheck size={15} aria-hidden="true" /><span><b>Your free key always goes first.</b> The paid key only answers when the free one is out for the day. To keep Google from training on your data, switch the free Gemini keys off in AI privacy below.</span></li>
             <li><Wallet size={15} aria-hidden="true" /><span><b>Hard stop at your monthly cap.</b> Today's share is what's left ÷ days left × 2; background work stops at half of that. Past the cap, the free AIs take over or the work waits — nothing is lost.</span></li>
             <li><Search size={15} aria-hidden="true" /><span><b>Searches stay free.</b> Google Search through Gemini stops before the free 5,000 a month.</span></li>
             <li><KeyRound size={15} aria-hidden="true" /><span><b>Also set a cap at Google</b> — AI Studio → your billing project → Spend → <b>Edit spend cap</b>. Two locks are safer than one.</span></li>
