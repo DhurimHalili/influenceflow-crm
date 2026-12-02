@@ -435,7 +435,8 @@ export function readVideo(v: VideoIn, ctx: ReadContext): Reading {
     const seededCue = SEEDED.test(cueText);
     const affCue = AFFILIATE.test(cueText) || sec === "affiliate";
     // Chapters: "1:20 Sponsor – NordVPN", "0:45 Thanks to Ridge".
-    const ch = CHAPTER.exec(line.text);
+    // Space runs squeezed first: the pattern's two \s* around an optional mark never meet a long run.
+    const ch = CHAPTER.exec(line.text.replace(/\s+/g, " "));
     if (ch && /sponsor|thanks? to|\bad\b|partner|ad read/i.test(ch[2])) {
       const nm = ch[2].replace(/\b(?:sponsor(?:ed)?(?: by)?|sponsor segment|ad read|ad|thanks? (?:you )?to|partner(?:ed)?(?: with)?|our|today'?s)\b/gi, " ").replace(/[()[\]:–—-]/g, " ");
       const r = resolveKnown(nm, "");

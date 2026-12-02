@@ -436,7 +436,9 @@ export async function sendOne(admin: Admin, kit: Kit, q: QueueRow, rows: Row[], 
     const auto = (m: Msg) => { const a = headerOf(m, "Auto-Submitted").toLowerCase(); return (!!a && a !== "no") || !!headerOf(m, "X-Autoreply") || !!headerOf(m, "X-Autorespond"); };
     if (real.some((m) => !isMine(m, own) && !auto(m))) return { status: "cancelled", reason: "replied" };
     const { latest } = pickTarget(real, now);
-    if (!latest || !isMine(latest, own)) return { status: "cancelled", reason: "gone" };
+    // The email we follow up must be one this mailbox really sent (Gmail's SENT label). A message that only
+    // CLAIMS to be from you in its From line never picks who gets your follow-up or what it quotes.
+    if (!latest || !isMine(latest, own) || !(latest.labelIds || []).includes("SENT")) return { status: "cancelled", reason: "gone" };
     // A newer email of yours than the one planned on = you followed up yourself (Gmail shows it before the sync does).
     const ours = await ourSends(admin, w.userId, q);
     const lastKnown = [...w.events, ...(w.brandWorld?.events || [])].filter((e) => e.thread_id === q.thread_id && e.direction === "out" && !e.scheduled).map((e) => e.gmail_id);

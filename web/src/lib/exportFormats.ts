@@ -32,18 +32,26 @@ export async function buildFile(format: ExportFormat, rows: Row[], keys: string[
   return { blob: new Blob([csv || CSV_BOM], { type: "text/csv;charset=utf-8" }), ext: "csv" };
 }
 
+/** A cell a spreadsheet must read as text, never a formula: "=…", "+…", "-…", "@…" get a leading ' (as in the CSV
+ * export). Record text can come from outside (a channel title, a sender's name), so a pasted cell never runs. */
+export const plainCell = (value: Cell) => {
+  const text = String(value ?? "");
+  return /^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text) ? `'${text}` : text;
+};
+
 const escHtml = (value: Cell) =>
   String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\n/g, "<br>");
 
-export const htmlTable = (rows: Row[], keys: string[], headers: Record<string, string>) =>
-  `<table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:11px"><thead><tr>${keys.map((key) => `<th style="background:#2e2a38;color:#fff;text-align:left">${escHtml(headers[key] ?? key)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${keys.map((key) => `<td>${escHtml(row[key])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+/** `sheets`: the table goes to the clipboard, where Sheets / Excel read it as cells — so cells are kept plain (plainCell). */
+export const htmlTable = (rows: Row[], keys: string[], headers: Record<string, string>, sheets = false) =>
+  `<table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:11px"><thead><tr>${keys.map((key) => `<th style="background:#2e2a38;color:#fff;text-align:left">${escHtml(headers[key] ?? key)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${keys.map((key) => `<td>${escHtml(sheets ? plainCell(row[key]) : row[key])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
-const tsvCell = (value: Cell) => String(value ?? "").replace(/[\t\r\n]+/g, " ");
+const tsvCell = (value: Cell) => plainCell(String(value ?? "").replace(/[\t\r\n]+/g, " "));
 
 /** Copies a real table: pastes as cells in Sheets/Excel and as a table in Docs, Word, Notion. */
 export async function copyTable(rows: Row[], keys: string[], headers: Record<string, string>) {
   const tsv = [keys.map((key) => tsvCell(headers[key] ?? key)).join("\t"), ...rows.map((row) => keys.map((key) => tsvCell(row[key])).join("\t"))].join("\n");
-  const html = htmlTable(rows, keys, headers);
+  const html = htmlTable(rows, keys, headers, true);
   if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
     await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([tsv], { type: "text/plain" }) })]);
     return;

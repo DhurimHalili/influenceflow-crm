@@ -105,7 +105,9 @@ export const ownText = (body: string) => {
     if (/^\s*On .{5,160} wrote:\s*$/.test(line) || /^\s*-{2,}\s*(original message|forwarded message)/i.test(line) || /^\s*(From|Von|De):\s.+@/.test(line) || /^_{8,}/.test(line)) break;
     out.push(line);
   }
-  return out.join("\n").slice(0, 8000);
+  // Runs of spaces become one space and blank-line runs at most one blank line: the price patterns below
+  // never meet a long whitespace run (a sender could otherwise make them backtrack for minutes).
+  return out.join("\n").replace(/[^\S\n]+/g, " ").replace(/ ?\n[ \n]*/g, (m) => (m.split("\n").length > 2 ? "\n\n" : "\n")).slice(0, 8000);
 };
 
 /**

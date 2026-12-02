@@ -2,6 +2,8 @@
 // Gmail's own Reply button makes one — same thread, Re: subject, In-Reply-To /
 // References, the right recipient, your signature and the quoted message.
 // Pure: no network, no Deno. gmail-sync does the reading and writing.
+import { addressList } from "./addresses.ts";
+import { dropBlocks, dropComments } from "./htmlText.ts";
 
 export type Part = { mimeType?: string; body?: { data?: string; size?: number }; parts?: Part[]; headers?: { name: string; value: string }[] };
 export type Msg = { id: string; threadId?: string; labelIds?: string[]; internalDate?: string; payload?: Part };
@@ -9,15 +11,8 @@ export type SendAs = { sendAsEmail?: string; displayName?: string; signature?: s
 
 export const headerOf = (m: Msg, name: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";
 
-/** Addresses in a header, lowercased ("Sam <SAM@x.com>, b@y.com" → [sam@x.com, b@y.com]). */
-export function addressList(value: string): string[] {
-  const out: string[] = [];
-  for (const m of value.matchAll(/[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)) {
-    const e = m[0].toLowerCase();
-    if (!out.includes(e)) out.push(e);
-  }
-  return out;
-}
+/** Addresses in a header, lowercased ("Sam <SAM@x.com>, b@y.com" → [sam@x.com, b@y.com]); never a display name. */
+export { addressList };
 
 const AUTO = (m: Msg) => {
   const auto = headerOf(m, "Auto-Submitted").toLowerCase();
@@ -110,11 +105,11 @@ export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, 
 
 /** An email's HTML made safe to sit inside a quote: no document shell, scripts, styles or event handlers. */
 export function quotable(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<!doctype[^>]*>/gi, "")
-    .replace(/<(head|script|style|title|iframe|object|embed)\b[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<\/?(html|body|meta|link|base)\b[^>]*>/gi, "")
+  // Comments and whole blocks go in one linear pass (htmlText.ts): a sender's unclosed "<script" or "<!--"
+  // can't make the server rescan the email from every tag.
+  return dropBlocks(dropComments(html), ["head", "script", "style", "title", "iframe", "object", "embed"])
+    .replace(/<!doctype[^>]{0,2000}>/gi, "")
+    .replace(/<\/?(html|body|meta|link|base)\b[^>]{0,4000}>/gi, "")
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, "$1=$2#$2")
     .trim();
@@ -198,9 +193,9 @@ export function sentText(text: string, signature: string, quoted: { attr: string
 /** Text out of an email's HTML (for quoting and for reading what you wrote). */
 export function htmlToText(html: string): string {
   return quotable(html)
-    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<br\s{0,20}\/?>/gi, "\n")
     .replace(/<\/(div|p|li|tr|h[1-6]|blockquote)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+    .replace(/<[^<>]{1,4000}>/g, "")
     .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'")
     .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }

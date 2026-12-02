@@ -23,6 +23,7 @@
 // The server can ask Claude for a second opinion on what passes (see ai.ts);
 // a lead is only kept when both agree. Nothing enters the CRM until you add it.
 // Pure TypeScript (no Deno APIs) so it is unit-testable anywhere.
+import { addressList, addressesInText } from "./addresses.ts";
 
 export type LeadCategory = "creator_management" | "brand_needs_creators" | "agency_partnership";
 
@@ -52,7 +53,6 @@ export type Lead = {
 
 export const LEAD_THRESHOLD = 6;
 
-const EMAIL_RE = /[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 export const FREE_MAIL = new Set([
   "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "yahoo.fr", "ymail.com", "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com", "msn.com",
   "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "yandex.com",
@@ -106,7 +106,8 @@ export const decodeEntities = (text: string) =>
     return ENTITIES[code.toLowerCase()] ?? m;
   });
 
-export const addressesIn = (value: string | undefined) => Array.from(new Set((value || "").match(EMAIL_RE)?.map((e) => e.toLowerCase()) || []));
+/** Addresses written in free text (a body). Headers go through addressList: a display name is never an address. */
+export const addressesIn = (value: string | undefined) => addressesInText(value);
 export const domainOf = (email: string) => email.split("@")[1] || "";
 export const displayName = (header: string) => {
   const m = header.match(/^\s*"?([^"<]+?)"?\s*</);
@@ -141,7 +142,7 @@ export function precheck(input: ScanInput): Precheck {
   // Spam is read too: a real enquiry often lands there. The rules below are
   // just as strict for it (warm-up, pitches, bulk mail are still dropped).
   if (labels.some((l) => ["TRASH", "DRAFT", "SENT", "CHAT"].includes(l))) return { ok: false };
-  const sender = addressesIn(input.from)[0] || "";
+  const sender = addressList(input.from)[0] || "";
   if (!sender || own.has(sender)) return { ok: false };
   const subject = input.subject || "";
   const senderDomain = domainOf(sender);
@@ -178,7 +179,7 @@ export function scanForLead(input: ScanInput): Lead | null {
   let email = pre.sender;
   let name = displayName(input.from);
   if (pre.viaForm) {
-    const candidate = [...addressesIn(input.replyTo), ...addressesIn(words)].find((e) => !own.has(e) && e !== pre.sender && !ROBOT.test(e.split("@")[0]));
+    const candidate = [...addressList(input.replyTo), ...addressesIn(words)].find((e) => !own.has(e) && e !== pre.sender && !ROBOT.test(e.split("@")[0]));
     if (!candidate) return null;
     email = candidate;
     name = input.replyTo ? displayName(input.replyTo) : "";
