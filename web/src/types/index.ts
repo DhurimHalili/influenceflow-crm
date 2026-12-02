@@ -1,3 +1,4 @@
+import type { StoredPlan } from "../lib/reachPlan";
 import type { RateEvent, RateMetaMap } from "../lib/negotiation";
 import type { BrandTerms } from "../lib/dealTerms";
 import type { Contract } from "../lib/money";
@@ -478,6 +479,8 @@ export interface BrandContact {
   lost_reason: string;
   lost_at: string | null;
   created_at: string;
+  /** Their place in the brand's email order — Budget owner / Plan B / Leave out (lib/reachPlan.ts). null = the rules decide. */
+  plan?: StoredPlan | null;
 }
 
 export interface Deliverable {

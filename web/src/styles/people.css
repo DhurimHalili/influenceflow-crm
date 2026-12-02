@@ -449,3 +449,118 @@ fieldset.rules-grid:disabled .rules-steps { opacity: .6; }
 @container (max-width: 420px) { .bpp-missing-list { grid-column: 1 / -1; } }
 @media (prefers-reduced-motion: no-preference) { .bpp-missing-ico svg { animation: bpp-nudge 2.4s ease-out 1; } }
 @keyframes bpp-nudge { 0%, 70%, 100% { transform: none; } 78% { transform: rotate(-8deg); } 86% { transform: rotate(8deg); } 94% { transform: rotate(-4deg); } }
+
+/* ---- Email order at a brand (components/ReachPlan.tsx, lib/reachPlan.ts) — owner, Dec 2 2026 ---------------- */
+.rp-bar, .rp-tier, .bpl { --lead: color-mix(in srgb, var(--warning) 78%, var(--text)); --lead-bg: color-mix(in srgb, var(--warning) 14%, var(--surface-solid)); --back: var(--accent); --back-bg: color-mix(in srgb, var(--accent) 11%, var(--surface-solid)); }
+.rp-bar { container-type: inline-size; display: grid; gap: 10px; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(115deg, var(--lead-bg), var(--surface-solid) 46%, var(--back-bg)); }
+.rp-bar-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rp-bar-title { display: grid; gap: 1px; min-width: 0; }
+.rp-bar-kicker { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.rp-bar-title strong { font-size: 15px; color: var(--text); }
+.rp-rank { background: var(--surface-solid); }
+.rp-rank:disabled { opacity: .7; cursor: progress; }
+.rp-rank .spin { animation: rp-spin 1s linear infinite; }
+@keyframes rp-spin { to { transform: rotate(360deg); } }
+.rp-ladder { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rp-step button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 12px 4px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-solid); color: var(--text); font: inherit; cursor: pointer; text-align: left; transition: border-color .15s ease-out, box-shadow .15s ease-out; }
+.rp-step button:hover { border-color: var(--line-strong); box-shadow: var(--shadow-sm); }
+.rp-step button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-step span { display: grid; line-height: 1.15; min-width: 0; }
+.rp-step strong { font-size: 13px; }
+.rp-step small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.rp-num { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 999px; font-size: 12.5px; font-weight: 800; }
+.rp-step.lead .rp-num { background: var(--lead-bg); color: var(--lead); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--warning) 55%, transparent); }
+.rp-step.lead button { border-color: color-mix(in srgb, var(--warning) 38%, var(--line)); }
+.rp-step.backup .rp-num { background: var(--surface-alt); color: var(--muted); }
+.rp-step.backup.ready .rp-num { background: var(--back-bg); color: var(--back); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent); }
+.rp-step.backup:not(.ready) button { border-style: dashed; }
+.rp-step.ph-answered .rp-num { background: color-mix(in srgb, var(--success) 16%, var(--surface-solid)); color: color-mix(in srgb, var(--success) 75%, var(--text)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--success) 50%, transparent); }
+.rp-step.ph-no small, .rp-step.ph-quiet small { color: color-mix(in srgb, var(--danger) 60%, var(--text-soft)); }
+.rp-then { font-size: 11.5px; font-weight: 700; color: var(--muted); padding: 0 2px; }
+.rp-empty { font-size: 13px; color: var(--text-soft); }
+.rp-move { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13.5px; font-weight: 650; color: var(--text); line-height: 1.4; }
+.rp-move i { flex: none; width: 9px; height: 9px; margin-top: 5px; border-radius: 999px; background: var(--muted); }
+.rp-move.tone-go i { background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+.rp-move.tone-wait i { background: var(--warning); }
+.rp-move.tone-done i { background: var(--success); }
+.rp-meta { font-size: 11.5px; color: var(--muted); }
+.rp-twice { display: flex; align-items: flex-start; gap: 10px; padding: 11px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line)); background: color-mix(in srgb, var(--warning) 9%, var(--surface-solid)); color: color-mix(in srgb, var(--warning) 75%, var(--text)); }
+.rp-twice > svg { flex: none; margin-top: 2px; }
+.rp-twice span { display: grid; gap: 2px; min-width: 0; }
+.rp-twice strong { font-size: 13.5px; color: var(--text); }
+.rp-twice small { font-size: 12.5px; color: var(--text-soft); }
+
+.rp-tier { display: grid; gap: 10px; padding: 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--bg-soft); }
+.rp-tier.tier-lead { border-color: color-mix(in srgb, var(--warning) 32%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 7%, var(--bg-soft)), var(--bg-soft) 140px); }
+.rp-tier.tier-skip { border-style: dashed; }
+.rp-tier.closed { padding-block: 6px; }
+.rp-tier-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 2px 2px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.rp-tier-head { cursor: pointer; border-radius: 10px; }
+button.rp-tier-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-tier-ico { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 10px; }
+.rp-tier-ico.role-lead { background: var(--lead-bg); color: var(--lead); }
+.rp-tier-ico.role-backup { background: var(--back-bg); color: var(--back); }
+.rp-tier-ico.role-skip { background: var(--surface-alt); color: var(--muted); }
+.rp-tier-txt { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.rp-tier-txt b { font-size: 14px; color: var(--text); }
+.rp-tier-txt b em { font-style: normal; font-size: 12px; font-weight: 800; margin-left: 4px; padding: 0 7px; border-radius: 999px; background: var(--surface-solid); border: 1px solid var(--line); color: var(--text-soft); }
+.rp-tier-txt small { font-size: 12px; color: var(--muted); }
+.rp-tier-caret { flex: none; color: var(--muted); transition: transform .15s ease-out; }
+.rp-tier-caret.flip { transform: rotate(180deg); }
+.rp-tier-empty { margin: 0; padding: 14px; border: 1.5px dashed var(--line-strong); border-radius: 14px; font-size: 12.5px; color: var(--muted); text-align: center; }
+
+.bpl-head.planned { grid-template-columns: auto minmax(0, 1fr) auto; }
+.bpl-face { position: relative; flex: none; }
+.bpl-rank { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; min-width: 19px; height: 19px; padding: 0 4px; border-radius: 999px; font-size: 10.5px; font-weight: 800; box-shadow: 0 0 0 2px var(--surface-solid); }
+.bpl-rank.role-lead { background: var(--warning); color: #1b1400; }
+.bpl-rank.role-backup { background: var(--accent); color: #fff; }
+.bpl-more { display: flex; align-items: center; gap: 2px; }
+.bpl-grip { cursor: grab; color: var(--muted); }
+.bpl-grip:active { cursor: grabbing; }
+.bpl-tag.team { color: var(--text-soft); max-width: 100%; overflow-wrap: anywhere; }
+.rp-chip-wrap { position: relative; display: inline-flex; }
+.rp-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px 1px 8px; border-radius: 999px; font: inherit; font-size: 11px; font-weight: 800; cursor: pointer; border: 1px solid var(--line); background: var(--surface-alt); color: var(--text-soft); }
+.rp-chip.role-lead { background: var(--lead-bg); color: var(--lead); border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
+.rp-chip.role-backup { background: var(--back-bg); color: var(--back); border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); }
+.rp-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-chip-by { opacity: .8; }
+.rp-menu { min-width: 260px; }
+.rp-menu .rp-opt { align-items: flex-start; }
+.rp-opt > svg:first-child { margin-top: 2px; flex: none; }
+.rp-opt > svg:last-child:not(:first-child) { margin-left: auto; margin-top: 2px; flex: none; color: var(--accent); }
+.rp-opt span { display: grid; gap: 1px; min-width: 0; }
+.rp-opt b { font-size: 13px; }
+.rp-opt small { font-size: 11.5px; color: var(--muted); font-weight: 500; white-space: normal; }
+.rp-opt.role-lead > svg:first-child { color: var(--lead); }
+.rp-opt.role-backup > svg:first-child { color: var(--back); }
+.rp-opt.reset { border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; margin-top: 4px; padding-top: 10px; }
+
+.bpl-why { display: flex; align-items: flex-start; gap: 7px; margin: -2px 0 0; font-size: 12.5px; color: var(--text-soft); line-height: 1.4; }
+.bpl-why > svg, .bpl-why > i { flex: none; margin-top: 2px; color: var(--muted); }
+.bpl-why > i { width: 6px; height: 6px; margin: 6px 3px 0; border-radius: 999px; background: var(--line-strong); }
+.bpl-why.role-lead > svg { color: var(--lead); }
+.bpl-why.role-backup > svg { color: var(--back); }
+.bpl-gate { margin: 0; padding: 7px 10px; border-radius: 10px; font-size: 12.5px; font-weight: 650; line-height: 1.35; }
+.bpl-gate.tone-go { background: var(--back-bg); color: var(--text); box-shadow: inset 3px 0 0 var(--back); }
+.bpl-gate.tone-wait { background: var(--surface-alt); color: var(--text-soft); box-shadow: inset 3px 0 0 var(--line-strong); }
+.bpl-gate.tone-hold { background: color-mix(in srgb, var(--success) 10%, var(--surface-solid)); color: var(--text); box-shadow: inset 3px 0 0 var(--success); }
+.bpl.role-skip { background: color-mix(in srgb, var(--surface-solid) 70%, var(--bg-soft)); }
+.bpl.role-skip .bpl-who strong { color: var(--text-soft); }
+.bpl.dragging { opacity: .45; }
+.bpl.drop-here { outline: 2px dashed var(--accent); outline-offset: 3px; }
+.bpl.flash { animation: rp-flash .9s ease-out; }
+@keyframes rp-flash { 0%, 40% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent); } 100% { box-shadow: none; } }
+/* Long names and custom titles ("Director of Digital Marketing (Social, Creator & Community), Logitech G | …") are
+   the whole point here: names wrap, titles get three lines (the full title is on hover / in Edit). */
+.bpl-who strong { white-space: normal; overflow-wrap: anywhere; }
+.bpl-who > small { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .rp-tier { padding: 8px; border-radius: 14px; }
+  .rp-bar { padding: 12px; }
+  .rp-step small { white-space: normal; }
+}
+/* Drag needs a mouse; on touch the card's More menu has Move up / Move down. */
+@media (pointer: coarse) { .bpl-grip { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .rp-step button, .rp-tier-caret, .bpl.flash, .rp-rank .spin { transition: none; animation: none; }
+}

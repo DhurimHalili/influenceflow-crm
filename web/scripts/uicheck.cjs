@@ -57,6 +57,19 @@ const people = [];
 if (process.env.FIX) {
   brands.push(brand('b11', 'Logitech', 'logitech.com', { pipeline_status: 'contacted' }), brand('b12', 'Logitech G', 'logitechg.com/en-us', { pipeline_status: 'new', date_contacted: null }), brand('b13', 'LG', 'lg.com'), brand('b14', 'LG Display', 'lgdisplay.com'));
   contacts[0].country = 'Germany'; contacts[1].country = 'Bosnia and Herzegovina';
+  // The owner's Logitech list (Dec 2 2026): the email order puts Mary + Amanda first.
+  const lg = [
+    ['l1', 'Emma', 'Christon', 'Global Digital Marketing Lead | Global | Global digital lead with broad consumer campaign scope', 'United States'],
+    ['l2', 'Mary', 'Peppi', 'Global Head of Community & Influencers at Logitech', 'Switzerland'],
+    ['l3', 'Magdalena', 'Kubacka', 'Global Head of Social & Digital Marketing', 'Switzerland'],
+    ['l4', 'Lucie', 'Torrigiani', 'Digital Marketing | Brand | Social Media, @Logitech | Cannes Lions Academy Alumni 2023', 'Switzerland'],
+    ['l5', 'Benjamin', 'Yu', 'Head of Strategic Brand Marketing / Management, Logitech G | Global | Senior global brand head for Logitech G', 'United States'],
+    ['l6', 'Erin', 'Chin', 'Global Head of Brand Marketing, Logitech G | Global | Heads global brand marketing and major campaigns for Logitech G', 'United States'],
+    ['l7', 'Gabriel', 'Costa', 'Head of Marketing  |  VP of Marketing  |  CMO', 'United States'],
+    ['l8', 'Amanda', 'Sanyal-Venkataraman', 'Director of Digital Marketing (Social, Creator & Community), Logitech G | Global | Top digital and creator decision-maker for Logitech G', 'United States'],
+  ];
+  for (const [id, f, l, t, c] of lg) contacts.push(contact(id, 'b11', f, l, t, `${f.toLowerCase()}@logitech.com`, { country: c, pipeline_status: ['l1', 'l2', 'l3'].includes(id) ? 'contacted' : 'new', date_contacted: ['l1', 'l2', 'l3'].includes(id) ? iso(now - day).slice(0, 10) : null }));
+  events.push(ev('out', 2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 0.2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 1, 'b11', 'emma@logitech.com', 'le'), ev('out', 1, 'b11', 'magdalena@logitech.com', 'lk'));
   profile.preferences.followup_templates = { 1: [{ id: 'tpl-001', name: '1st · A', text: 'Just checking this reached you, {first_name}.' }], 2: [], 3: [], 4: [] };
   profile.preferences.ai_spend = { paid: !process.env.FREEPLAN, monthly: 10 };
   profile.preferences.autopilot = { brands: true, brand_hours: { from: '08:00', to: '17:00', workdays: true } };
@@ -153,6 +166,7 @@ const tables = { inbound_leads: inbound, creator_brands: creatorBrands, creator_
         if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }], maxMailboxes: 5, ai: true });
         if (process.env.FIX && p.endsWith('/brand-match')) {
           if (body.action === 'ai_spend') return json(spendReport);
+          if (body.action === 'people_plan') return json({ ok: true, ai: true, at: iso(now), plans: [['l2', 'lead', 'Owns community & influencer budget for main Logitech', '', 0], ['l8', 'lead', 'Runs Logitech G social, creator & community team', 'Logitech G', 1], ['l3', 'backup', 'Global social head — can forward to Mary', '', 0], ['l6', 'backup', 'Above Amanda at Logitech G', 'Logitech G', 1], ['l7', 'backup', 'Mobile & audio marketing — only for mobile creators', '', 2], ['l1', 'skip', 'Broad digital lead, not a creator buyer', '', 0], ['l4', 'skip', 'Runs owned social; works beside Mary', '', 1], ['l5', 'skip', 'Brand strategy for Logitech G', 'Logitech G', 2]].map(([id, role, why, team, order]) => ({ id, role, why, team, order, ai: true })) });
           if (body.action === 'scan_creator') return json({ ok: true, videos: 24, newVideos: 0, links: 2, status: 'ok' });
           if (body.action === 'status') return json({ ok: true, videos: 5120, paidVideos: 910, transcripts: 3010, noCaptions: 80, transcriptWaiting: 2814, listened: 266, listenQueue: 114, tx: { services: ['ytai', 'transcriptapi'], left: 6, out: process.env.TXOUT ? [{ name: 'transcriptapi', why: 'credits', until: iso(now + 6 * day) }] : [] }, creators: 3, read: 3, brands: brands.length, researched: 2, youtube: true, clef: { configured: true, left: 5000, cap: 8000, pausedUntil: null }, listen: { configured: true, secondsLeft: 3000 }, hunter: { configured: !process.env.NOKEYS, left: 40 }, clay: { configured: false, left: 0 }, apollo: { configured: false, used: 0, paused: false }, web: { brave: false, gemini: !process.env.NOKEYS } });
           if (body.action === 'keys_status') return json({ ok: true, owner: true, keys: ['youtube', 'gemini', 'gemini_paid', 'groq', 'cloudflare', 'openrouter', 'apollo', 'hunter', 'clay', 'brave'].map((service) => ({ service, max: service === 'youtube' ? 3 : 1, keys: service === 'hunter' ? [{ slot: 0, hint: 'a1b2', label: 'Free plan', status: 'ok', checked_at: iso(now - day), saved_at: iso(now - 9 * day) }] : [], workspace: service === 'gemini' || service === 'youtube', left: service === 'hunter' ? 38 : null, paused_until: null })) });
@@ -186,6 +200,10 @@ const tables = { inbound_leads: inbound, creator_brands: creatorBrands, creator_
             const A = textual[a], B = textual[b]; if (A.contains(B) || B.contains(A)) continue;
             // A drawn meter (role="img": a ring with its number in the middle) is one picture on purpose.
             { const ra = A.closest('[role="img"]'); if (ra && ra === B.closest('[role="img"]')) continue; } if (A.closest('.bpp-stack, .avatar-btn-badge') && B.closest('.bpp-stack, .avatar-btn-badge, .avatar')) continue; if (B.closest('.avatar-btn-badge') || A.closest('.avatar-btn-badge')) continue; { const pa = A.closest('.pk-chosen-av'); if (pa && pa === B.closest('.pk-chosen-av')) continue; }
+            // An open popup menu floats over the page on purpose: only what's INSIDE one menu is checked against itself.
+            { const ma = A.closest('[role="menu"]'), mb = B.closest('[role="menu"]'); if ((ma || mb) && ma !== mb) continue; }
+            // A brand person's place in the email order sits on their avatar's corner on purpose (like the avatar badge).
+            { const fa = A.closest('.bpl-face'); if (fa && fa === B.closest('.bpl-face') && (A.closest('.bpl-rank') || B.closest('.bpl-rank'))) continue; }
             // A chart's own svg spans its legend on purpose (Recharts reserves the space); its labels are checked apart below.
             { const wa = A.closest('.recharts-wrapper'); if (wa && wa === B.closest('.recharts-wrapper')) continue; }
             // Each line box on its own: a phrase that wraps is two boxes, not one box spanning both lines.

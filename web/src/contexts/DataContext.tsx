@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { blankWorkspace } from "../lib/seed";
 import { ghostOf } from "../lib/ghosts";
+import { readPlan, type StoredPlan } from "../lib/reachPlan";
 import { EMPTY_RATES, normalizePreferences, normalizeRates } from "../lib/prefs";
 import { cleanWebsite, normalize, OUTREACH_STAGES, setActiveCurrency, overallStars, RATING_DIMS, ratedCount, sanitize, today, uid } from "../lib/utils";
 import { hasSupabase, supabase } from "../lib/supabase";
@@ -65,6 +66,8 @@ type DataContextValue = WorkspaceData & {
   addContact: (value: NewContact) => BrandContact;
   updateContact: (id: string, value: Partial<BrandContact>) => void;
   deleteContact: (id: string) => void;
+  /** A brand's email order (Budget owner / Plan B / Leave out): many people at once, one activity line (or none). */
+  setPlans: (brandId: string, plans: { id: string; plan: StoredPlan | null }[], activity?: string) => void;
   addCampaign: (value: NewCampaign) => Campaign;
   updateCampaign: (id: string, value: Partial<Campaign>) => void;
   addMeeting: (value: NewMeeting) => Meeting;
@@ -1002,6 +1005,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
     });
     if (toDenied && lostStamp && contact) queueLoss({ kind: "contact", id, name: label });
   };
+  const setPlans = (brandId: string, plans: { id: string; plan: StoredPlan | null }[], activity?: string) => {
+    const next = new Map(plans.map((p) => [p.id, p.plan ? readPlan(p.plan) : null]));
+    if (!next.size) return;
+    setData((current) => {
+      const contacts = current.contacts.map((c) => (c.brand_id === brandId && next.has(c.id) ? { ...c, plan: next.get(c.id) ?? null } : c));
+      return activity ? addActivity({ ...current, contacts }, activity, "brand", brandId) : { ...current, contacts };
+    });
+  };
   const deleteContact = (id: string) => {
     markDeleted("contacts", [id]);
     return setData((current) => {
@@ -1405,6 +1416,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       addContact,
       updateContact,
       deleteContact,
+      setPlans,
       addCampaign,
       updateCampaign,
       addMeeting,
