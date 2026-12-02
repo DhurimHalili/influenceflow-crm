@@ -1628,8 +1628,8 @@ async function planBrand(admin: SupabaseClient, userId: string, brandId: string,
   const { data: b } = await admin.from("brands").select("id, name, domain, company_check").eq("id", brandId).eq("user_id", userId).maybeSingle();
   if (!b) return null;
   const company = String(b.name || "").trim();
-  const { data: cs } = await admin.from("brand_contacts").select("id, first_name, last_name, title, country, pipeline_status").eq("user_id", userId).eq("brand_id", brandId).is("archived_at", null).limit(60);
-  const contacts = ((cs || []) as { id: string; first_name: string; last_name: string; title: string; country: string; pipeline_status: string }[]).map((c) => ({ ...c, title: String(c.title || "") }));
+  const { data: cs } = await admin.from("brand_contacts").select("id, first_name, last_name, title, country, scope, pipeline_status").eq("user_id", userId).eq("brand_id", brandId).is("archived_at", null).limit(60);
+  const contacts = ((cs || []) as { id: string; first_name: string; last_name: string; title: string; country: string; scope?: string; pipeline_status: string }[]).map((c) => ({ ...c, title: String(c.title || ""), scope: String(c.scope || "") }));
   if (!contacts.length) return { plans: [], ai: false };
   const [{ data: ir }, { data: found }] = await Promise.all([
     admin.from("brand_intel").select("company:intel->company").eq("brand_id", brandId).eq("user_id", userId).maybeSingle(),
@@ -1639,12 +1639,12 @@ async function planBrand(admin: SupabaseClient, userId: string, brandId: string,
   const mine = ((b.company_check as { mine?: { employees?: number } } | null)?.mine || {});
   const employees = Number(mine.employees) || Number(co.employees) || null;
   const seen = new Map(((found || []) as { contact_id: string; location: string; evidence: string }[]).map((r) => [r.contact_id, r]));
-  const people = contacts.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, status: c.pipeline_status }));
+  const people = contacts.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, status: c.pipeline_status, scope: c.scope }));
   const rules = planPeople(people, company, { employees });
   const byId = new Map(rules.map((r) => [r.id, r]));
   const read = await planReach({
     company, domain: String(b.domain || ""), employees, country: typeof co.country === "string" ? co.country : "",
-    people: contacts.map((c, i) => ({ i, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, location: seen.get(c.id)?.location || c.country || "", evidence: seen.get(c.id)?.evidence || "", rule: fixed.has(c.id) ? `${fixed.get(c.id)} — fixed by the agency, keep it` : byId.get(c.id)?.role || "", team: byId.get(c.id)?.team || "" })),
+    people: contacts.map((c, i) => ({ i, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, covers: c.scope, location: seen.get(c.id)?.location || c.country || "", evidence: seen.get(c.id)?.evidence || "", rule: fixed.has(c.id) ? `${fixed.get(c.id)} — fixed by the agency, keep it` : byId.get(c.id)?.role || "", team: byId.get(c.id)?.team || "" })),
   }).catch(() => null);
   const ai = new Map((read || []).map((r) => [r.i, r]));
   let plans: PlanAnswer[] = contacts.map((c, i) => {

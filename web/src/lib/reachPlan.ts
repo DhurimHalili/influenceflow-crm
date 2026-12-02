@@ -78,7 +78,7 @@ export function teamOf(title: string, company: string): string {
 }
 
 // ---- the plan ----------------------------------------------------------------------------------------------
-export type PlanIn = { id: string; name: string; title: string; status?: string };
+export type PlanIn = { id: string; name: string; title: string; status?: string; scope?: string };
 export type PlanOut = { id: string; role: Role; why: string; team: string; score: number; power: Power; focus: number; level: number };
 const POWER_W: Record<Power, number> = { budget: 40, decides: 30, hands_on: 14, routes: 4, other: 0 };
 const first = (name: string) => String(name || "").trim().split(/\s+/)[0] || "them";
@@ -103,7 +103,8 @@ export function planPeople(people: PlanIn[], company: string, opts: { employees?
     const level = seniorityOf(p.title);
     const exec = isExec(p.title);
     const strat = isStrategy(p.title) && focus < 2;
-    const region = regionOf(p.title);
+    // Regional = the title names a region, or what they cover is a region (not "Global …").
+    const region = regionOf(p.title) || (p.scope && !/^(global|worldwide|international|ww)\b/i.test(p.scope.trim()) ? p.scope.trim() : "");
     const score = POWER_W[pw.power] + focus * 10 + level * 2 - (strat ? 14 : 0) - (region ? 6 : 0) + (exec ? (size === "small" ? 30 : size === "big" ? -10 : 0) : 0) - (p.status === "denied" ? 20 : 0);
     return { p, pw, focus, level, exec, strat, region, score, team: teamOf(p.title, company) };
   });
