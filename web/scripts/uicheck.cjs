@@ -81,6 +81,9 @@ if (process.env.FIX) {
     events.push({ ...ev('out', 12, c, `${c}@mail.com`, th), entity_type: 'creator', subject: 'Brand deals for you?' });
     events.push({ ...ev('out', 7, c, `${c}@mail.com`, th), entity_type: 'creator', subject: 'Re: Brand deals for you?', snippet: 'Just checking this reached you.' });
   }
+  // Said no 40 days ago: c5 has a fresh email scheduled (shows "Scheduled", not "Try again"), c6 is the plain try-again.
+  creators.push(cr('c5', 'The PC Rehab', 'denied', { lost_at: iso(now - 40 * day), lost_reason: 'Said no by email' }), cr('c6', 'Retro Renew', 'denied', { lost_at: iso(now - 40 * day), lost_reason: 'Said no by email' }));
+  events.push({ ...ev('out', -1, 'c5', 'c5@mail.com', 'th-c5-new'), entity_type: 'creator', subject: 'A new idea for your channel', scheduled: true });
   const bp = (id, first, last, title, extra = {}) => ({ id, brand_id: 'b1', source: 'web', ext_id: id, first_name: first, middle_name: '', last_name: last, last_hint: '', title, seniority: 0, has_email: false, email: '', email_status: '', linkedin_url: `https://www.linkedin.com/in/${first.toLowerCase()}-${last.toLowerCase()}`, location: '', power: '', power_why: '', found_via: 'brave', evidence: '', guesses: [], contact_id: null, found_at: iso(now - day), unlocked_at: null, unlock_via: '', ...extra });
   people.push(
     bp('q1', 'Jane', 'Doe', 'Head of Influencer Marketing', { power: 'budget', power_why: 'Head of creator / partnership work — sets the budget', location: 'Lausanne, Vaud, Switzerland', seniority: 4 }),

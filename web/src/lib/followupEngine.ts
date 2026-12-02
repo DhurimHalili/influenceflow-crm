@@ -84,7 +84,8 @@ export type FollowupState = ({ thread?: ThreadInfo; who?: string }) & (
   | { kind: "reply-needed"; since: string; days: number; touches: Touch[]; last: Touch; cancel?: Touch; won?: boolean; agreed?: boolean }
   /** round = the cadence step (what sets the clock); sent = every message you sent since their last reply, on any channel (what the words say). */
   /** by = a new thread's window ends then (late after it); unit = how `overdueDays` counts. */
-  | { kind: "waiting"; round: number; sent?: number; due: string; by?: string; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit; at?: string }
+  /** afterNo = they said no (Denied) and your fresh email to them is scheduled: the try-again is done. */
+  | { kind: "waiting"; round: number; sent?: number; due: string; by?: string; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit; at?: string; afterNo?: boolean }
   | { kind: "due"; round: number; sent?: number; due: string; by?: string; overdueDays: number; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit; at?: string }
   | { kind: "exhausted"; round: number; sent?: number; last: Touch; touches: Touch[]; cancel?: Touch }
   /** Their management / an autoresponder declined by email: reach them on another channel. */
@@ -379,6 +380,11 @@ export function followupState(target: Target, followups: Followup[], events: Ema
   if (status === "denied") {
     // They said no: one reminder to try again once the reach-back time has passed.
     const since = target.record.lost_at || target.record.status_updated_at || touches[touches.length - 1]?.at || "";
+    // A fresh email to them already waits in Gmail's Scheduled folder: the try-again is done, like any
+    // scheduled follow-up. Cancel it and the reminder comes back; once it goes out, sync reopens them.
+    const sinceT = since ? new Date(since).getTime() : 0;
+    const queued = touches.find((t) => t.dir === "out" && t.scheduled && !t.crossed && new Date(t.at).getTime() > sinceT);
+    if (queued) return { kind: "waiting", round: 1, sent: 1, due: dayKey(dueDate(new Date(queued.at), 1, rules)), last: queued, touches, next: "followup", afterNo: true };
     const days = rules.reach_back_days ?? 30;
     const sinceDay = since ? new Date(since) : null;
     if (!days || !sinceDay || Number.isNaN(sinceDay.getTime())) return { kind: "idle", reason: "closed", touches };
@@ -542,6 +548,7 @@ function flagOf(state: FollowupState): Flag | null {
     case "waiting": {
       if (state.last.scheduled) {
         const when = sendsAt(state.last.at);
+        if (state.afterNo) return { tone: "sched", short: when ? `Scheduled · ${when}` : "Scheduled", long: `They said no before — your fresh email is scheduled in Gmail${when ? ` and sends ${when}` : ""}. That covers "Try again"; cancel it in Gmail and the reminder comes back.` };
         return { tone: "sched", short: when ? `Scheduled · ${when}` : "Scheduled", long: `${roundLabel(state.sent ?? state.round, state.last.channel).replace(/^your/, "Your")} is scheduled in Gmail${when ? ` — it sends ${when}` : ""}. It counts as done; cancel it in Gmail and the reminder comes back.` };
       }
       if (state.next === "new-thread") return { tone: "wait", short: `New thread ${weekday(state.due)}`, long: `That was your ${ordinal(state.round - 1)} follow-up in this thread — no more follow-ups here. If they stay quiet, start a new thread ${state.by && state.by !== state.due ? `between ${weekday(state.due)} and ${weekday(state.by)}` : weekday(state.due)}` };
