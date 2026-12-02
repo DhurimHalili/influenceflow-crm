@@ -69,6 +69,7 @@ if (process.env.FIX) {
     ['l8', 'Amanda', 'Sanyal-Venkataraman', 'Director of Digital Marketing (Social, Creator & Community), Logitech G | Global | Top digital and creator decision-maker for Logitech G', 'United States'],
   ];
   for (const [id, f, l, t, c] of lg) contacts.push(contact(id, 'b11', f, l, t, `${f.toLowerCase()}@logitech.com`, { country: c, pipeline_status: ['l1', 'l2', 'l3'].includes(id) ? 'contacted' : 'new', date_contacted: ['l1', 'l2', 'l3'].includes(id) ? iso(now - day).slice(0, 10) : null }));
+  contacts.find((c) => c.id === 'l4').plan = { role: 'backup', by: 'you', locked: true, why: '', team: '', order: 3, at: iso(now - day), title: '', ai: false };
   events.push(ev('out', 2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 0.2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 1, 'b11', 'emma@logitech.com', 'le'), ev('out', 1, 'b11', 'magdalena@logitech.com', 'lk'));
   profile.preferences.followup_templates = { 1: [{ id: 'tpl-001', name: '1st · A', text: 'Just checking this reached you, {first_name}.' }], 2: [], 3: [], 4: [] };
   profile.preferences.ai_spend = { paid: !process.env.FREEPLAN, monthly: 10 };

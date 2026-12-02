@@ -1624,7 +1624,7 @@ type PlanAnswer = { id: string; role: Role; why: string; team: string; order: nu
  * `mergePlan` keeps it honest. A team the AI left without a budget owner keeps the rules' one. Nothing is written
  * here: the app stores the answer on its contacts (so an unsaved edit never races a server write).
  */
-async function planBrand(admin: SupabaseClient, userId: string, brandId: string): Promise<{ plans: PlanAnswer[]; ai: boolean } | null> {
+async function planBrand(admin: SupabaseClient, userId: string, brandId: string, fixed: Map<string, Role> = new Map()): Promise<{ plans: PlanAnswer[]; ai: boolean } | null> {
   const { data: b } = await admin.from("brands").select("id, name, domain, company_check").eq("id", brandId).eq("user_id", userId).maybeSingle();
   if (!b) return null;
   const company = String(b.name || "").trim();
@@ -1644,7 +1644,7 @@ async function planBrand(admin: SupabaseClient, userId: string, brandId: string)
   const byId = new Map(rules.map((r) => [r.id, r]));
   const read = await planReach({
     company, domain: String(b.domain || ""), employees, country: typeof co.country === "string" ? co.country : "",
-    people: contacts.map((c, i) => ({ i, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, location: seen.get(c.id)?.location || c.country || "", evidence: seen.get(c.id)?.evidence || "", rule: byId.get(c.id)?.role || "", team: byId.get(c.id)?.team || "" })),
+    people: contacts.map((c, i) => ({ i, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, location: seen.get(c.id)?.location || c.country || "", evidence: seen.get(c.id)?.evidence || "", rule: fixed.has(c.id) ? `${fixed.get(c.id)} — fixed by the agency, keep it` : byId.get(c.id)?.role || "", team: byId.get(c.id)?.team || "" })),
   }).catch(() => null);
   const ai = new Map((read || []).map((r) => [r.i, r]));
   let plans: PlanAnswer[] = contacts.map((c, i) => {
@@ -2061,7 +2061,14 @@ Deno.serve(async (req) => {
   if (input.action === "people_plan") {
     const id = typeof input.id === "string" && UUID.test(input.id) ? input.id : "";
     if (!id) return json({ error: "Which brand? Nothing changed." }, 400);
-    const r = await planBrand(admin, userId, id);
+    // People you pinned ("Update on new searches" off): the AI plans around them; the app never changes them.
+    const fixed = new Map<string, Role>();
+    for (const f of Array.isArray(input.fixed) ? input.fixed.slice(0, 60) : []) {
+      const fid = typeof f?.id === "string" && UUID.test(f.id) ? f.id : "";
+      const role = (["lead", "backup", "skip"] as Role[]).find((x) => x === f?.role);
+      if (fid && role) fixed.set(fid, role);
+    }
+    const r = await planBrand(admin, userId, id, fixed);
     if (!r) return json({ error: "That brand isn't yours or was deleted." }, 404);
     return json({ ok: true, ...r, at: new Date().toISOString() });
   }

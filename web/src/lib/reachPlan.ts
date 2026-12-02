@@ -21,8 +21,13 @@ export const ROLE_HINT: Record<Role, string> = {
   skip: "They'd pass you on — a second email shows the brand the same pitch twice",
 };
 
-/** What's stored on a contact (`brand_contacts.plan`). `title` = the title it was decided on (a new title = decide again). */
-export type StoredPlan = { role: Role; by: "auto" | "you"; why: string; team: string; order: number | null; at: string; title: string; ai: boolean };
+/**
+ * What's stored on a contact (`brand_contacts.plan`). `title` = the title it was decided on (a new title = decide again).
+ * `locked` = "Update on new searches" switched OFF (owner, Dec 2 2026): nothing — a search, Rank again, the rules —
+ * ever changes this person's role or place; only you do. Default (false): every new search re-ranks them too.
+ * Either way a search never deletes a person.
+ */
+export type StoredPlan = { role: Role; by: "auto" | "you"; why: string; team: string; order: number | null; at: string; title: string; ai: boolean; locked: boolean };
 
 const str = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n) : "");
 /** Validate a stored plan (on load and before save). Anything odd = no plan (the rules decide). */
@@ -33,7 +38,7 @@ export function readPlan(v: unknown): StoredPlan | null {
   if (!role) return null;
   const order = typeof o.order === "number" && Number.isFinite(o.order) ? Math.max(0, Math.min(10_000, Math.round(o.order))) : null;
   const at = typeof o.at === "string" && !Number.isNaN(Date.parse(o.at)) ? new Date(o.at).toISOString() : "";
-  return { role, by: o.by === "you" ? "you" : "auto", why: str(o.why, 160), team: str(o.team, 60), order, at, title: str(o.title, 300), ai: o.ai === true };
+  return { role, by: o.by === "you" ? "you" : "auto", why: str(o.why, 160), team: str(o.team, 60), order, at, title: str(o.title, 300), ai: o.ai === true, locked: o.locked === true };
 }
 
 // ---- how close a title is to buying creator videos -----------------------------------------------------------
@@ -191,7 +196,7 @@ export function mergePlan(rule: PlanOut, title: string, company: string, ai?: Ai
 export const sameTitle = (t: string) => str(t, 300);
 
 // ---- what the app shows ----------------------------------------------------------------------------------------
-export type Arranged = { id: string; role: Role; why: string; team: string; by: "rules" | "auto" | "you"; ai: boolean; order: number; rule: PlanOut };
+export type Arranged = { id: string; role: Role; why: string; team: string; by: "rules" | "auto" | "you"; ai: boolean; order: number; rule: PlanOut; locked: boolean };
 /**
  * Everyone at the brand in email order: your own choices first, then the last ranking (if the title hasn't changed
  * since), else the rules. Inside a role: your order, else the ranking's, else the rules'.
@@ -203,14 +208,25 @@ export function arrange<T extends PlanIn & { plan?: StoredPlan | null }>(people:
   const out = people.map((p) => {
     const rule = byId.get(p.id)!;
     const s = p.plan;
-    const fresh = !!s && (s.by === "you" || s.title === sameTitle(p.title));
+    const fresh = !!s && (s.by === "you" || s.locked || s.title === sameTitle(p.title));
     const role = fresh ? s!.role : rule.role;
     const by = fresh ? s!.by : "rules" as const;
     const why = fresh ? (s!.why || (s!.by === "you" ? "Set by you" : rule.why)) : rule.why;
     const order = fresh && s!.order != null ? s!.order : 1000 + (ruleAt.get(p.id) ?? 0);
-    return { id: p.id, role, why, team: fresh && s!.team ? s!.team : rule.team, by, ai: fresh && s!.ai, order, rule };
+    return { id: p.id, role, why, team: fresh && s!.team ? s!.team : rule.team, by, ai: fresh && s!.ai, order, rule, locked: !!s?.locked };
   });
-  return out.sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.order - b.order || b.rule.score - a.rule.score);
+  // Inside each role: everyone without a stored place in the rules' order, then each stored place put back at its
+  // index ("#4 in Plan B" stays 4th, not first, when the others were never placed).
+  const result: Arranged[] = [];
+  for (const role of ROLES) {
+    const here = out.filter((a) => a.role === role);
+    const free = here.filter((a) => a.order >= 1000).sort((a, b) => a.order - b.order);
+    const placed = here.filter((a) => a.order < 1000).sort((a, b) => a.order - b.order || b.rule.score - a.rule.score);
+    const line = [...free];
+    for (const a of placed) line.splice(Math.min(a.order, line.length), 0, a);
+    result.push(...line);
+  }
+  return result;
 }
 
 /** The plan to store after a move: everyone in that role gets their place (0, 1, 2…), your role choices kept. */

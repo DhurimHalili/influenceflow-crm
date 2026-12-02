@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, GripVertical, Hand, Inbox, Layers, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, GripVertical, Hand, Inbox, Layers, Pin, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
@@ -91,7 +91,7 @@ function LogMenu({ onLog }: { onLog: (channel: string, kind: "followup" | "reply
   </div>;
 }
 
-type CardPlan = { a: Arranged; rank: number; gate?: { tone: "go" | "wait" | "hold"; text: string }; first: boolean; last: boolean; onRole: (role: Role | null) => void; onMove: (delta: number) => void; drag: { start: () => void; end: () => void; over: () => void; drop: () => void; dragging: boolean; target: boolean } };
+type CardPlan = { a: Arranged; rank: number; gate?: { tone: "go" | "wait" | "hold"; text: string }; first: boolean; last: boolean; onRole: (role: Role | null) => void; onPin: (locked: boolean) => void; onMove: (delta: number) => void; drag: { start: () => void; end: () => void; over: () => void; drop: () => void; dragging: boolean; target: boolean } };
 
 function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand: Brand; lane: Lane; lead: boolean; known: Set<string>; onEdit: (c: BrandContact) => void; onSave: (email: string) => void; plan?: CardPlan }) {
   const data = useData();
@@ -134,7 +134,7 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
         <strong title={name}>{name}</strong>
         <small title={c?.title || undefined}>{lane.kind === "person" ? c?.title || "No role yet" : lane.kind === "other" ? "Wrote with you · not saved as a person" : "Shared inbox"}</small>
         <span className="bpl-tags">
-          {plan && a && <RoleChip a={a} name={name} onSet={plan.onRole} />}
+          {plan && a && <RoleChip a={a} name={name} onSet={plan.onRole} onPin={plan.onPin} />}
           {lead && <em className="bpl-tag lead">Next up</em>}
           {a?.team && <em className="bpl-tag team" title={`Team: ${a.team}`}><Layers size={10} aria-hidden="true" /> {a.team}</em>}
           {c?.country ? <em className="bpl-tag place" title={`Based in ${placeName(c.country)}`}><MapPin size={10} aria-hidden="true" /> {placeName(c.country)}</em>
@@ -156,7 +156,7 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
         </div>}
       </div>
     </header>
-    {a && <p className={`bpl-why role-${a.role}`}>{a.by === "you" ? <Hand size={12} aria-hidden="true" /> : a.ai ? <Sparkles size={12} aria-hidden="true" /> : <i aria-hidden="true" />}<span>{a.by === "you" ? <>Set by you{a.rule.role !== a.role ? <> · the CRM says {ROLE_LABEL[a.rule.role]}</> : null}</> : a.why}</span></p>}
+    {a && <p className={`bpl-why role-${a.role}`}>{a.locked ? <Pin size={12} aria-hidden="true" /> : a.by === "you" ? <Hand size={12} aria-hidden="true" /> : a.ai ? <Sparkles size={12} aria-hidden="true" /> : <i aria-hidden="true" />}<span>{a.locked ? <>Pinned by you — new searches leave them here{a.rule.role !== a.role ? <> · the CRM would say {ROLE_LABEL[a.rule.role]}</> : null}</> : a.by === "you" ? <>Placed by you{a.rule.role !== a.role ? <> · the CRM says {ROLE_LABEL[a.rule.role]}</> : null} · a new search can move them</> : a.why}</span></p>}
     {plan?.gate && <p className={`bpl-gate tone-${plan.gate.tone}`}>{plan.gate.text}</p>}
     <div className="bpl-reach">
       {lane.email ? <button type="button" className="bpl-addr" onClick={copy} title="Copy">{lane.email}<Copy size={11} aria-hidden="true" /></button> : <span className="bpl-addr none">No email yet</span>}
@@ -230,7 +230,7 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const twice = overlap(arranged, phases, nameOf);
   // When / how the order was set: the last ranking (CRM, by the AI or the rules) and how many you placed by hand.
   const autoAt = arranged.filter((a) => a.by === "auto").map((a) => live.find((c) => c.id === a.id)?.plan?.at || "").filter(Boolean).sort().pop() || "";
-  const meta = { ai: arranged.some((a) => a.by === "auto" && a.ai), at: autoAt, mine: arranged.filter((a) => a.by === "you").length };
+  const meta = { ai: arranged.some((a) => a.by === "auto" && a.ai), at: autoAt, mine: arranged.filter((a) => a.by === "you" && !a.locked).length, pinned: arranged.filter((a) => a.locked).length };
   const { rank, busy } = useRank(brand, live);
   const [showSkip, setShowSkip] = useSessionState(`people-skip-open.${brand.id}`, false);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -259,6 +259,15 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
     data.setPlans(brand.id, [{ id, plan: null }]);
     toast(`${nameOf.get(id) || c.first_name}: the CRM decides again`, "success", { label: "Undo", run: () => data.setPlans(brand.id, before) });
   };
+  /** "Update on new searches" off = pinned (role and place kept as they are now); on = the CRM may move them again. */
+  const pin = (id: string, locked: boolean) => {
+    const me = planOf.get(id), c = live.find((x) => x.id === id);
+    if (!me || !c) return;
+    const before = [{ id, plan: c.plan ?? null }];
+    const label = nameOf.get(id) || c.first_name;
+    data.setPlans(brand.id, [{ id, plan: storedOf(me, c, { locked, by: locked ? "you" : me.by === "you" ? "you" : "auto", order: me.order >= 1000 ? arranged.filter((x) => x.role === me.role).findIndex((x) => x.id === id) : me.order }) }], locked ? `${label} pinned as ${ROLE_LABEL[me.role]} at ${brand.name} — new searches leave them` : undefined);
+    toast(locked ? `${label} pinned — new searches won't move them` : `${label} updates on new searches again`, "success", { label: "Undo", run: () => data.setPlans(brand.id, before) });
+  };
   const nudge = (id: string, delta: number) => {
     const me = planOf.get(id);
     if (!me) return;
@@ -281,7 +290,7 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
     if (!l) return null;
     return <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1 && a.role !== "skip"} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })}
       plan={{ a, rank: i + 1, gate: a.role === "backup" ? gateOf.get(a.id) : a.role === "skip" && phases.get(a.id) === "sequence" ? { tone: "wait", text: "In follow-ups now — let this run finish, then stop" } : undefined, first: i === 0, last: i === of.length - 1,
-        onRole: (r) => setRole(a.id, r), onMove: (d) => nudge(a.id, d),
+        onRole: (r) => setRole(a.id, r), onPin: (l) => pin(a.id, l), onMove: (d) => nudge(a.id, d),
         drag: { start: () => setDragId(a.id), end: () => { setDragId(null); setOverId(null); }, over: () => { if (dragId && overId !== a.id) setOverId(a.id); }, drop: () => dropOn(a.role, a.id), dragging: dragId === a.id, target: !!dragId && overId === a.id && dragId !== a.id } }} />;
   };
   const tier = (role: Role) => arranged.filter((a) => a.role === role);
