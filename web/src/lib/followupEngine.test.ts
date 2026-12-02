@@ -104,6 +104,14 @@ const record = (extra: Record<string, unknown> = {}) => ({ type: "creator" as co
   const sb = followupState(sun, [], [], bizNo, new Date("2026-10-20T10:00:00"));
   check("wait 20 business days after a no, then the day", sb.kind === "idle" ? sb.until : sb.kind, "2026-11-02");
   check("never after a no", followupState(sun, [], [], rulesFrom({ reach_back_days: 0 }), new Date("2027-01-01T10:00:00")).kind, "idle");
+  // A fresh email scheduled after the no: the try-again is done until it sends; cancelled (row gone) → back.
+  const queued = ev("out", "2026-11-03T09:00:00", { scheduled: true, thread_id: "t9", subject: "New idea" });
+  const sq = followupState(rec, [], [queued], rules, new Date("2026-11-02T10:00:00"));
+  check("scheduled try-again leaves the said-no chip", sq.kind, "waiting");
+  check("…shown as scheduled", flagFor(sq)?.short.startsWith("Scheduled"), true);
+  check("…and the chip comes back when it's cancelled", followupState(rec, [], [], rules, new Date("2026-11-02T10:00:00")).kind, "reach-back");
+  const early = ev("out", "2026-09-20T09:00:00", { scheduled: true });
+  check("a scheduled email from before the no doesn't count", followupState(rec, [], [early], rules, new Date("2026-11-02T10:00:00")).kind, "reach-back");
 }
 
 // 5b. Day types and old saved rules.
