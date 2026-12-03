@@ -53,10 +53,13 @@ eq("team only when the title says it", [mergePlan(rule, logi[6].title, "Logitech
 eq("readPlan validates", [readPlan({ role: "boss" }), readPlan({ role: "lead", by: "you", order: 2.4, why: "<b>x</b>", at: "2026-12-01T00:00:00Z" })?.order, readPlan({ role: "lead", why: "<b>x</b>" })?.why], [null, 2, "bx/b"]);
 const people = logi.map((p) => ({ ...p, plan: p.id === "emma" ? { role: "lead" as const, by: "you" as const, why: "", team: "", order: 0, at: "", title: "", ai: false, locked: false } : p.id === "ben" ? { role: "backup" as const, by: "auto" as const, why: "AI", team: "Logitech G", order: 0, at: "", title: "old title", ai: true, locked: false } : null }));
 const arr = arrange(people, "Logitech", { employees: 7000 });
-eq("your choice wins (Emma first), a stale AI pick (title changed) doesn't", [arr[0].id, arr[0].by, arr.find((a) => a.id === "ben")?.role], ["emma", "you", "skip"]);
+eq("your choice wins (Emma first), an AI prompt pick stays even after a title edit", [arr[0].id, arr[0].by, arr.find((a) => a.id === "ben")?.role], ["emma", "you", "backup"]);
+const staleAuto = arrange(logi.map((p) => ({ ...p, plan: p.id === "ben" ? { role: "backup" as const, by: "auto" as const, why: "old", team: "", order: 0, at: "", title: "old title", ai: false, locked: false } : null })), "Logitech", { employees: 7000 });
+eq("an old automatic ranking (title changed since) gives way to the rules", staleAuto.find((a) => a.id === "ben")?.role, "skip");
+eq("undecided keeps which two", [readPlan({ role: "skip", between: "top" })?.between, readPlan({ role: "skip" })?.between, readPlan({ role: "lead", between: "top" })?.between], ["top", "drop", undefined]);
 const moved = reorder(arr, "amanda", "lead", 0);
 eq("move Amanda to the top of the budget owners", moved.map((m) => [m.id, m.order]), [["amanda", 0], ["emma", 1], ["mary", 2]]);
-eq("move Lucie into Plan B at the end", reorder(arr, "lucie", "backup", 99).pop(), { id: "lucie", role: "backup", order: 3, moved: true });
+eq("move Lucie into Plan B at the end", reorder(arr, "lucie", "backup", 99).pop(), { id: "lucie", role: "backup", order: 4, moved: true });
 
 eq("a stored pick survives a title with double spaces", arrange([{ id: "g", name: "Gabriel Costa", title: "Head of Marketing  |  CMO", plan: readPlan({ role: "skip", by: "auto", why: "AI", title: "Head of Marketing  |  CMO", ai: true }) }], "Logitech")[0].role, "skip");
 
@@ -75,10 +78,10 @@ const phases = new Map<string, Phase>([["mary", "sequence"], ["magda", "sequence
 eq("same pitch twice on one team", overlap(arrange(logi, "Logitech", { employees: 7000 }), phases, new Map(logi.map((p) => [p.id, p.name]))), [{ team: "", lead: "Mary", extra: ["Magdalena", "Emma"] }]);
 
 // The next move, in one line.
-eq("next: write the unwritten budget owner", nextMove([{ name: "Mary P", role: "lead", phase: "sequence", next: "Dec 7" }, { name: "Amanda S", role: "lead", phase: "unsent" }]).text, "Write Amanda — budget owner #2, not emailed yet.");
+eq("next: write the unwritten budget owner", nextMove([{ name: "Mary P", role: "lead", phase: "sequence", next: "Dec 7" }, { name: "Amanda S", role: "lead", phase: "unsent" }]).text, "Write Amanda — top #2, not emailed yet.");
 eq("next: follow-up due today", nextMove([{ name: "Mary P", role: "lead", phase: "sequence", due: true }]).text, "Follow up with Mary today.");
-eq("next: wait", nextMove([{ name: "Mary P", role: "lead", phase: "sequence", next: "Dec 7" }, { name: "Magda K", role: "backup", phase: "unsent" }]), { text: "Wait for Mary — next follow-up Dec 7. Plan B stays locked till then.", tone: "wait" });
-eq("next: plan B unlocked", nextMove([{ name: "Mary P", role: "lead", phase: "quiet" }, { name: "Magda K", role: "backup", phase: "unsent", ready: true }]).text, "Mary is out of reach — write Magda next (Plan B).");
+eq("next: wait", nextMove([{ name: "Mary P", role: "lead", phase: "sequence", next: "Dec 7" }, { name: "Magda K", role: "backup", phase: "unsent" }]), { text: "Wait for Mary — next follow-up Dec 7. Backups wait till then.", tone: "wait" });
+eq("next: plan B unlocked", nextMove([{ name: "Mary P", role: "lead", phase: "quiet" }, { name: "Magda K", role: "backup", phase: "unsent", ready: true }]).text, "Mary is out of reach — write Magda next (backup).");
 eq("next: someone answered", nextMove([{ name: "Mary P", role: "lead", phase: "answered" }]).tone, "done");
 
 // Owner, Dec 2 2026: role over rank — no creator desk saved: a head of digital marketing before the CMO; CEO only when small.

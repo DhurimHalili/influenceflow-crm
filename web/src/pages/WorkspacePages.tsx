@@ -16,7 +16,6 @@ import type { EmailTemplate, ThemeName, WorkspaceData } from "../types";
 import { columnKeys } from "../lib/exportFormats";
 import { CoachSettings, FollowupRulesSettings, GmailSettings, WeekendSettings } from "../components/SettingsGmail";
 import { ApiKeysSettings } from "../components/ApiKeys";
-import { PeopleFinderSettings } from "../components/PeopleFinder";
 import { useExcelCrm } from "../components/ExcelCrm";
 import { SettingsShell, Slot } from "../components/SettingsShell";
 import { TeamSettings } from "../components/Team";
@@ -337,7 +336,6 @@ export function SettingsPage() {
       <Slot id="keys"><ApiKeysSettings /></Slot>
       <Slot id="ai-spend"><AiSpendSettings /></Slot>
       <Slot id="ai-privacy"><AiPrivacySettings /></Slot>
-      <Slot id="people"><PeopleFinderSettings /></Slot>
       <Slot id="followups"><FollowupRulesSettings /></Slot>
       <Slot id="weekend"><WeekendSettings /></Slot>
       <Slot id="coach"><CoachSettings /></Slot>

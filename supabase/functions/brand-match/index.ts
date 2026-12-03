@@ -17,11 +17,10 @@ import { aboutCreator, braveWeb, claimsFrom, countsAsSource, judgeClaims, plain,
 import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
 import { clayCompany, clayPeople, hunterCompany, hunterEmail, hunterPeople, hunterVerify, mergePeople, siteLinkedin, wikidataFacts, wikidataLinkedin, type CompanyFacts, type People, type Person } from "../_shared/companyInfo.ts";
 import { withSite, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
-import { apolloCompany, apolloPeople, apolloUnlock, type FoundPerson } from "../_shared/apollo.ts";
-import { emailGuesses, mergeVet, powerOf, readFinder, seniorityOf, splitName, foldName } from "../../../web/src/lib/peopleFinder.ts";
-import { bravePeople, braveSite, braveVet, geminiPeople, profileUrl, type Vetting } from "../_shared/webPeople.ts";
-import { planReach, useKeyStore, vetPeople } from "../_shared/ai.ts";
-import { mergePlan, planPeople, type Role } from "../../../web/src/lib/reachPlan.ts";
+import { apolloCompany, apolloUnlock } from "../_shared/apollo.ts";
+import { emailGuesses, splitName } from "../../../web/src/lib/peopleFinder.ts";
+import { braveSite } from "../_shared/webPeople.ts";
+import { useKeyStore } from "../_shared/ai.ts";
 import { checkKey, cleanAccount, cleanKey, hintOf, keyFor, openKey, sealKey, SERVICE_NAME, SERVICES, SLOTS, vaultKey, type KeyChoice, type Lookup, type Service } from "../_shared/memberKeys.ts";
 
 // Brand ⇄ creator matching and "who works with whom" (see the migration
@@ -1507,6 +1506,51 @@ async function cron(admin: SupabaseClient) {
       }
     }
   }
+  // 4g. Estimate facts for every brand with a LinkedIn page (owner, Dec 3 2026: "every brand should have the facts
+  //     estimated unless no LinkedIn"): the same lookup as the profile's "Estimate facts" — Apollo's company record
+  //     (1 credit), Hunter's when Apollo has none — with each member's own key, for their own brands only. Brands you're
+  //     talking to first. Slow clock (one run in three), ≤ 3 a member a run, ≤ APOLLO_AUTO_DAILY a day and
+  //     APOLLO_AUTO_MONTHLY a month, so your own lookups always have credits left. Reads ids first, one row per lookup.
+  if (Math.floor(start / 60_000) % 30 < 10 && Date.now() < deadline - 40_000) {
+    const STAGE: Record<string, number> = { negotiating: 6, interested: 6, replied: 5, inbound: 5, contacted: 4, no_reply: 3, signed: 3, new: 2, denied: 0 };
+    const memo = new Map<string, KeyChoice>();
+    const { data: keyed } = await admin.from("member_keys").select("user_id").in("user_id", ids).in("service", ["apollo", "hunter"]).neq("status", "refused");
+    for (const userId of Array.from(new Set(((keyed || []) as { user_id: string }[]).map((r) => r.user_id)))) {
+      if (Date.now() > deadline - 35_000) break;
+      const ak = await keyFor(admin, userId, "apollo", memo).catch(() => null);
+      const a = await apolloState(admin, ak);
+      const room = ak && a.left > 0 ? Math.min(3, envNum("APOLLO_AUTO_DAILY", 12) - a.today, envNum("APOLLO_AUTO_MONTHLY", 120) - a.used) : 0;
+      const hk = await keyFor(admin, userId, "hunter", memo).catch(() => null);
+      // Hunter's allowance is asked only when it may be used; nothing is read when neither has room.
+      let hunterOk: boolean | null = null;
+      const hunterRoom = async () => { if (hunterOk === null) { const h = hk ? await hunterState(admin, hk) : null; hunterOk = !!h && h.left > envNum("HUNTER_KEEP", 15) && h.today < envNum("HUNTER_AUTO_DAILY", 1) + 2; } return hunterOk; };
+      if (room <= 0 && !(await hunterRoom())) continue;
+      const asked = room > 0 ? "apollo_at" : "hunter_at";
+      const { data: rows } = await admin.from("brand_intel").select("brand_id").eq("user_id", userId).not("intel->company->>linkedin", "is", null).is("intel->company->>facts_via", null).is(`intel->company->>${asked}`, null).limit(300);
+      const bids = ((rows || []) as { brand_id: string }[]).map((r) => r.brand_id);
+      if (!bids.length) continue;
+      const { data: bs } = await admin.from("brands").select("id, name, pipeline_status, updated_at").eq("user_id", userId).in("id", bids.slice(0, 300)).is("archived_at", null);
+      const picks = ((bs || []) as { id: string; name: string; pipeline_status: string; updated_at: string }[]).filter((b) => (STAGE[b.pipeline_status] ?? 1) > 0)
+        .sort((x, y) => (STAGE[y.pipeline_status] ?? 1) - (STAGE[x.pipeline_status] ?? 1) || y.updated_at.localeCompare(x.updated_at)).slice(0, asked === "apollo_at" ? room : 1);
+      for (const b of picks) {
+        if (Date.now() > deadline - 30_000) break;
+        const { data: r } = await admin.from("brand_intel").select("intel").eq("brand_id", b.id).eq("user_id", userId).maybeSingle();
+        const intel = (r?.intel || null) as Intel | null;
+        if (!intel?.company?.linkedin || intel.company.facts_via) continue;
+        let company = intel.company, stop = false;
+        if (asked === "apollo_at") {
+          const got = await apolloFill(admin, ak!, company, b.name);
+          company = got.co;
+          if (got.why && got.why !== "none") stop = true;
+        }
+        // Apollo has no record (or no Apollo key): Hunter's company record, within its allowance.
+        if (!stop && !company.facts_via && hk && !company.hunter_at && (await hunterRoom())) { company = (await hunterFill(admin, hk, company)).co; hunterOk = null; }
+        if (company !== intel.company) await admin.from("brand_intel").update({ intel: { ...intel, company } }).eq("brand_id", b.id).eq("user_id", userId);
+        log.estimates = Number(log.estimates || 0) + 1;
+        if (stop) break;
+      }
+    }
+  }
   // 5. Brands not researched for two weeks.
   if (Date.now() < deadline - 40_000) {
     const { data: stale } = await admin.from("brand_intel").select("brand_id").in("user_id", ids).lt("researched_at", new Date(Date.now() - BRAND_DAYS * DAY).toISOString()).order("researched_at", { ascending: true }).limit(3);
@@ -1563,108 +1607,6 @@ async function lookupStatus(admin: SupabaseClient, userId: string) {
   };
 }
 
-// ---- who to email at a brand: rules, then the web, then the AI (owner, Dec 1 2026) ------------------------------
-type Vettable = { first_name: string; middle_name?: string; last_name: string; title: string; location?: string; power?: string; power_why?: string; evidence?: string; linkedin_url: string; seniority: number; found_via?: string };
-const VET_MAX = 8;
-const VET_DAYS = 30;
-/**
- * 1. Rules on every title (other company, SEO / editors, sales, assistants…).
- * 2. One free Brave search `"Name" "Company"` for the best ≤ 8 (full names only, not checked in 30 days): their
- *    own LinkedIn headline gives the CURRENT title or shows they moved on.
- * 3. The AI reads name + title + place + those lines for everyone (≤ 40), with the company's size and home.
- * 4. `mergeVet` keeps it honest (titles only from the evidence, one step at most, assistants never up).
- * Mutates the list; returns how many web checks ran and whether an AI answered.
- */
-async function vetAt(admin: SupabaseClient, userId: string, brandId: string, company: string, domain: string, wanted: string[], list: Vettable[], vettedRecently: Set<string>): Promise<{ checked: Set<string>; ai: boolean }> {
-  const nameOf = (p: Vettable) => [p.first_name, p.middle_name, p.last_name].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  const keyOf = (p: Vettable) => foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ");
-  for (const p of list) { const r = powerOf(p.title, company); p.power = r.power; p.power_why = r.why; }
-  const ORDER = ["budget", "decides", "hands_on"];
-  const pick = list.map((p, i) => ({ p, i }))
-    .filter((x) => ORDER.includes(x.p.power || "") && (x.p.last_name || "").replace(/\./g, "").length >= 2 && !vettedRecently.has(keyOf(x.p)))
-    .sort((a, b) => ORDER.indexOf(a.p.power || "") - ORDER.indexOf(b.p.power || "") || b.p.seniority - a.p.seniority)
-    .slice(0, VET_MAX);
-  const web = new Map<number, Vetting>();
-  const checked = new Set<string>();
-  if (cred("BRAVE_API_KEY")) {
-    for (const x of pick) {
-      const v = await braveVet(nameOf(x.p), company, domain).catch(() => null);
-      if (!v) break; // out of the free credit, or Brave is down — the rest stay with the rules
-      web.set(x.i, v); checked.add(keyOf(x.p));
-    }
-  }
-  const { data: ir } = await admin.from("brand_intel").select("company:intel->company").eq("brand_id", brandId).eq("user_id", userId).maybeSingle();
-  const co = ((ir as { company?: Record<string, unknown> } | null)?.company || {}) as Record<string, unknown>;
-  const employees = Number(co.employees) || null;
-  const country = typeof co.country === "string" ? co.country : "";
-  // Everyone the rules didn't already rule out, the checked ones first.
-  const order = list.map((p, i) => ({ p, i })).filter((x) => !String(x.p.power_why || "").startsWith("Works at "))
-    .sort((a, b) => Number(web.has(b.i)) - Number(web.has(a.i)) || ORDER.indexOf(a.p.power || "x") - ORDER.indexOf(b.p.power || "x")).slice(0, 40);
-  const read = order.length ? await vetPeople({ company, domain, employees, country, wanted, people: order.map((x) => ({ i: x.i, name: nameOf(x.p), title: x.p.title, location: x.p.location || "", evidence: web.get(x.i)?.evidence || x.p.evidence || "" })) }).catch(() => null) : null;
-  const ai = new Map((read || []).map((r) => [r.i, r]));
-  list.forEach((p, i) => {
-    const w = web.get(i);
-    const m = mergeVet(p, company, { title: w?.title, elsewhere: w?.elsewhere, evidence: w?.evidence || p.evidence || "" }, ai.get(i));
-    if (m.title !== p.title) { p.title = m.title.slice(0, 160); p.seniority = seniorityOf(p.title); }
-    p.power = m.power; p.power_why = m.why.slice(0, 160);
-    if (w) {
-      if (w.linkedin && !p.linkedin_url) p.linkedin_url = w.linkedin;
-      if (w.location && !p.location) p.location = w.location.slice(0, 120);
-      if (w.evidence) p.evidence = w.evidence.slice(0, 300);
-    }
-  });
-  return { checked, ai: !!read };
-}
-
-// ---- who to email at a brand, in order (owner, Dec 2 2026 — web/src/lib/reachPlan.ts) ----------------------------
-type PlanAnswer = { id: string; role: Role; why: string; team: string; order: number; ai: boolean };
-/**
- * Everyone saved at one brand (yours only), placed Budget owner / Plan B / Leave out: the rules first, then the AI
- * reads the whole list together (titles, places and the search lines the people finder kept — never emails) and
- * `mergePlan` keeps it honest. A team the AI left without a budget owner keeps the rules' one. Nothing is written
- * here: the app stores the answer on its contacts (so an unsaved edit never races a server write).
- */
-async function planBrand(admin: SupabaseClient, userId: string, brandId: string, fixed: Map<string, Role> = new Map()): Promise<{ plans: PlanAnswer[]; ai: boolean } | null> {
-  const { data: b } = await admin.from("brands").select("id, name, domain, company_check").eq("id", brandId).eq("user_id", userId).maybeSingle();
-  if (!b) return null;
-  const company = String(b.name || "").trim();
-  const { data: cs } = await admin.from("brand_contacts").select("id, first_name, last_name, title, country, scope, pipeline_status").eq("user_id", userId).eq("brand_id", brandId).is("archived_at", null).limit(60);
-  const contacts = ((cs || []) as { id: string; first_name: string; last_name: string; title: string; country: string; scope?: string; pipeline_status: string }[]).map((c) => ({ ...c, title: String(c.title || ""), scope: String(c.scope || "") }));
-  if (!contacts.length) return { plans: [], ai: false };
-  const [{ data: ir }, { data: found }] = await Promise.all([
-    admin.from("brand_intel").select("company:intel->company").eq("brand_id", brandId).eq("user_id", userId).maybeSingle(),
-    admin.from("brand_people").select("contact_id, location, evidence").eq("user_id", userId).eq("brand_id", brandId).in("contact_id", contacts.map((c) => c.id)).limit(200),
-  ]);
-  const co = ((ir as { company?: Record<string, unknown> } | null)?.company || {}) as Record<string, unknown>;
-  const mine = ((b.company_check as { mine?: { employees?: number } } | null)?.mine || {});
-  const employees = Number(mine.employees) || Number(co.employees) || null;
-  const seen = new Map(((found || []) as { contact_id: string; location: string; evidence: string }[]).map((r) => [r.contact_id, r]));
-  const people = contacts.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, status: c.pipeline_status, scope: c.scope }));
-  const rules = planPeople(people, company, { employees });
-  const byId = new Map(rules.map((r) => [r.id, r]));
-  const read = await planReach({
-    company, domain: String(b.domain || ""), employees, country: typeof co.country === "string" ? co.country : "",
-    people: contacts.map((c, i) => ({ i, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, covers: c.scope, location: seen.get(c.id)?.location || c.country || "", evidence: seen.get(c.id)?.evidence || "", rule: fixed.has(c.id) ? `${fixed.get(c.id)} — fixed by the agency, keep it` : byId.get(c.id)?.role || "", team: byId.get(c.id)?.team || "" })),
-  }).catch(() => null);
-  const ai = new Map((read || []).map((r) => [r.i, r]));
-  let plans: PlanAnswer[] = contacts.map((c, i) => {
-    const rule = byId.get(c.id)!;
-    const m = mergePlan(rule, c.title, company, ai.get(i));
-    return { id: c.id, ...m, order: m.ai ? ai.get(i)!.order : 1000 + rules.indexOf(rule) };
-  });
-  // A team the rules gave a budget owner keeps one, whatever the AI said.
-  for (const team of new Set(rules.filter((r) => r.role === "lead").map((r) => r.team))) {
-    if (plans.some((p) => p.team === team && p.role === "lead")) continue;
-    const back = rules.find((r) => r.team === team && r.role === "lead")!;
-    plans = plans.map((p) => (p.id === back.id ? { ...p, role: "lead", why: back.why, ai: false } : p));
-  }
-  // Their places 0, 1, 2… inside each role, in the AI's order (else the rules').
-  const ROLE_AT: Role[] = ["lead", "backup", "skip"];
-  plans.sort((a, b) => ROLE_AT.indexOf(a.role) - ROLE_AT.indexOf(b.role) || a.order - b.order);
-  const n: Record<string, number> = {};
-  plans = plans.map((p) => ({ ...p, order: (n[p.role] = (n[p.role] ?? -1) + 1) }));
-  return { plans, ai: !!read };
-}
 
 Deno.serve(async (req) => {
   const origin = req.headers.get("Origin") || "";
@@ -2056,323 +1998,76 @@ Deno.serve(async (req) => {
     return json({ ok: true, people, ...left() });
   }
 
-  // ---- People finder: who to reach at a brand, by the titles you rank in Settings ----------------------------
-  // people_plan: who to email at this brand, in order (Budget owner / Plan B / Leave out) — rules + the AI, guarded.
-  if (input.action === "people_plan") {
-    const id = typeof input.id === "string" && UUID.test(input.id) ? input.id : "";
-    if (!id) return json({ error: "Which brand? Nothing changed." }, 400);
-    // People you pinned ("Update on new searches" off): the AI plans around them; the app never changes them.
-    const fixed = new Map<string, Role>();
-    for (const f of Array.isArray(input.fixed) ? input.fixed.slice(0, 60) : []) {
-      const fid = typeof f?.id === "string" && UUID.test(f.id) ? f.id : "";
-      const role = (["lead", "backup", "skip"] as Role[]).find((x) => x === f?.role);
-      if (fid && role) fixed.set(fid, role);
-    }
-    const r = await planBrand(admin, userId, id, fixed);
-    if (!r) return json({ error: "That brand isn't yours or was deleted." }, 404);
-    return json({ ok: true, ...r, at: new Date().toISOString() });
-  }
-
-  // people_search: Apollo first (free search: everyone at their website with a matching title), Hunter + Clay
-  //   only when there's no Apollo key or Apollo can't search. Kept per person in brand_people.
-  // people_list: what's on file for one brand (read when its profile opens). people_mark: the contact you made
-  //   from a person. people_unlock: full name, LinkedIn profile and work email — Apollo (1 credit), then
-  //   Hunter's Email Finder (1 credit) when Apollo has no email.
-  if (input.action === "people_search" || input.action === "people_list" || input.action === "people_mark" || input.action === "people_unlock" || input.action === "people_paste") {
-    const COLS = "id, brand_id, source, ext_id, first_name, middle_name, last_name, last_hint, title, seniority, has_email, email, email_status, linkedin_url, location, power, power_why, found_via, evidence, guesses, contact_id, found_at, unlocked_at, unlock_via, vetted_at";
-    type Extra = { middle_name?: string; location?: string; power?: string; power_why?: string; found_via?: string; evidence?: string; vetted_at?: string | null };
-    type Guess = { email: string; status: string; at: string };
-    type Row = FoundPerson & Extra & { id: string; brand_id: string; source: "apollo" | "hunter" | "clay" | "web"; guesses: Guess[]; contact_id: string | null; found_at: string; unlocked_at: string | null; unlock_via: string };
-    const listOf = async (brandId: string) => {
-      const { data, error } = await admin.from("brand_people").select(COLS).eq("user_id", userId).eq("brand_id", brandId).order("found_at", { ascending: false }).limit(600);
-      if (error) throw new Error("people");
-      return (data || []) as Row[];
-    };
-    const said = (why?: string) => why === "quota" ? "your credits are used up" : why === "bad_key" ? "the key was refused" : why === "plan" ? "your Apollo plan doesn't allow API search" : why === "busy" ? "it's busy — try again in a minute" : "it didn't answer";
-    /** Write back what re-ranking changed on people already on file (only rows that changed — Disk IO). */
-    const saveVetted = async (rows: Row[], vetted: Vettable[], vettedAt: (r: { first_name: string; last_name: string }) => string | null) => {
-      for (let i = 0; i < rows.length && i < 300; i++) {
-        const r = rows[i], v = vetted[i];
-        const next = { title: v.title, seniority: v.seniority, power: v.power || "", power_why: (v.power_why || "").slice(0, 160), evidence: (v.evidence || "").slice(0, 300), linkedin_url: r.linkedin_url || v.linkedin_url || "", location: r.location || v.location || "", vetted_at: vettedAt(r) || r.vetted_at || null };
-        const same = next.title === r.title && next.power === (r.power || "") && next.power_why === (r.power_why || "") && next.evidence === (r.evidence || "") && next.linkedin_url === (r.linkedin_url || "") && next.location === (r.location || "") && next.vetted_at === (r.vetted_at || null);
-        if (!same) await admin.from("brand_people").update(next).eq("id", r.id).eq("user_id", userId);
-      }
-    };
-
-    if (input.action === "people_mark") {
-      const person = typeof input.person === "string" && UUID.test(input.person) ? input.person : "";
-      const contact = input.contact === null ? null : typeof input.contact === "string" && UUID.test(input.contact) ? input.contact : undefined;
-      if (!person || contact === undefined) return json({ error: "Which person? Nothing changed." }, 400);
-      const { data, error } = await admin.from("brand_people").update({ contact_id: contact }).eq("id", person).eq("user_id", userId).select(COLS).maybeSingle();
-      if (error || !data) return json({ error: "That person isn't on file any more — search again." }, 404);
-      return json({ ok: true, person: data });
-    }
-
-    if (input.action === "people_unlock") {
-      const person = typeof input.person === "string" && UUID.test(input.person) ? input.person : "";
-      const { data: row } = person ? await admin.from("brand_people").select(COLS).eq("id", person).eq("user_id", userId).maybeSingle() : { data: null };
-      if (!row) return json({ error: "That person isn't on file any more — search again." }, 404);
-      const r0 = row as Row;
-      if (r0.email) return json({ ok: true, person: r0, already: true });
-      const { data: b } = await admin.from("brands").select("id, name, domain").eq("id", r0.brand_id).eq("user_id", userId).maybeSingle();
-      const domain = normalizeDomain(String(b?.domain || ""));
-      if (!b || !domain) return json({ error: "Add the brand's website first — emails are only looked up at their own domain." }, 400);
-      const memo = new Map<string, KeyChoice>();
-      const [ak, hk] = await Promise.all([keyFor(admin, userId, "apollo", memo), keyFor(admin, userId, "hunter", memo)]);
-      if (!ak && !hk) return json({ error: "Connect Apollo (or Hunter) in Settings → Your API keys to get emails.", setup: true }, 400);
-      const [a, h] = await Promise.all([apolloState(admin, ak), hunterState(admin, hk)]);
-      const next: Partial<Row> = {};
-      const notes: string[] = [];
-      let via = "";
-      if (ak && a.left > 0) {
-        const r = await apolloUnlock({ id: r0.source === "apollo" ? r0.ext_id : undefined, linkedin_url: r0.linkedin_url, first_name: r0.first_name, last_name: r0.last_name, domain, company: String(b.name || "") }, { key: ak.key });
-        if (r.ok) {
-          await spend(admin, ak, 1);
-          const v = r.value;
-          Object.assign(next, { first_name: v.first_name || r0.first_name, last_name: v.last_name || r0.last_name, last_hint: "", linkedin_url: v.linkedin_url || r0.linkedin_url, email: v.email, email_status: v.email_status, ...(v.title ? { title: v.title, seniority: v.seniority } : {}) });
-          if (v.email) via = "apollo";
-        } else if (r.why !== "none") { if (r.why !== "plan" && r.why !== "no_key") await keyStop(admin, ak, "apollo", r.why); notes.push(`Apollo: ${said(r.why)}`); }
-        else notes.push("Apollo: no match");
-      }
-      const last = next.last_name || r0.last_name;
-      if (!next.email && hk && h.left > 0 && last) {
-        const r = await hunterEmail(domain, next.first_name || r0.first_name, last, undefined, hk.key);
-        if (r.ok) { await hunterUse(admin, hk); Object.assign(next, { email: r.value.email, email_status: r.value.status, ...(r.value.linkedin && !(next.linkedin_url || r0.linkedin_url) ? { linkedin_url: r.value.linkedin } : {}) }); via = "hunter"; }
-        else if (r.why !== "none") { await keyStop(admin, hk, "hunter", r.why); notes.push(`Hunter: ${said(r.why)}`); }
-        else notes.push("Hunter: no email found");
-      }
-      // Still no email: the brand's own address pattern (from Hunter's domain search), every spelling of the name —
-      // middle names, double / particle surnames — checked one by one with Hunter's Email Verifier (≤ 3 checks).
-      // A "valid" answer is a real inbox; a catch-all server takes anything, so that guess is kept but flagged.
-      if (!next.email && hk && (next.last_name || r0.last_name)) {
-        const st = await hunterState(admin, hk);
-        if (st.left > 0) {
-          const { data: ir } = await admin.from("brand_intel").select("intel").eq("brand_id", r0.brand_id).eq("user_id", userId).maybeSingle();
-          const pattern = String(((ir?.intel as { email_pattern?: { pattern?: string } } | null)?.email_pattern?.pattern) || "");
-          const tried: Guess[] = Array.isArray(r0.guesses) ? [...r0.guesses] : [];
-          const done = new Set(tried.map((g) => g.email));
-          const list = emailGuesses({ first: next.first_name || r0.first_name, middle: String(r0.middle_name || "").split(/\s+/).filter(Boolean), last: next.last_name || r0.last_name }, domain, pattern).filter((g) => !done.has(g));
-          let checks = 0;
-          for (const g of list) {
-            if (checks >= Math.min(3, st.left)) break;
-            const v = await hunterVerify(g, domain, undefined, hk.key);
-            if (!v.ok) { if (v.why !== "none") { await keyStop(admin, hk, "hunter", v.why); notes.push(`Hunter: ${said(v.why)}`); } break; }
-            checks++;
-            await hunterUse(admin, hk);
-            tried.push({ email: g, status: v.value.status, at: new Date().toISOString() });
-            if (v.value.status === "valid" || v.value.status === "accept_all") { next.email = g; next.email_status = v.value.status === "valid" ? "verified" : "accept_all"; via = "guess"; break; }
-          }
-          if (checks) { next.guesses = tried.slice(-12); if (!next.email) notes.push(`${checks} likely address${checks === 1 ? "" : "es"} checked — none is a real inbox`); }
-        }
-      }
-      if (!Object.keys(next).length) return json({ error: notes.length ? `Nothing unlocked — ${notes.join("; ")}.` : "Nothing unlocked — no lookups left right now.", notes }, 502);
-      const { data: saved, error } = await admin.from("brand_people").update({ ...next, ...(next.email ? { has_email: true } : {}), unlocked_at: new Date().toISOString(), unlock_via: via || (next.linkedin_url || next.last_name ? "apollo" : "search") }).eq("id", r0.id).eq("user_id", userId).select(COLS).maybeSingle();
-      if (error || !saved) return json({ error: "Found it, but couldn't save it — try again." }, 500);
-      return json({ ok: true, person: saved, notes, apollo: ak ? { used: a.used + (via === "apollo" || next.last_name ? 1 : 0) } : undefined });
-    }
-
-    const id = typeof input.id === "string" && UUID.test(input.id) ? input.id : "";
-    const { data: b } = id ? await admin.from("brands").select("id, user_id, name, domain, archived_at").eq("id", id).eq("user_id", userId).maybeSingle() : { data: null };
-    if (!b) return json({ error: "That brand isn't in your CRM (or hasn't saved yet) — try again in a moment." }, 404);
-    const domain = normalizeDomain((b as BrandRow).domain || "");
-
-    if (input.action === "people_list") {
-      let rows = await listOf(id).catch(() => null);
-      if (!rows) return json({ error: "Couldn't load the people — try again." }, 500);
-      // People an older search kept on the brand's research (Hunter / Clay) move into the list once.
-      if (!rows.length) {
-        const { data: ir } = await admin.from("brand_intel").select("intel").eq("brand_id", id).eq("user_id", userId).maybeSingle();
-        const old = ((ir?.intel as Intel | null)?.people?.list || []) as Person[];
-        if (old.length) {
-          const add = old.map((p) => ({ user_id: userId, brand_id: id, source: p.via === "clay" ? "clay" : "hunter", ext_id: (p.email || p.linkedin || `${p.first} ${p.last}`).toLowerCase().slice(0, 200), first_name: p.first.slice(0, 80), last_name: p.last.slice(0, 80), title: p.title.slice(0, 160), seniority: seniorityOf(p.title), has_email: !!p.email, email: p.email, email_status: p.email ? (p.confidence >= 90 ? "verified" : "likely") : "", linkedin_url: p.linkedin, unlocked_at: p.email ? new Date().toISOString() : null, unlock_via: p.email ? "hunter" : "" })).filter((p) => p.ext_id.trim());
-          await admin.from("brand_people").upsert(add, { onConflict: "user_id,brand_id,source,ext_id", ignoreDuplicates: true });
-          rows = await listOf(id).catch(() => rows);
-        }
-      }
-      return json({ ok: true, people: rows });
-    }
-
-    // people_paste: people you copied from LinkedIn / Apollo (the app parsed them) — works with no keys at all.
-    // Saved like any other find (source "web", via "paste"), ranked by who holds the budget (rules, then the AI
-    // on the titles only when there's an AI key). Nobody already on file is added twice.
-    if (input.action === "people_paste") {
-      const raw = Array.isArray(input.people) ? (input.people as unknown[]).slice(0, 400) : [];
-      const clean = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u001f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
-      const people = raw.map((x) => x as Record<string, unknown>).map((x) => ({ name: clean(x.name, 80), title: clean(x.title, 160), location: clean(x.location, 120) }))
-        .filter((x) => /^[\p{L}][\p{L}'’ .-]{2,79}$/u.test(x.name) && x.name.split(" ").length >= 2);
-      if (!people.length) return json({ error: "No names found in what you pasted — copy the people list from LinkedIn (company → People) or Apollo's results." }, 400);
-      const before = await listOf(id).catch(() => [] as Row[]);
-      const byName = new Map(before.map((r) => [foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " "), r]));
-      const now = new Date().toISOString();
-      const company = String((b as BrandRow).name || "");
-      type New = { first_name: string; middle_name: string; last_name: string; title: string; location: string; power: string; power_why: string };
-      const fresh: New[] = [];
-      const touch: { id: string; title?: string; location?: string }[] = [];
-      for (const p of people) {
-        const nm = splitName(p.name);
-        const had = byName.get(foldName(`${nm.first} ${nm.last}`).replace(/\s+/g, " "));
-        if (had) { if ((!had.title && p.title) || (!had.location && p.location)) touch.push({ id: had.id, ...(!had.title && p.title ? { title: p.title } : {}), ...(!had.location && p.location ? { location: p.location } : {}) }); continue; }
-        if (fresh.some((f) => foldName(`${f.first_name} ${f.last_name}`) === foldName(`${nm.first} ${nm.last}`))) continue;
-        const r = powerOf(p.title);
-        fresh.push({ first_name: nm.first.slice(0, 80), middle_name: nm.middle.join(" ").slice(0, 80), last_name: nm.last.slice(0, 80), title: p.title, location: p.location, power: r.power, power_why: r.why });
-      }
-      const wanted = readFinder((await admin.from("profiles").select("preferences").eq("id", userId).maybeSingle()).data?.preferences?.people_finder).titles;
-      const vet = fresh.map((p) => ({ ...p, linkedin_url: "", seniority: seniorityOf(p.title), evidence: "" }));
-      // Everyone already on file is ranked again with the new people (a title the paste filled in included).
-      const fill = new Map(touch.map((t) => [t.id, t]));
-      const beforeVet: Vettable[] = before.map((r) => { const t = fill.get(r.id); const title = t?.title || r.title; return { first_name: r.first_name, middle_name: r.middle_name || "", last_name: r.last_name, title, location: t?.location || r.location || "", power: r.power || "", power_why: r.power_why || "", evidence: r.evidence || "", linkedin_url: r.linkedin_url || "", seniority: seniorityOf(title), found_via: r.found_via || "" }; });
-      const cutoff = Date.now() - VET_DAYS * 86_400_000;
-      const recentNames = new Set(before.filter((r) => r.vetted_at && Date.parse(r.vetted_at) >= cutoff).map((r) => foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " ")));
-      const v = vet.length ? await vetAt(admin, userId, id, company, domain || "", wanted, [...vet, ...beforeVet], recentNames) : { checked: new Set<string>(), ai: false };
-      const read = v.ai;
-      const rows = vet.map((p) => ({
-        user_id: userId, brand_id: id, source: "web", ext_id: `paste|${foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, "-")}`.slice(0, 200),
-        first_name: p.first_name, middle_name: p.middle_name, last_name: p.last_name, last_hint: "", title: p.title, seniority: p.seniority, has_email: false, email: "", email_status: "",
-        linkedin_url: p.linkedin_url, location: p.location || "", power: p.power || "", power_why: p.power_why || "", found_via: "paste", evidence: p.evidence || "Pasted by you", guesses: [], found_at: now, unlocked_at: null, unlock_via: "",
-        vetted_at: v.checked.has(foldName(`${p.first_name} ${p.last_name}`).replace(/\s+/g, " ")) ? now : null,
-      }));
-      for (let i = 0; i < rows.length; i += 200) {
-        const { error } = await admin.from("brand_people").upsert(rows.slice(i, i + 200), { onConflict: "user_id,brand_id,source,ext_id", ignoreDuplicates: true });
-        if (error) return json({ error: "Couldn't save them — try again." }, 500);
-      }
-      if (vet.length) await saveVetted(before, beforeVet, (r) => v.checked.has(foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " ")) ? now : null);
-      else for (const t of touch.slice(0, 200)) await admin.from("brand_people").update({ ...(t.title ? { title: t.title, seniority: seniorityOf(t.title), power: powerOf(t.title, company).power, power_why: powerOf(t.title, company).why } : {}), ...(t.location ? { location: t.location } : {}) }).eq("id", t.id).eq("user_id", userId);
-      const list = await listOf(id).catch(() => null);
-      return json({ ok: true, people: list || [], added: rows.length, updated: touch.length, skipped: people.length - rows.length - touch.length, ai: !!read, checked: v.checked.size });
-    }
-
-    // people_search
-    if (!domain) return json({ error: "Add their website first — people are found by the company's website, never by name." }, 400);
-    const tries = `finder@${userId}`;
+  // ---- A brand person's work email (owner, Dec 3 2026: "the CRM enriches their email using Apollo, then Hunter") ----
+  // people_email: one person saved at the brand → Apollo's match (1 credit) → Hunter's Email Finder (1 credit) → the
+  // brand's own address pattern, every spelling of the name, checked with Hunter's verifier (≤ 3 checks; a catch-all
+  // server is kept but flagged). The person and the brand are read inside this workspace only (never by a client's
+  // say-so); the app saves what comes back, so brand_contacts keeps one writer. Nothing found = nothing changes.
+  if (input.action === "people_email") {
+    const contact = typeof input.contact === "string" && UUID.test(input.contact) ? input.contact : "";
+    const { data: c } = contact ? await admin.from("brand_contacts").select("id, brand_id, first_name, last_name, email, linkedin_url").eq("id", contact).eq("user_id", userId).maybeSingle() : { data: null };
+    if (!c) return json({ error: "That person isn't saved yet — try again in a moment." }, 404);
+    if (String(c.email || "").trim()) return json({ ok: true, email: String(c.email), already: true });
+    const { data: b } = await admin.from("brands").select("id, name, domain").eq("id", c.brand_id).eq("user_id", userId).maybeSingle();
+    const domain = normalizeDomain(String(b?.domain || ""));
+    if (!b || !domain) return json({ error: "Add the brand's website first — emails are only looked up at their own domain.", fix: "website" }, 400);
+    const first = String(c.first_name || "").trim();
+    const lastRaw = String(c.last_name || "").trim();
+    const masked = /^\p{Lu}[.\-*…]*$/u.test(lastRaw);
+    const last = masked ? "" : lastRaw;
+    const profile = /linkedin\.com\/(in|pub)\//i.test(String(c.linkedin_url || "")) ? String(c.linkedin_url) : "";
+    if (!first || (!last && !profile)) return json({ error: "Their full last name is needed to find the email — add it, then try again.", fix: "name" }, 400);
+    // A runaway loop can't drain the keys: 300 lookups a day per workspace.
+    const tries = `email@${userId}`;
     const { data: t } = await admin.from("ai_budget").select("calls").eq("route", tries).eq("day", utcToday()).maybeSingle();
-    if ((Number(t?.calls) || 0) >= 120) return json({ error: "That's 120 searches today — try again tomorrow." }, 429);
+    if ((Number(t?.calls) || 0) >= 300) return json({ error: "That's 300 email lookups today — try again tomorrow." }, 429);
     await admin.rpc("ai_budget_use", { p_route: tries, p_units: 0 });
-    const { data: me } = await admin.from("profiles").select("preferences").eq("id", userId).maybeSingle();
-    const saved = readFinder((me?.preferences as { people_finder?: unknown } | null)?.people_finder);
-    const asked = input.titles !== undefined || input.seniority !== undefined ? readFinder({ titles: input.titles ?? saved.titles, seniority: input.seniority ?? saved.seniority }) : saved;
     const memo = new Map<string, KeyChoice>();
-    const [ak, hk, ck] = await Promise.all([keyFor(admin, userId, "apollo", memo), keyFor(admin, userId, "hunter", memo), keyFor(admin, userId, "clay", memo)]);
-    if (!ak && !hk && !ck) return json({ error: "Connect Apollo in Settings → Your API keys — searching is free with it.", setup: true }, 400);
+    const [ak, hk] = await Promise.all([keyFor(admin, userId, "apollo", memo), keyFor(admin, userId, "hunter", memo)]);
+    if (!ak && !hk) return json({ error: "Connect Apollo or Hunter in Settings → Your API keys to find emails.", fix: "keys" }, 400);
+    const said = (why?: string) => why === "quota" ? "your credits are used up" : why === "bad_key" ? "the key was refused" : why === "plan" ? "your plan doesn't allow it" : why === "busy" ? "it's busy — try again in a minute" : "it didn't answer";
+    const [a, h] = await Promise.all([apolloState(admin, ak), hunterState(admin, hk)]);
+    const out: { email: string; status: string; via: string; last_name: string; linkedin_url: string } = { email: "", status: "", via: "", last_name: "", linkedin_url: "" };
     const notes: string[] = [];
-    let found: (FoundPerson & Extra & { source: "apollo" | "hunter" | "clay" | "web" })[] = [];
-    let pattern = "";
-    let total = 0;
-    let source: "apollo" | "hunter+clay" | "web" | "" = "";
-    let apolloOk = false;
-    if (ak) {
-      const st = await apolloState(admin, ak);
-      if (st.paused > Date.now()) notes.push("Apollo: paused after an error — it tries again soon");
-      else {
-        const r = await apolloPeople(domain, asked.titles, asked.seniority, { key: ak.key, pages: 3 });
-        await spend(admin, ak, 0);
-        if (r.ok) { apolloOk = true; source = "apollo"; total = r.value.total; found = r.value.list.map((p) => ({ ...p, source: "apollo" as const })); }
-        else { if (r.why !== "none" && r.why !== "plan" && r.why !== "no_key") await keyStop(admin, ak, "apollo", r.why); if (r.why === "none") apolloOk = true; else notes.push(`Apollo: ${said(r.why)}`); if (r.why === "none") source = "apollo"; }
-      }
+    if (ak && a.left > 0) {
+      const r = await apolloUnlock({ linkedin_url: profile, first_name: first, last_name: last, domain, company: String(b.name || "") }, { key: ak.key });
+      if (r.ok) {
+        await spend(admin, ak, 1);
+        const v = r.value;
+        if (masked && v.last_name) out.last_name = v.last_name;
+        if (!profile && v.linkedin_url) out.linkedin_url = v.linkedin_url;
+        if (v.email) Object.assign(out, { email: v.email, status: v.email_status, via: "apollo" });
+      } else if (r.why !== "none") { if (r.why !== "plan" && r.why !== "no_key") await keyStop(admin, ak, "apollo", r.why); notes.push(`Apollo: ${said(r.why)}`); }
+      else notes.push("Apollo: no match");
     }
-    // No Apollo (or it can't search): Hunter's people with emails (1 credit) + Clay's with LinkedIn (≤ 5 results).
-    if (!apolloOk) {
-      const [h, c] = await Promise.all([hunterState(admin, hk), clayState(admin, ck)]);
-      const people: Person[][] = [[], []];
-      if (hk && h.left > 0) {
-        const r = await hunterPeople(domain, undefined, hk.key);
-        if (r.ok) { await hunterUse(admin, hk); people[0] = r.value.list; total = Math.max(total, r.value.total); pattern = r.value.pattern; }
-        else if (r.why !== "none") { await keyStop(admin, hk, "hunter", r.why); if (r.why === "error") await hunterUse(admin, hk); notes.push(`Hunter: ${said(r.why)}`); }
-        else await hunterUse(admin, hk);
-      }
-      if (ck && c.left > 0) {
-        const r = await clayPeople(domain, Math.min(5, c.left), undefined, ck.key);
-        if (r.results) await clayUse(admin, ck, r.results);
-        if (r.ok) people[1] = r.value;
-        else if (r.why !== "none") { await keyStop(admin, ck, "clay", r.why); notes.push(`Clay: ${said(r.why)}`); }
-      }
-      if (hk || ck) source = "hunter+clay";
-      found = mergePeople(people[0], people[1]).map((p) => ({
-        source: p.via === "clay" ? "clay" as const : "hunter" as const, ext_id: (p.email || p.linkedin || `${p.first} ${p.last}`).toLowerCase().slice(0, 200),
-        first_name: p.first.slice(0, 80), last_name: p.last.slice(0, 80), last_hint: "", title: p.title.slice(0, 160), seniority: seniorityOf(p.title),
-        has_email: !!p.email, email: p.email, email_status: p.email ? (p.confidence >= 90 ? "verified" : "likely") : "", linkedin_url: p.linkedin,
-      })).filter((p) => p.ext_id.trim());
+    const surname = last || out.last_name;
+    if (!out.email && hk && h.left > 0 && surname) {
+      const r = await hunterEmail(domain, first, surname, undefined, hk.key);
+      if (r.ok) { await hunterUse(admin, hk); Object.assign(out, { email: r.value.email, status: r.value.status, via: "hunter" }); if (!profile && !out.linkedin_url && r.value.linkedin) out.linkedin_url = r.value.linkedin; }
+      else if (r.why !== "none") { await keyStop(admin, hk, "hunter", r.why); notes.push(`Hunter: ${said(r.why)}`); }
+      else notes.push("Hunter: no email found");
     }
-    // The open web: public LinkedIn profiles at this company with your titles (Brave, else Gemini + Google Search) —
-    // the people Apollo's free plan and Hunter can't list, shown even with no email so you can find it yourself.
-    const company = String((b as BrandRow).name || "");
-    let webRan = false;
-    if (input.web !== false && (!apolloOk || found.length < 8)) {
-      const brave = cred("BRAVE_API_KEY") ? await bravePeople(company, domain, asked.titles).catch(() => null) : null;
-      if (brave && !brave.ok && brave.why !== "none") notes.push(`Brave: ${brave.why === "quota" ? "this month's free searches are used up" : brave.why === "bad_key" ? "the key was refused" : "it didn't answer"}`);
-      let web = brave?.ok ? brave : null;
-      if (!web) {
-        const g = await geminiPeople(company, domain, asked.titles).catch(() => null);
-        if (g?.ok) web = g;
-        else if (g && g.why === "budget") notes.push("Web search: today's AI budget is used up");
-        if (g) webRan = webRan || g.ok || g.why === "none";
-      }
-      if (brave?.ok || brave?.why === "none") webRan = true;
-      if (web?.ok) {
-        webRan = true;
-        for (const w of web.list) {
-          const nm = splitName(w.name);
-          const same = found.find((f) => (w.linkedin && f.linkedin_url && profileUrl(f.linkedin_url) === w.linkedin) || (foldName(f.first_name) === foldName(nm.first) && !!f.last_name && foldName(f.last_name) === foldName(nm.last)));
-          if (same) { if (!same.linkedin_url && w.linkedin) same.linkedin_url = w.linkedin; if (!same.location && w.location) same.location = w.location; if (!same.title && w.title) same.title = w.title; continue; }
-          found.push({ source: "web", ext_id: (w.linkedin || `${foldName(w.name)}|${domain}`).toLowerCase().slice(0, 200), first_name: nm.first.slice(0, 80), middle_name: nm.middle.join(" ").slice(0, 80), last_name: nm.last.slice(0, 80), last_hint: "", title: w.title.slice(0, 160), seniority: seniorityOf(w.title), has_email: false, email: "", email_status: "", linkedin_url: w.linkedin, location: w.location.slice(0, 120), found_via: w.via, evidence: w.evidence.slice(0, 300) });
+    if (!out.email && hk && surname) {
+      const st = await hunterState(admin, hk);
+      if (st.left > 0) {
+        const { data: ir } = await admin.from("brand_intel").select("intel").eq("brand_id", c.brand_id).eq("user_id", userId).maybeSingle();
+        const pattern = String(((ir?.intel as { email_pattern?: { pattern?: string } } | null)?.email_pattern?.pattern) || "");
+        const nm = splitName(`${first} ${surname}`);
+        let checks = 0;
+        for (const g of emailGuesses({ first: nm.first, middle: nm.middle, last: nm.last }, domain, pattern)) {
+          if (checks >= Math.min(3, st.left)) break;
+          const v = await hunterVerify(g, domain, undefined, hk.key);
+          if (!v.ok) { if (v.why !== "none") { await keyStop(admin, hk, "hunter", v.why); notes.push(`Hunter: ${said(v.why)}`); } break; }
+          checks++;
+          await hunterUse(admin, hk);
+          if (v.value.status === "valid" || v.value.status === "accept_all") { Object.assign(out, { email: g, status: v.value.status === "valid" ? "verified" : "accept_all", via: "guess" }); break; }
         }
-        total = Math.max(total, found.length);
+        if (checks && !out.email) notes.push(`${checks} likely address${checks === 1 ? "" : "es"} checked — none is a real inbox`);
       }
-      if (webRan && !source) source = "web";
     }
-    if (!source) return json({ error: `No search ran — ${notes.join("; ") || "no lookups left right now"}.`, notes }, 502);
-    // Who holds the budget: rules on every title, then the AI's read of the titles (never names). An assistant
-    // never becomes a decision maker, and a VP / C-suite never drops below "holds the budget".
-    for (const p of found) if (!p.found_via) p.found_via = p.source === "web" ? "" : p.source;
-    // The whole list is ranked together (owner, Dec 1 2026: "50 pasted + 5 from Hunter + 30 more pasted = the best of
-    // all 85"): what this search found AND everyone already on file that stays — pasted people, other sources,
-    // people you added or unlocked. Pasted people are never dropped by a search.
-    const before = await listOf(id).catch(() => [] as Row[]);
-    const key = (r: { source: string; ext_id: string }) => `${r.source}|${r.ext_id}`;
-    const nameKey = (r: { first_name: string; last_name: string }) => foldName(`${r.first_name} ${r.last_name}`).replace(/\s+/g, " ");
-    const foundKeys = new Set(found.map(key));
-    const sources = [...(source === "apollo" ? ["apollo"] : source === "hunter+clay" ? ["hunter", "clay"] : []), ...(webRan ? ["web"] : [])];
-    const isStale = (r: Row) => sources.includes(r.source) && !foundKeys.has(key(r)) && !r.contact_id && !r.unlocked_at && r.found_via !== "paste";
-    const kept = before.filter((r) => !foundKeys.has(key(r)) && !isStale(r));
-    // People checked on the web in the last 30 days keep that check (their title / evidence) — no second search.
-    const cutoff = Date.now() - VET_DAYS * 86_400_000;
-    const recent = new Map(before.filter((r) => r.vetted_at && Date.parse(r.vetted_at) >= cutoff).map((r) => [nameKey(r), r]));
-    for (const p of found) { const r = recent.get(nameKey(p)); if (r) { if (r.title) p.title = r.title; if (r.evidence) p.evidence = r.evidence; } }
-    const keptVet = kept.map((r) => ({ first_name: r.first_name, middle_name: r.middle_name || "", last_name: r.last_name, title: r.title, location: r.location || "", power: r.power || "", power_why: r.power_why || "", evidence: r.evidence || "", linkedin_url: r.linkedin_url || "", seniority: r.seniority, found_via: r.found_via || "" }));
-    const vet = await vetAt(admin, userId, id, company, domain, asked.titles, [...(found as Vettable[]), ...keptVet], new Set(recent.keys()));
-    // The company's email pattern is kept with its research, for "Get email" guesses later.
-    if (pattern) {
-      const { data: ir } = await admin.from("brand_intel").select("intel").eq("brand_id", id).eq("user_id", userId).maybeSingle();
-      if (ir?.intel && typeof ir.intel === "object") await admin.from("brand_intel").update({ intel: { ...(ir.intel as Record<string, unknown>), email_pattern: { pattern, at: new Date().toISOString() } } }).eq("brand_id", id).eq("user_id", userId);
-    }
-    // Save: what a search can't know (an unlocked name / email / LinkedIn, the contact you made) is never overwritten.
-    const had = new Map(before.map((r) => [key(r), r]));
-    const now = new Date().toISOString();
-    const vettedAt = (r: { first_name: string; last_name: string }) => vet.checked.has(nameKey(r)) ? now : recent.get(nameKey(r))?.vetted_at || null;
-    const rows = found.map((p) => {
-      const old = had.get(key(p));
-      const keep = !!old?.unlocked_at;
-      // Every row carries exactly the same columns (a batch mixing key sets is refused or nulls the missing ones).
-      return {
-        user_id: userId, brand_id: id, source: p.source, ext_id: p.ext_id,
-        first_name: keep ? old!.first_name : p.first_name, middle_name: p.middle_name || old?.middle_name || "", last_name: keep ? old!.last_name : p.last_name, last_hint: keep ? old!.last_hint : p.last_hint,
-        title: p.title, seniority: p.seniority, has_email: keep ? old!.has_email || !!old!.email : p.has_email,
-        email: keep ? old!.email : p.email, email_status: keep ? old!.email_status : p.email_status, linkedin_url: keep && old!.linkedin_url ? old!.linkedin_url : p.linkedin_url,
-        location: p.location || old?.location || "", power: p.power || "", power_why: (p.power_why || "").slice(0, 160), found_via: p.found_via || "", evidence: p.evidence || old?.evidence || "",
-        guesses: old?.guesses || [], found_at: now,
-        unlocked_at: keep ? old!.unlocked_at : p.email ? now : null, unlock_via: keep ? old!.unlock_via : p.email ? p.source === "web" ? "search" : p.source : "",
-        vetted_at: vettedAt(p),
-      };
-    });
-    for (let i = 0; i < rows.length; i += 200) {
-      const { error } = await admin.from("brand_people").upsert(rows.slice(i, i + 200), { onConflict: "user_id,brand_id,source,ext_id" });
-      if (error) return json({ error: "Found them, but couldn't save the list — try again." }, 500);
-    }
-    await saveVetted(kept, keptVet, vettedAt);
-    // People the new search no longer returns go, unless you added them, unlocked them or pasted them.
-    const stale = before.filter(isStale).map((r) => r.id);
-    for (let i = 0; i < stale.length; i += 200) await admin.from("brand_people").delete().eq("user_id", userId).in("id", stale.slice(i, i + 200));
-    const list = await listOf(id).catch(() => null);
-    return json({ ok: true, people: list || [], total: Math.max(total, found.length), source, titles: asked.titles, seniority: asked.seniority, notes, checked: vet.checked.size, ai: vet.ai });
+    // Only an address at their own domain is ever handed back.
+    if (out.email && !(out.email.toLowerCase().endsWith(`@${domain}`) || out.email.toLowerCase().endsWith(`.${domain}`))) { notes.push("The address found isn't at their website's domain — left out"); out.email = ""; out.status = ""; out.via = ""; }
+    return json({ ok: true, ...out, linkedin_url: out.linkedin_url && /^https:\/\/([a-z]{2,3}\.|www\.)?linkedin\.com\/in\//i.test(out.linkedin_url) ? out.linkedin_url : "", notes });
   }
 
   return json({ error: "Unknown action" }, 400);

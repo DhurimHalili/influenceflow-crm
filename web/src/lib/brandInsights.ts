@@ -6,6 +6,7 @@ import type { Activity, Brand, BrandContact, Campaign, EmailEvent } from "../typ
 import { NO_REASON_LABEL, noReason } from "./brandReply.ts";
 import { brandRank, daysBetween, journeys, stalled, type BrandJourney } from "./brandStages.ts";
 import { LOSS_REASONS } from "./lossReasons.ts";
+import { SHARED_INBOX } from "./inboxPerson.ts";
 
 export type Named = { id: string; name: string };
 export type ReasonLine = { key: string; label: string; count: number; brands: Named[] };
@@ -175,8 +176,7 @@ export function brandInsights(input: InsightInput): BrandInsights {
   const wins: WinLine[] = period.signed.map((n) => {
     const b = brands.find((x) => x.id === n.id)!; const j = js.get(b.id); const f = facts.get(b.id)!;
     const who = f.firstIn ? (contactsOf.get(b.id) || []).find((c) => low(c.email) === low(f.firstIn!.counterpart)) : undefined;
-    const inbox = !!f.firstIn && [b.contact_email, b.secondary_email].map(low).includes(low(f.firstIn.counterpart));
-    return { ...n, at: reached(j, "signed") || "", days: gap(f.firstOut || reached(j, "contacted"), reached(j, "signed")), people: f.people, nudges: f.nudges, value: value(b), firstFrom: f.firstIn ? (who ? `${who.first_name}${who.title ? ` · ${who.title}` : ""}` : inbox ? "Shared inbox" : f.firstIn.counterpart) : "" };
+    return { ...n, at: reached(j, "signed") || "", days: gap(f.firstOut || reached(j, "contacted"), reached(j, "signed")), people: f.people, nudges: f.nudges, value: value(b), firstFrom: f.firstIn ? (who ? `${who.first_name}${who.title ? ` · ${who.title}` : ""}` : f.firstIn.counterpart) : "" };
   }).sort((a, b) => b.at.localeCompare(a.at));
   const traitsOf = (list: Brand[]): Traits => ({
     brands: list.length,
@@ -193,7 +193,6 @@ export function brandInsights(input: InsightInput): BrandInsights {
   const roles = new Map<string, RoleLine>();
   for (const b of brands) {
     const people = contactsOf.get(b.id) || [];
-    const inboxes = [b.contact_email, b.secondary_email].map(low).filter(Boolean);
     for (const e of byBrand.get(b.id) || []) {
       if (e.direction !== "in" || !inRange(e.at, from, to)) continue;
       if (e.intent === "away") { answers.away++; continue; }
@@ -204,7 +203,8 @@ export function brandInsights(input: InsightInput): BrandInsights {
       else if (e.intent === "no_person" || e.reply_kind === "no") answers.noPerson++;
       else answers.plain++;
       const c = people.find((p) => low(p.email) === low(e.counterpart));
-      const role = roleOf(c?.title || "", !c && inboxes.includes(low(e.counterpart)));
+      // A team inbox is "Shared inbox" whether you saved it (its title) or not (its address: info@, hello@…).
+      const role = roleOf(c?.title || "", c ? c.title === "Shared inbox" : SHARED_INBOX.test(low(e.counterpart).split("@")[0]));
       const line = roles.get(role) || { role, replies: 0, interested: 0, said_no: 0 };
       line.replies++;
       if (e.intent === "interested") line.interested++;

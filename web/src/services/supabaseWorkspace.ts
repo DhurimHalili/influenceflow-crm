@@ -198,6 +198,11 @@ const normalizeEmailEvent = (row: Record<string, unknown>): EmailEvent => ({
   ...((["interested", "redirect", "away", "no_brand", "no_person"] as const).some((k) => k === row.intent) ? { intent: row.intent as EmailEvent["intent"], intent_to: text(row.intent_to).toLowerCase().slice(0, 320), intent_until: typeof row.intent_until === "string" && /^\d{4}-\d{2}-\d{2}/.test(row.intent_until) ? row.intent_until.slice(0, 10) : null } : {}),
 });
 
+/** brands.people_hidden: [{ email, at }] — anything odd is dropped. */
+export const readHidden = (v: unknown): { email: string; at: string }[] => (Array.isArray(v) ? v : [])
+  .filter((x): x is { email: string; at: string } => !!x && typeof x === "object" && typeof (x as { email?: unknown }).email === "string" && /^[^\s@<>]+@[^\s@<>]+$/.test((x as { email: string }).email) && typeof (x as { at?: unknown }).at === "string" && !Number.isNaN(Date.parse((x as { at: string }).at)))
+  .map((x) => ({ email: x.email.trim().toLowerCase().slice(0, 254), at: new Date(x.at).toISOString() })).slice(-200);
+
 const normalizeBrand = (row: Record<string, unknown>, userId: string): Brand => ({
   id: String(row.id ?? ""),
   user_id: typeof row.user_id === "string" ? row.user_id : userId,
@@ -205,10 +210,7 @@ const normalizeBrand = (row: Record<string, unknown>, userId: string): Brand => 
   avatar_path: text(row.avatar_path),
   domain: text(row.domain),
   brand_type: text(row.brand_type),
-  contact_email: text(row.contact_email),
-  contact_email_label: text(row.contact_email_label).slice(0, 40),
-  secondary_email: text(row.secondary_email),
-  secondary_email_label: text(row.secondary_email_label),
+  people_hidden: readHidden(row.people_hidden),
   brief: normalizeBrief(row.brief),
   socials: normalizeSocials(row.socials),
   match_topics: Array.isArray(row.match_topics) ? row.match_topics.filter((x): x is string => typeof x === "string" && /^[a-z_]{2,30}$/.test(x)).slice(0, 8) : [],
@@ -519,7 +521,7 @@ export async function loadCloudWorkspace(userId: string, opts?: { only?: Set<Wor
 // PostgREST rejects the upsert with an unknown-column error: strip exactly
 // the column it names and retry, so one missing column never blocks the
 // whole save (and never drops the columns that do exist).
-const OPTIONAL_COLUMNS = ["engagement_rate", "next_action", "deliverables_items", "entity_type", "entity_id", "updated_at", "followup_count", "last_followup_at", "lost_reason", "lost_at", "stars", "stars_consistency", "stars_demographics", "stars_niche", "stars_engagement", "priority", "next_action_date", "kind", "done", "draft_subject", "draft_body", "status_updated_at", "email_templates", "rating_weights", "preferences", "rates", "payment_status", "invoice_due", "paid_at", "payout_status", "socials", "brief", "country", "secondary_email", "secondary_email_label", "payout_model", "creator_fees", "followup_snooze_until", "status_source", "brand_id", "kind", "channel", "brand_terms", "rate_meta", "rate_history", "audience", "contract", "avatar_path", "contact_channel", "email_followups", "primary_thread", "primary_thread_at", "new_thread_gap", "youtube", "youtube_synced_at", "channels", "team", "match_topics", "discovered", "company_check", "contact_email_label", "contact_id", "plan", "scope"];
+const OPTIONAL_COLUMNS = ["people_hidden", "engagement_rate", "next_action", "deliverables_items", "entity_type", "entity_id", "updated_at", "followup_count", "last_followup_at", "lost_reason", "lost_at", "stars", "stars_consistency", "stars_demographics", "stars_niche", "stars_engagement", "priority", "next_action_date", "kind", "done", "draft_subject", "draft_body", "status_updated_at", "email_templates", "rating_weights", "preferences", "rates", "payment_status", "invoice_due", "paid_at", "payout_status", "socials", "brief", "country", "secondary_email", "secondary_email_label", "payout_model", "creator_fees", "followup_snooze_until", "status_source", "brand_id", "kind", "channel", "brand_terms", "rate_meta", "rate_history", "audience", "contract", "avatar_path", "contact_channel", "email_followups", "primary_thread", "primary_thread_at", "new_thread_gap", "youtube", "youtube_synced_at", "channels", "team", "match_topics", "discovered", "company_check", "contact_email_label", "contact_id", "plan", "scope"];
 
 const missingColumn = (error: { message?: string; details?: string; hint?: string; code?: string }) => {
   const msg = `${error.message || ""} ${error.details || ""} ${error.hint || ""}`;

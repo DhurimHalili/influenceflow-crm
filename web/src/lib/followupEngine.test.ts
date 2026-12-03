@@ -315,18 +315,20 @@ console.log(fail ? `${fail} failed` : "all passed");
 
 // Brands: every person is their own lane, and someone answering covers the rest.
 {
-  const brand = { id: "b1", name: "Acme", contact_email: "hello@acme.com", contact_email_label: "Partnerships", secondary_email: "", secondary_email_label: "", pipeline_status: "contacted", date_contacted: "2026-11-02", archived_at: null, lost_at: null, status_updated_at: "2026-11-02T10:00:00" } as unknown as Brand;
+  const brand = { id: "b1", name: "Acme", pipeline_status: "contacted", date_contacted: "2026-11-02", archived_at: null, lost_at: null, status_updated_at: "2026-11-02T10:00:00" } as unknown as Brand;
   const person = (id: string, email: string, first: string): BrandContact => ({ id, user_id: "u", brand_id: "b1", first_name: first, last_name: "Doe", title: "Partnerships", email, linkedin_url: "", pipeline_status: "contacted", date_contacted: "2026-11-02", notes: "", lost_reason: "", lost_at: null, created_at: "2026-11-01" });
   const anna = person("p1", "anna@acme.com", "Anna"), ben = person("p2", "ben@acme.com", "Ben");
+  // A brand's team inbox is one of its people too (there is no "general email" any more).
+  const inbox: BrandContact = { ...person("p3", "hello@acme.com", "Partnerships"), last_name: "", title: "Shared inbox" };
   const be = (dir: "in" | "out", at: string, who: string, thread: string, extra: Partial<EmailEvent> = {}) => ev(dir, at, { entity_type: "brand", entity_id: "b1", counterpart: who, thread_id: thread, ...extra });
   const mail = [be("out", "2026-11-02T10:00:00", "anna@acme.com", "ta"), be("out", "2026-11-02T10:05:00", "ben@acme.com", "tb"), be("out", "2026-11-02T10:10:00", "hello@acme.com", "tg")];
   const now = new Date("2026-11-04T12:00:00");
-  const lanes = brandLanes(brand, [anna, ben], mail, [], rules, now);
-  check("brand: one lane per person + the general inbox", lanes.map((l) => l.label), ["Anna Doe", "Ben Doe", "Partnerships"]);
+  const lanes = brandLanes(brand, [anna, ben, inbox], mail, [], rules, now);
+  check("brand: one lane per person, the team inbox included", lanes.map((l) => l.label), ["Anna Doe", "Ben Doe", "Partnerships"]);
   check("brand: each lane has its own follow-up due", lanes.map((l) => l.state.kind), ["due", "due", "due"]);
   // Ben answers: he needs a reply, Anna and the inbox are covered.
   const withReply = [...mail, be("in", "2026-11-03T09:00:00", "ben@acme.com", "tb")];
-  const l2 = brandLanes(brand, [anna, ben], withReply, [], rules, now);
+  const l2 = brandLanes(brand, [anna, ben, inbox], withReply, [], rules, now);
   check("brand: the person who answered needs a reply", l2.find((l) => l.key === "p:p2")?.state.kind, "reply-needed");
   check("brand: everyone else there is covered", l2.filter((l) => l.key !== "p:p2").map((l) => l.state.kind === "idle" ? (l.state as { reason: string }).reason : l.state.kind), ["covered", "covered"]);
   check("brand: the brand shows the lane that needs you", leadLane(l2)?.label, "Ben Doe");
@@ -338,7 +340,7 @@ console.log(fail ? `${fail} failed` : "all passed");
   check("…and is named as who answered", colleague.find((l) => l.key === "p:p1")?.via, ["carla@acme.com"]);
   // Someone you never saved gets their own lane — nothing is lost.
   const stranger = brandLanes(brand, [anna], [be("out", "2026-11-02T10:00:00", "press@acme.com", "tp")], [], rules, now);
-  check("brand: an unsaved address is its own lane", stranger.map((l) => l.kind), ["person", "general", "other"]);
+  check("brand: an unsaved address is its own lane", stranger.map((l) => l.kind), ["person", "other"]);
   // A LinkedIn DM logged to Ben is Ben's touch.
   const dm: Followup = { id: "f9", user_id: "u", creator_id: null, brand_id: "b1", contact_id: "p2", kind: "followup", channel: "linkedin", note: "", at: "2026-11-04T09:00:00" };
   const l3 = brandLanes(brand, [anna, ben], mail, [dm], rules, now);

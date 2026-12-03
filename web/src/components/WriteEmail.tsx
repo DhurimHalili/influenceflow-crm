@@ -81,19 +81,20 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
 
   // Reply in the app this device uses (lib/mailApp.ts `replyMode`): Gmail in a tab lands on the draft; a phone's Gmail
   // (and Apple Mail / Outlook / Spark on iPhone) gets the draft made inside the conversation, then the app opens; an
-  // app the CRM can only hand a new email to gets a "Re:" email to them.
+  // app the CRM can only hand a new email to gets a "Re:" email to them. On a phone their address is copied in the tap
+  // itself (a phone allows that only there): no app opens one conversation, but one paste in its search finds it.
   const reply = () => {
     if (!thread || busy) return;
     setOpen(false);
     mail.withApp((app) => {
       const mode = replyMode(app, mail.platform);
-      if (mode === "here") mail.sheet({ kind: "reply", threadId: thread.id, to, subject: thread.subject || "", name: whoName, elsewhere: mail.platform === "desktop" ? { label: "Open in Gmail instead", run: () => void replyWeb() } : { label: `Finish in ${mail.nameOf("gmail")}`, run: () => void replyInApp("gmail") } });
-      else if (mode === "web") void replyWeb();
+      const copied = mail.copyFor(to, app);
+      if (mode === "web") void replyWeb();
       else if (mode === "compose") mail.launch(composeHref(app, mail.platform, { to, subject: reSubject(thread.subject || "") }), app);
-      else void replyInApp(app);
+      else void replyInApp(app, copied);
     }, "Reply with…");
   };
-  const replyInApp = async (app: MailApp) => {
+  const replyInApp = async (app: MailApp, copied: boolean) => {
     if (!thread) return;
     const name = mail.nameOf(app);
     setBusy(true);
@@ -106,8 +107,9 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
       return;
     }
     const href = openHref(app, mail.platform, mb, thread.id);
-    const where = app === "gmail" && mail.platform !== "ios" ? `at the top of “${thread.subject || "the conversation"}”` : `in Drafts${many ? ` of ${mb}` : ""}`;
-    toast(`${res.reused ? "Your unsent reply" : res.template ? "Reply with your template" : "Reply"} is waiting ${where} in ${name} — open it and press Send`, "success", href ? { label: `Open ${name}`, run: () => mail.launch(href, app) } : undefined);
+    const where = app === "gmail" && mail.platform !== "ios" ? `at the top of “${thread.subject || "the conversation"}”` : `in the conversation${many ? ` in ${mb}` : ""}`;
+    const find = copied ? ` ${whoName || "Their"}${whoName ? "'s" : ""} address is copied — paste it in ${name}'s search to find it.` : "";
+    toast(`${res.reused ? "Your unsent reply" : res.template ? "Reply with your template" : "Reply"} is waiting ${where} in ${name}.${find}`, "success", href ? { label: `Open ${name}`, run: () => mail.launch(href, app) } : undefined);
     if (href) mail.launch(href, app, true);
   };
   // Gmail in a tab: the tab opens at once (a popup opened after the server answers would be blocked),
@@ -128,7 +130,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
 
   const Icon = busy ? Loader2 : plan.mode === "reply" ? CornerUpLeft : plan.mode === "fresh" ? MailPlus : Mail;
   const label = busy ? "Opening reply…" : plan.mode === "reply" ? "Reply" : plan.mode === "fresh" ? "Write new email" : "Write email";
-  const inApp = mail.choice === "ask" ? "the app you pick" : mail.choice === "web" ? "Gmail" : mail.choice === "here" ? "the CRM" : mail.nameOf(mail.choice);
+  const inApp = mail.choice === "ask" ? "the app you pick" : mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
   const hint = plan.mode === "reply" ? `Opens “${thread?.subject || "the conversation"}” in ${inApp} (${box}) with a reply to the newest message ${usesTpl ? "that starts with your reply template" : "ready to type"}` : plan.mode === "fresh" ? `A new email in ${inApp} from ${box} — starts a fresh thread` : `Opens a new email in ${inApp}${mail.choice === "web" ? ` as ${box}` : ""}. Sync picks up what you send.`;
   const strong = plan.status.tone === "theirs" || plan.status.tone === "due" || plan.status.tone === "fresh";
   // The reply template switch for this kind of record (influencers: on/off · brands: the "brands too" tick).
@@ -159,7 +161,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
         </>}
         <span className="write-menu-head">{thread ? "New email from" : "Write from"}</span>
         {boxes.map((m) => <a role="menuitem" key={m.id} href={gmailComposeUrl(to, m.email)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); setOpen(false); mail.compose({ to, mailbox: m.email, name: whoName }); }}><MailPlus size={14} aria-hidden="true" /><span>{m.email}{m.email === box && <small>{thread ? "where the conversation is" : "last used"}</small>}</span></a>)}
-        <button type="button" role="menuitem" className="write-app" onClick={() => { setOpen(false); mail.pick(); }}><Smartphone size={14} aria-hidden="true" /><span>{mail.choice === "ask" ? "Ask which app every time" : mail.choice === "here" ? "Writes here in the CRM" : `Opens in ${mail.nameOf(mail.choice)}`}<small>{mail.choice !== "web" && mail.choice !== "ask" && mail.choice !== "here" && many ? "Pick the account in the app · " : ""}Change the app for this device</small></span></button>
+        <button type="button" role="menuitem" className="write-app" onClick={() => { setOpen(false); mail.pick(); }}><Smartphone size={14} aria-hidden="true" /><span>{mail.choice === "ask" ? "Ask which app every time" : `Opens in ${mail.nameOf(mail.choice)}`}<small>{mail.choice !== "web" && mail.choice !== "ask" && many ? "Pick the account in the app · " : ""}Change the app for this device</small></span></button>
         {autoByHand && <p className="write-menu-note"><PlaneTakeoff size={13} aria-hidden="true" />{autoByHand.why === "marked" ? "Autopilot skips them — you marked them Replied (no reply is on file). This follow-up is yours, or set them back to Contacted on the profile." : autoByHand.why === "conversation" ? "Autopilot skips them — the deal moved past outreach, so this follow-up is yours to write." : "Autopilot skips them — they answered before, so this follow-up is yours to write."}</p>}
       </div>}
     </div>

@@ -11,7 +11,7 @@ import { decodeEntities, isWarmup, precheck, type ScanInput } from "../_shared/l
 import { bounceOf } from "../_shared/bounce.ts";
 import { fillReply, templateFor } from "../../../web/src/lib/replyTemplate.ts";
 import { addressList } from "../_shared/addresses.ts";
-import { draftHtml, htmlToText, isMine, ownWords, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteAttr, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, threadUrl, type Msg, type SendAs } from "../_shared/replyDraft.ts";
+import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, replyRaw, replyRecipients, replySubject, threadUrl, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import { brandClosedBy, readBrandReply, type BrandIntent } from "../_shared/brandReply.ts";
 import { classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
 import { answerKind, pairFit, questionKind } from "../../../web/src/lib/followupPairing.ts";
@@ -242,9 +242,8 @@ function addressBook(admin: Admin, userId: string, own: Set<string>, fresh = fal
   return book;
 }
 async function loadAddressBook(admin: Admin, userId: string, own: Set<string>) {
-  const [creators, brands, contacts] = await Promise.all([
+  const [creators, contacts] = await Promise.all([
     admin.from("creators").select("id, name, contact_email, secondary_email, team").eq("user_id", userId).is("archived_at", null),
-    admin.from("brands").select("id, name, contact_email, secondary_email").eq("user_id", userId).is("archived_at", null),
     admin.from("brand_contacts").select("brand_id, email").eq("user_id", userId),
   ]);
   const map = new Map<string, Entity[]>();
@@ -263,7 +262,6 @@ async function loadAddressBook(admin: Admin, userId: string, own: Set<string>) {
     // Their manager / agent / team: mail with them counts for this creator.
     for (const t of (Array.isArray(c.team) ? c.team : []) as TeamMember[]) if (t && typeof t.email === "string" && !t.removed) add(t.email, { ...me, via: "team" });
   }
-  for (const b of brands.data || []) { add(b.contact_email, { type: "brand", id: b.id, name: b.name || "" }); add(b.secondary_email, { type: "brand", id: b.id, name: b.name || "" }); }
   for (const p of contacts.data || []) if (p.brand_id) add(p.email, { type: "brand", id: p.brand_id });
   return map;
 }
@@ -492,11 +490,11 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
     const [{ data: events }, { data: creators }, { data: brands }] = await Promise.all([
       admin.from("email_events").select("*").eq("user_id", userId).in("entity_id", ids).gte("at", since).is("bounced_at", null).order("at", { ascending: true }),
       admin.from("creators").select("id, name, pipeline_status, status_updated_at, status_source, date_contacted, archived_at, lost_reason").eq("user_id", userId).in("id", ids),
-      admin.from("brands").select("id, name, pipeline_status, status_updated_at, status_source, date_contacted, archived_at, lost_reason, contact_email, secondary_email").eq("user_id", userId).in("id", ids),
+      admin.from("brands").select("id, name, pipeline_status, status_updated_at, status_source, date_contacted, archived_at, lost_reason").eq("user_id", userId).in("id", ids),
     ]);
     // The people at these brands: whose no closes only them, and who is still open.
     const brandIds = (brands || []).map((b) => b.id);
-    const { data: people } = brandIds.length ? await admin.from("brand_contacts").select("id, brand_id, first_name, email, pipeline_status").eq("user_id", userId).in("brand_id", brandIds) : { data: [] as { id: string; brand_id: string; first_name: string; email: string; pipeline_status: string }[] };
+    const { data: people } = brandIds.length ? await admin.from("brand_contacts").select("id, brand_id, first_name, title, email, pipeline_status").eq("user_id", userId).in("brand_id", brandIds) : { data: [] as { id: string; brand_id: string; first_name: string; title: string; email: string; pipeline_status: string }[] };
     const records = [...(creators || []).map((r) => ({ ...r, table: "creators" as const, kind: "creator" as const })), ...(brands || []).map((r) => ({ ...r, table: "brands" as const, kind: "brand" as const }))];
     for (const record of records) {
       if (record.archived_at) continue;
@@ -514,7 +512,8 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
       // Brands: who is reachable there, who has said no, and what changes for each person.
       const lower = (e: unknown) => String(e || "").trim().toLowerCase();
       const team = record.kind === "brand" ? (people || []).filter((c) => c.brand_id === record.id) : [];
-      const general = new Set(record.kind === "brand" ? [lower((record as { contact_email?: string }).contact_email), lower((record as { secondary_email?: string }).secondary_email)].filter(Boolean) : []);
+      // A shared inbox (saved as a person titled "Shared inbox") speaks for the brand: its no closes the brand.
+      const general = new Set(team.filter((c) => /^shared inbox$/i.test(String(c.title || "").trim()) && c.email).map((c) => lower(c.email)));
       const closed = new Set(team.filter((c) => c.pipeline_status === "denied" && c.email).map((c) => lower(c.email)));
       const reach = new Set([...team.filter((c) => c.email).map((c) => lower(c.email)), ...(events || []).filter((e) => e.entity_id === record.id && e.direction === "out").map((e) => lower(e.counterpart))].filter(Boolean));
       const personMoves = new Map<string, { status: string; why: string }>();
@@ -1095,81 +1094,6 @@ async function replyDraft(admin: Admin, userId: string, rows: TokenRow[], thread
     if (e instanceof GmailError && e.status === 403 && e.reconnect) return { error: `Reconnect ${box} and allow “Manage drafts and send” for one-tap replies.`, status: 403, code: "needs_modify", url, mailbox: box };
     const status = e instanceof GmailError && e.status >= 400 && e.status < 500 ? e.status : 502;
     return { error: e instanceof Error ? e.message : "Couldn't make the reply", status, url, mailbox: box };
-  }
-}
-
-// ----- reply from the CRM itself (phones) ------------------------------------------
-//
-// Owner, Dec 3 2026: on a phone, Reply / Write opened the Gmail app (or Apple Mail) on its inbox — no app takes a
-// link to one conversation any more. So the CRM writes the reply itself: `reply_peek` reads what you are answering
-// (who, the subject, their words, your reply template); `reply_send` sends your words in that same Gmail thread,
-// from the mailbox that holds it, as Gmail's Reply would (In-Reply-To / References, your signature, the quote).
-// Only a thread the CRM tracked for YOU; a newer message from them since you opened it stops the send.
-
-const SEND_SCOPE = /gmail\.(send|compose|modify)/;
-type Peek = { ok: true; mailbox: string; from: string; to: string[]; subject: string; lead: string; latestId: string; theirs: { who: string; at: string; text: string; mine: boolean } };
-type PeekFail = { error: string; status: number; code?: string; url?: string; mailbox?: string };
-
-async function replyTarget(admin: Admin, userId: string, rows: TokenRow[], threadId: string) {
-  const { data: ev } = await admin.from("email_events").select("mailbox, entity_type, entity_id").eq("user_id", userId).eq("thread_id", threadId).neq("mailbox", "").order("at", { ascending: false }).limit(1).maybeSingle();
-  if (!ev?.mailbox) return { error: "That conversation isn't in your CRM.", status: 404 } as PeekFail;
-  const row = rows.find((r) => mailboxOf(r) === ev.mailbox);
-  if (!row) return { error: `${ev.mailbox} isn't connected any more — reconnect it in Settings to reply from here.`, status: 409, code: "not_connected", mailbox: ev.mailbox } as PeekFail;
-  const box = mailboxOf(row);
-  const url = threadUrl(box, threadId);
-  if (!SEND_SCOPE.test(row.scopes || "")) return { error: `Sending wasn't allowed when ${box} was connected — reconnect it and tick “Send email on your behalf”.`, status: 403, code: "needs_send", url, mailbox: box } as PeekFail;
-  const token = await accessToken(admin, row);
-  const thread = await gmail<{ messages?: Msg[] }>(token, `/threads/${threadId}?format=metadata&${THREAD_HEADERS.map((h) => `metadataHeaders=${h}`).join("&")}`)
-    .catch((e) => (e instanceof GmailError && e.status === 404 ? null : Promise.reject(e)));
-  if (!thread?.messages?.length) return { error: "That conversation is no longer in Gmail.", status: 404, code: "gone", mailbox: box } as PeekFail;
-  const real = thread.messages.filter((m) => !(m.labelIds || []).includes("DRAFT"));
-  const { latest } = pickTarget(real);
-  if (!latest) return { error: "Nothing left in that conversation to answer.", status: 404, code: "gone", url, mailbox: box } as PeekFail;
-  const sendAs = (await gmail<{ sendAs?: SendAs[] }>(token, "/settings/sendAs").catch(() => null))?.sendAs || [];
-  const own = new Set([...rows.map(mailboxOf), ...sendAs.map((s) => (s.sendAsEmail || "").toLowerCase())].filter(Boolean));
-  const sorted = [...real].sort((a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0));
-  const to = replyRecipients(latest, own, sorted);
-  if (!to.length) return { error: "Couldn't tell who to answer in that conversation.", status: 422, code: "no_recipient", url, mailbox: box } as PeekFail;
-  const from = pickSendAs(latest, own, sendAs, box);
-  const full = await gmail<Msg>(token, `/messages/${latest.id}?format=full`).catch(() => null);
-  const body = full ? replyBodyOf(full.payload) : { html: "", text: "" };
-  const head = (name: string) => latest.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";
-  return { row, token, box, url, latest, to, from, body, own, ev, head };
-}
-
-async function replyPeek(admin: Admin, userId: string, rows: TokenRow[], threadId: string): Promise<Peek | PeekFail> {
-  try {
-    const t = await replyTarget(admin, userId, rows, threadId);
-    if ("error" in t) return t;
-    const words = ownWords(t.body.text || htmlToText(t.body.html));
-    const lead = await replyLead(admin, userId, t.ev.entity_type, t.ev.entity_id);
-    const who = addressList(t.head("From"))[0] || "";
-    return { ok: true, mailbox: t.box, from: t.from.email, to: t.to, subject: replySubject(t.head("Subject")), lead, latestId: t.latest.id, theirs: { who, at: new Date(Number(t.latest.internalDate || 0) || Date.now()).toISOString(), text: words.length > 1500 ? `${words.slice(0, 1500).replace(/\s+\S*$/, "")}…` : words, mine: isMine(t.latest, t.own) } };
-  } catch (e) {
-    if (e instanceof GmailError && e.reconnect) return { error: "Gmail needs you to reconnect this mailbox in Settings.", status: 403, code: "reconnect" };
-    return { error: e instanceof Error ? e.message : "Couldn't read that conversation", status: e instanceof GmailError && e.status >= 400 && e.status < 500 ? e.status : 502 };
-  }
-}
-
-async function replySend(admin: Admin, userId: string, rows: TokenRow[], threadId: string, text: string, latestId: string): Promise<{ ok: true; from: string; to: string[] } | PeekFail> {
-  try {
-    const t = await replyTarget(admin, userId, rows, threadId);
-    if ("error" in t) return t;
-    // They (or you, elsewhere) wrote since you opened it: read that first — never answer an email you haven't seen.
-    if (latestId && t.latest.id !== latestId) return { error: "A newer email arrived in this conversation — read it, then send.", status: 409, code: "newer", mailbox: t.box };
-    const today = new Date().toISOString().slice(0, 10);
-    const sentToday = t.row.send_day === today ? t.row.send_count || 0 : 0;
-    if (sentToday >= SENDS_PER_DAY) return { error: `Daily sending limit reached for ${t.box} (${SENDS_PER_DAY}). It resets tomorrow.`, status: 429, mailbox: t.box };
-    const quote = quoteBlock(t.latest, t.body);
-    const quoted = { attr: quoteAttr(t.latest), text: t.body.text || htmlToText(t.body.html) };
-    const raw = replyRaw({ from: t.from.email, fromName: t.from.name, to: t.to, subject: replySubject(t.head("Subject")), messageId: t.head("Message-ID"), references: t.head("References"), html: sentHtml(text, t.from.signature, quote), text: sentText(text, t.from.signature, quoted) });
-    const sent = await gmail<{ id: string; threadId: string }>(t.token, "/messages/send", { method: "POST", body: JSON.stringify({ raw: b64url(new TextEncoder().encode(raw)), threadId }) });
-    await admin.from("gmail_tokens").update({ send_day: today, send_count: sentToday + 1 }).eq("id", t.row.id);
-    await recordSent(admin, t.row, rows, sent.id).catch(() => undefined);
-    return { ok: true, from: t.from.email, to: t.to };
-  } catch (e) {
-    if (e instanceof GmailError && e.reconnect) return { error: "Gmail needs you to reconnect this mailbox in Settings.", status: 403, code: "reconnect" };
-    return { error: e instanceof Error ? e.message : "Couldn't send it", status: e instanceof GmailError && e.status >= 400 && e.status < 500 ? e.status : 502 };
   }
 }
 
@@ -1862,7 +1786,7 @@ async function pickSender(admin: Admin, rows: TokenRow[], input: Record<string, 
 async function send(admin: Admin, rows: TokenRow[], input: Record<string, unknown>) {
   const threadId = typeof input.threadId === "string" && /^[0-9a-f]{6,40}$/i.test(input.threadId) ? input.threadId : "";
   const row = await pickSender(admin, rows, input, threadId);
-  if (!SEND_SCOPE.test(row.scopes || "")) throw new GmailError(`Sending wasn't allowed when ${row.email || "this mailbox"} was connected — reconnect it and tick “Send email on your behalf”.`, 403, true);
+  if (!(row.scopes || "").includes("gmail.send")) throw new GmailError(`Sending wasn't allowed when ${row.email || "this mailbox"} was connected — reconnect it and tick “Send email on your behalf”.`, 403, true);
   const today = new Date().toISOString().slice(0, 10);
   const sentToday = row.send_day === today ? row.send_count || 0 : 0;
   if (sentToday >= SENDS_PER_DAY) throw new GmailError(`Daily sending limit reached for ${row.email} (${SENDS_PER_DAY}). It resets tomorrow.`, 429);
@@ -1883,26 +1807,25 @@ async function send(admin: Admin, rows: TokenRow[], input: Record<string, unknow
     const original = last ? clean(header(last, "Subject"), 300) : "";
     if (!subject) subject = original && !/^re:/i.test(original) ? `Re: ${original}` : original;
   }
-  let raw = "";
-  if (input.signature === true && !threadId) {
-    // A new email written in the CRM (phones): sent as Gmail sends it — your words, then your Gmail signature.
-    const sendAs = (await gmail<{ sendAs?: SendAs[] }>(token, "/settings/sendAs").catch(() => null))?.sendAs || [];
-    const me = sendAs.find((x) => (x.sendAsEmail || "").toLowerCase() === mailboxOf(row)) || sendAs.find((x) => x.isPrimary);
-    const sig = me?.signature || "";
-    raw = replyRaw({ from: mailboxOf(row), fromName: me?.displayName || "", to, cc, subject, messageId: "", references: "", html: sentHtml(body, sig, ""), text: sentText(body, sig, null) });
-  } else {
-    headers.push(`Subject: =?UTF-8?B?${b64(subject)}?=`, "MIME-Version: 1.0", 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64");
-    raw = `${headers.join("\r\n")}\r\n\r\n${b64(body).replace(/(.{76})/g, "$1\r\n")}`;
-  }
+  headers.push(`Subject: =?UTF-8?B?${b64(subject)}?=`, "MIME-Version: 1.0", 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64");
+  const raw = `${headers.join("\r\n")}\r\n\r\n${b64(body).replace(/(.{76})/g, "$1\r\n")}`;
   const sent = await gmail<{ id: string; threadId: string }>(token, "/messages/send", { method: "POST", body: JSON.stringify({ raw: b64url(new TextEncoder().encode(raw)), ...(threadId ? { threadId } : {}) }) });
+  // From here on it HAS gone out: nothing below may turn that into an error (the person would send it again).
+  // The next sync files it if this bookkeeping fails.
   await admin.from("gmail_tokens").update({ send_day: today, send_count: sentToday + 1 }).eq("id", row.id);
-  // Record it right away so the CRM updates without waiting for the next sync.
-  const own = new Set(rows.map(mailboxOf).filter(Boolean));
-  const book = await addressBook(admin, row.user_id, own, true);
-  const meta = await gmail<Meta>(token, META_PATH(sent.id)).catch(() => null);
-  const events = meta ? await matchAll(admin, row.user_id, [{ ...meta, labelIds: Array.from(new Set([...(meta.labelIds || []), "SENT"])) }], book, own, mailboxOf(row)) : [];
-  if (events.length) await storeEvents(admin, events).catch(() => undefined);
-  const changed = await applyStatuses(admin, row.user_id, events.map((r) => r.entity_id));
+  let events: EventRow[] = [];
+  let changed = 0;
+  try {
+    // Record it right away so the CRM updates without waiting for the next sync.
+    const own = new Set(rows.map(mailboxOf).filter(Boolean));
+    const book = await addressBook(admin, row.user_id, own, true);
+    const meta = await gmail<Meta>(token, META_PATH(sent.id)).catch(() => null);
+    events = meta ? await matchAll(admin, row.user_id, [{ ...meta, labelIds: Array.from(new Set([...(meta.labelIds || []), "SENT"])) }], book, own, mailboxOf(row)) : [];
+    if (events.length) await storeEvents(admin, events).catch(() => undefined);
+    changed = await applyStatuses(admin, row.user_id, events.map((r) => r.entity_id));
+  } catch (e) {
+    console.error("send: sent, but filing it failed", e instanceof Error ? e.name : "error");
+  }
   return { id: sent.id, threadId: sent.threadId, from: row.email, events: events.length, statusChanges: changed };
 }
 
@@ -1986,7 +1909,7 @@ async function ensureWatch(admin: Admin, row: TokenRow) {
   return true;
 }
 
-const publicMailbox = (r: TokenRow) => ({ id: r.id, email: r.email, canRead: (r.scopes || "").includes("gmail.readonly"), canSend: SEND_SCOPE.test(r.scopes || ""), canModify: (r.scopes || "").includes("gmail.modify"), lastSyncAt: r.last_sync_at, error: r.sync_error || "", connectedAt: r.connected_at || null, sentToday: r.send_day === new Date().toISOString().slice(0, 10) ? r.send_count || 0 : 0, coverage: r.coverage && (r.coverage as { at?: string }).at ? readCoverage(r.coverage) : null });
+const publicMailbox = (r: TokenRow) => ({ id: r.id, email: r.email, canRead: (r.scopes || "").includes("gmail.readonly"), canSend: (r.scopes || "").includes("gmail.send"), canModify: (r.scopes || "").includes("gmail.modify"), lastSyncAt: r.last_sync_at, error: r.sync_error || "", connectedAt: r.connected_at || null, sentToday: r.send_day === new Date().toISOString().slice(0, 10) ? r.send_count || 0 : 0, coverage: r.coverage && (r.coverage as { at?: string }).at ? readCoverage(r.coverage) : null });
 
 Deno.serve(async (req) => {
   const cors = corsFor(req);
@@ -2330,20 +2253,6 @@ Deno.serve(async (req) => {
     if (!gmailId) return json({ error: "Invalid email" }, 400);
     const res = await cancelScheduledSend(admin, userId, rows, gmailId, "manual");
     return "ok" in res ? json({ ok: true }) : json({ error: res.error, ...(res.code ? { code: res.code } : {}) }, res.status);
-  }
-
-  if (action === "reply_peek" || action === "reply_send") {
-    const threadId = typeof input.threadId === "string" && /^[0-9a-f]{6,40}$/i.test(input.threadId) ? input.threadId : "";
-    if (!threadId) return json({ error: "Invalid conversation" }, 400);
-    if (action === "reply_peek") {
-      const res = await replyPeek(admin, userId, rows, threadId);
-      return "ok" in res ? json(res) : json({ error: res.error, ...(res.code ? { code: res.code } : {}), ...(res.url ? { url: res.url } : {}), ...(res.mailbox ? { mailbox: res.mailbox } : {}) }, res.status);
-    }
-    const text = typeof input.text === "string" ? input.text.replace(/\r\n?/g, "\n").slice(0, 20_000) : "";
-    if (!text.trim()) return json({ error: "Write something first." }, 400);
-    const latestId = typeof input.latestId === "string" && /^[0-9a-f]{6,40}$/i.test(input.latestId) ? input.latestId : "";
-    const res = await replySend(admin, userId, rows, threadId, text, latestId);
-    return "ok" in res ? json(res) : json({ error: res.error, ...(res.code ? { code: res.code } : {}), ...(res.url ? { url: res.url } : {}), ...(res.mailbox ? { mailbox: res.mailbox } : {}) }, res.status);
   }
 
   if (action === "reply_draft") {

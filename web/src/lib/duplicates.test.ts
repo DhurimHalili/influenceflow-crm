@@ -37,9 +37,9 @@ const three = creatorDuplicates([c("x", { contact_email: "z@z.com" }), c("y", { 
 eq("chained matches form one group", three.map((g) => g.ids), [["x", "y", "z"]]);
 
 const brands = brandDuplicates([
-  { id: "1", archived_at: null, name: "Nord Audio", domain: "https://www.nordaudio.com/", contact_email: "", secondary_email: "" },
-  { id: "2", archived_at: null, name: "NORD audio GmbH", domain: "nordaudio.com", contact_email: "hi@nordaudio.com", secondary_email: "" },
-  { id: "3", archived_at: null, name: "Keychron", domain: "", contact_email: "", secondary_email: "" },
+  { id: "1", archived_at: null, name: "Nord Audio", domain: "https://www.nordaudio.com/" },
+  { id: "2", archived_at: null, name: "NORD audio GmbH", domain: "nordaudio.com" },
+  { id: "3", archived_at: null, name: "Keychron", domain: "" },
 ]);
 eq("brands: same website", brands.map((g) => [g.ids, g.reasons]), [[["1", "2"], ["domain"]]]);
 

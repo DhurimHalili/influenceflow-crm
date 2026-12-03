@@ -16,7 +16,7 @@ const wrongOf = shared((creators: Creator[], brands: Brand[], contacts: BrandCon
   for (const x of contacts) people.set(x.brand_id, [...(people.get(x.brand_id) || []), x.email]);
   const recs = [
     ...creators.filter((c) => !c.archived_at).map((c) => ({ id: c.id, kind: "creator" as const, addresses: [c.contact_email, ...(c.team || []).filter((m) => !m.removed).map((m) => m.email)] })),
-    ...brands.filter((b) => !b.archived_at).map((b) => ({ id: b.id, kind: "brand" as const, addresses: [b.contact_email, ...(people.get(b.id) || [])] })),
+    ...brands.filter((b) => !b.archived_at).map((b) => ({ id: b.id, kind: "brand" as const, addresses: people.get(b.id) || [] })),
   ];
   return openBounces(recs, bounces, events);
 });

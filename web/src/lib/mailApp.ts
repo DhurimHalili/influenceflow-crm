@@ -2,12 +2,13 @@
 // Safari and nothing happens; open the Gmail app, Mail or whatever app the phone has, chosen once or every time").
 // Gmail's website on a phone ignores its own compose links (it shows the inbox), so phones open a real mail app.
 // Pure rules here (+ mailApp.test.ts); the chooser and the launching live in components/MailApp.tsx.
-// Owner, Dec 3 2026 (later): "it opens Gmail or Mail but not the conversation, nor a new email". No phone app takes a
-// link to one conversation (Gmail dropped it), and Gmail's compose link often lands on the inbox. So phones write
-// HERE: a sheet in the CRM that sends from your Gmail, in the same thread, with your signature (components/MailSheet).
+// Owner, Dec 3 2026 (later): no phone mail app can be opened at one conversation or a search (Gmail iOS dropped its
+// thread link and has no search link; its compose link can land on the inbox from a cold start). So a phone opens the
+// app and the person's address is copied first (components/MailApp.tsx `launch`): one paste in Gmail's search finds
+// the conversation, one paste in To writes to them. (An in-CRM writing sheet was tried and removed the same day.)
 
 export type Platform = "ios" | "android" | "desktop";
-export type MailApp = "here" | "web" | "gmail" | "outlook" | "mail" | "spark";
+export type MailApp = "web" | "gmail" | "outlook" | "mail" | "spark";
 export type MailChoice = MailApp | "ask";
 
 /** iPadOS says "Macintosh" — a touch screen on a Mac UA is an iPad. */
@@ -19,27 +20,23 @@ export function platformOf(ua: string, touchPoints = 0): Platform {
 
 type AppInfo = { label: string; short: string; on: Platform[]; note: Partial<Record<Platform, string>> };
 export const MAIL_APPS: Record<MailApp, AppInfo> = {
-  here: { label: "Here in the CRM", short: "the CRM", on: ["ios", "android", "desktop"], note: { ios: "Sends from your Gmail — replies stay in the conversation, with your signature", android: "Sends from your Gmail — replies stay in the conversation, with your signature", desktop: "Sends from your Gmail without leaving the CRM" } },
-  gmail: { label: "Gmail app", short: "Gmail", on: ["ios", "android"], note: { ios: "Opens on its inbox — a reply waits in Drafts", android: "Replies wait in the conversation, ready to send" } },
+  gmail: { label: "Gmail app", short: "Gmail", on: ["ios", "android"], note: { ios: "Their address is copied — paste it in Gmail's search", android: "Their address is copied — paste it in Gmail's search" } },
   mail: { label: "Mail", short: "Mail", on: ["ios", "android", "desktop"], note: { ios: "Or whichever mail app is your iPhone's default", android: "Your phone's default mail app — or it asks", desktop: "Your computer's default mail app" } },
   outlook: { label: "Outlook app", short: "Outlook", on: ["ios", "android"], note: { ios: "Microsoft Outlook", android: "Microsoft Outlook" } },
   spark: { label: "Spark", short: "Spark", on: ["ios"], note: { ios: "Spark by Readdle" } },
   web: { label: "Gmail in the browser", short: "Gmail", on: ["ios", "android", "desktop"], note: { desktop: "Opens Gmail in a new tab, in the right mailbox", ios: "Phones often get Gmail's inbox, not a new email", android: "Phones often get Gmail's inbox, not a new email" } },
 };
 /** The apps offered on this device, best first. */
-export const appsFor = (p: Platform): MailApp[] => (p === "desktop" ? ["web", "here", "mail"] : p === "ios" ? ["here", "gmail", "mail", "outlook", "spark", "web"] : ["here", "gmail", "outlook", "mail", "web"]);
-/** First run: a computer keeps Gmail in the browser; a phone writes here (the only way that opens the conversation). */
-export const defaultChoice = (p: Platform): MailChoice => (p === "desktop" ? "web" : "here");
-/** Stored choices carry a version: a phone's app picked before "here" existed opened only the inbox — it moves to here once. */
-export const CHOICE_VERSION = 2;
+export const appsFor = (p: Platform): MailApp[] => (p === "desktop" ? ["web", "mail"] : p === "ios" ? ["gmail", "mail", "outlook", "spark", "web"] : ["gmail", "outlook", "mail", "web"]);
+/** First run: a computer keeps Gmail in the browser; a phone opens the Gmail app. */
+export const defaultChoice = (p: Platform): MailChoice => (p === "desktop" ? "web" : "gmail");
 export const labelOf = (app: MailApp, p: Platform) => (app === "mail" && p === "ios" ? "Apple Mail" : app === "mail" ? "Default mail app" : MAIL_APPS[app].label);
 
-/** Stored per device (localStorage): a phone and a laptop want different apps. Anything odd = the default. */
+/** Stored per device (localStorage): a phone and a laptop want different apps. Anything odd (incl. the removed
+ *  in-CRM sheet, "here") = the default. */
 export function readChoice(raw: string | null, p: Platform): MailChoice {
   try {
-    const stored = raw ? (JSON.parse(raw) as { app?: unknown; v?: unknown }) : null;
-    const v = stored?.app;
-    if (p !== "desktop" && stored && stored.v !== CHOICE_VERSION && v !== "here" && v !== "ask") return "here";
+    const v = raw ? (JSON.parse(raw) as { app?: unknown } | null)?.app : undefined;
     if (v === "ask") return "ask";
     if (typeof v === "string" && v in MAIL_APPS && MAIL_APPS[v as MailApp].on.includes(p)) return v as MailApp;
   } catch { /* default */ }
@@ -86,8 +83,7 @@ export const threadWebUrl = (mailbox: string, threadId: string) => `https://mail
  * template, the quote, your signature) and the app opens — the draft is in that conversation / Drafts. "compose" =
  * an app the CRM can't open without a new email: a "Re:" email to them. "web" = Gmail in a tab, at the draft.
  */
-export function replyMode(app: MailApp, p: Platform): "here" | "web" | "draft" | "compose" {
-  if (app === "here") return "here";
+export function replyMode(app: MailApp, p: Platform): "web" | "draft" | "compose" {
   if (app === "web") return "web";
   if (app === "gmail") return p === "desktop" ? "web" : "draft";
   if (p === "ios") return "draft";
@@ -95,7 +91,6 @@ export function replyMode(app: MailApp, p: Platform): "here" | "web" | "draft" |
 }
 /** Opens the app itself (to its inbox / the conversation) after a reply draft was made. "" = it can't be opened alone. */
 export function openHref(app: MailApp, p: Platform, mailbox: string, threadId: string): string {
-  if (app === "here") return "";
   if (app === "web" || (app === "gmail" && p !== "ios")) return threadWebUrl(mailbox, threadId); // Android: Gmail opens its own links
   if (p !== "ios") return "";
   return app === "gmail" ? "googlegmail://" : app === "outlook" ? "ms-outlook://" : app === "spark" ? "readdle-spark://" : "message://";

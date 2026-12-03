@@ -8,6 +8,7 @@ import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
 import { dateFmt } from "../lib/days";
 import { KIND_LABEL, loadHandled, loadInbound, setInbound, useInbound, websiteOf, type InboundLead } from "../lib/inbound";
+import { personFromAddress } from "../lib/inboxPerson";
 import { hasSupabase } from "../lib/supabase";
 
 // Inbound (owner, Dec 1 2026): people not in your CRM who wrote because they want to work with you — brands wanting
@@ -46,10 +47,10 @@ export default function InboundPage() {
       const site = websiteOf(l.email);
       const b = data.addBrand({ ...brandValue({ ...blankBrand, name, domain: site, notes: note, pipeline_status: "inbound" }) });
       id = b.id;
-      // The person who wrote is a person at the brand (their own lane, their own follow-ups).
-      const [first, ...rest] = (l.name || "").split(" ");
-      if (l.name && l.name !== name) data.addContact({ brand_id: b.id, first_name: first || "", last_name: rest.join(" "), title: "", email: l.email, linkedin_url: "", country: "", pipeline_status: "inbound", date_contacted: null, notes: "Wrote to you first." });
-      else data.updateBrand(b.id, { contact_email: l.email });
+      // Whoever wrote is one of the brand's people (their own lane, their own follow-ups) — a shared inbox too.
+      const [first, ...rest] = (l.name || "").trim().split(/\s+/);
+      const who = l.name && l.name !== name ? { first_name: first || "", last_name: rest.join(" "), title: "" } : personFromAddress(l.email) || { first_name: l.email, last_name: "", title: "" };
+      data.addContact({ brand_id: b.id, ...who, email: l.email, linkedin_url: "", country: "", pipeline_status: "inbound", date_contacted: null, notes: "Wrote to you first." });
     } else {
       const c = data.addCreator(draftToCreator({ ...emptyDraft, name, contact_email: l.email, pipeline_status: "inbound", notes: note }));
       id = c.id;

@@ -75,7 +75,7 @@ export type ThreadInfo = {
 /** What happens when the clock runs out: another follow-up, or (after the cap) a fresh thread. */
 export type NextStep = "followup" | "new-thread";
 
-/** who = for a brand with several people: whose conversation this is ("Anna Berg", "General email"). */
+/** who = for a brand with several people: whose conversation this is ("Anna Berg", or an address not saved yet). */
 /** others = the brand's list flag only: everyone else there who needs you now too (the flag says "2 people", not just one). */
 export type FollowupState = ({ thread?: ThreadInfo; who?: string; others?: Owed[] }) & (
   /** covered = someone else at the same brand answered: no need to chase this person (by = who, at = when). */
@@ -682,18 +682,18 @@ export function chaseList(creators: Creator[], brands: Brand[], followups: Follo
 // ----- a brand's people ----------------------------------------------------------
 //
 // An agency writes to several people at one brand (the partnerships lead, the
-// influencer manager, the general inbox). Each one is a LANE: their own emails,
+// influencer manager, a shared inbox saved as a person). Each one is a LANE: their own emails,
 // their own follow-up clock and threads. Mail is matched to a person by address;
 // a colleague who answers in someone's thread joins that person's lane. Once
 // anyone at the brand really answers, nobody else there is chased ("covered").
 
-export type LaneKind = "person" | "general" | "second" | "other";
+export type LaneKind = "person" | "other";
 export type Lane = {
   key: string;
   kind: LaneKind;
   contact?: BrandContact;
   email: string;
-  /** "Anna Berg" · "General email" (or your label) · an address you haven't saved. */
+  /** "Anna Berg" · an address you haven't saved. */
   label: string;
   title: string;
   events: EmailEvent[];
@@ -723,8 +723,6 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
     seeds.push(x);
   };
   for (const c of contacts) seed({ key: `p:${c.id}`, kind: "person", contact: c, email: low(c.email), label: `${c.first_name} ${c.last_name}`.trim() || low(c.email), title: c.title || "" });
-  seed({ key: "general", kind: "general", email: low(brand.contact_email), label: (brand.contact_email_label || "").trim() || "General email", title: "" });
-  seed({ key: "second", kind: "second", email: low(brand.secondary_email), label: (brand.secondary_email_label || "").trim() || "Second email", title: "" });
   const mail = [...events].sort((a, b) => a.at.localeCompare(b.at));
   // Who each thread belongs to: the first saved person it was with.
   const threadLane = new Map<string, string>();
@@ -743,9 +741,9 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
     }
     const l = laneEvents.get(k); if (l) l.push(e); else laneEvents.set(k, [e]);
   }
-  // Touches logged by hand: to the person you picked; older ones (no person) to the general inbox, else the one person.
+  // Touches logged by hand: to the person you picked; older ones (no person) to the one person there is.
   const withMail = seeds.filter((s) => laneEvents.has(s.key));
-  const fallback = seeds.find((s) => s.key === "general" && s.email) || (withMail.length === 1 ? withMail[0] : seeds.length === 1 ? seeds[0] : undefined);
+  const fallback = withMail.length === 1 ? withMail[0] : seeds.length === 1 ? seeds[0] : undefined;
   const laneFollowups = new Map<string, Followup[]>();
   for (const f of followups) {
     const k = f.contact_id && seeds.some((s) => s.key === `p:${f.contact_id}`) ? `p:${f.contact_id}` : fallback?.key;
@@ -754,7 +752,10 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
   }
   if (!seeds.length) return [];
   const anyTouch = laneEvents.size > 0 || laneFollowups.size > 0;
-  const lanes: Lane[] = seeds.filter((s) => laneEvents.has(s.key) || laneFollowups.has(s.key) || s.kind === "person" || s.kind === "general").map((s) => {
+  // An address you removed from the brand's people stays away until it writes again after that.
+  const hidden = new Map((brand.people_hidden || []).map((h) => [low(h.email), h.at]));
+  const away = (s: (typeof seeds)[number]) => s.kind === "other" && hidden.has(s.email) && !(laneEvents.get(s.key) || []).some((e) => e.direction === "in" && e.at > (hidden.get(s.email) || ""));
+  const lanes: Lane[] = seeds.filter((s) => (laneEvents.has(s.key) || laneFollowups.has(s.key) || s.kind === "person") && !away(s)).map((s) => {
     const ev = laneEvents.get(s.key) || [];
     const fu = laneFollowups.get(s.key) || [];
     // A person who said no for themselves is closed, saved or not (the brand stays open for the others).
@@ -764,9 +765,9 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
     const record = {
       ...brand,
       pipeline_status: personal || brand.pipeline_status,
-      // The brand's contact date stands for the general inbox only when nobody there has any touch on file
-      // (else it would invent a "first contact" with an inbox you never wrote to).
-      date_contacted: s.contact ? (ev.length || fu.length ? s.contact.date_contacted : anyTouch ? null : s.contact.date_contacted) : s.kind === "general" && !anyTouch ? brand.date_contacted : null,
+      // A person's own contact date counts only when nobody there has any touch on file (else it would invent a
+      // "first contact" with someone you never wrote to); an unsaved address has none.
+      date_contacted: s.contact ? (ev.length || fu.length ? s.contact.date_contacted : anyTouch ? null : s.contact.date_contacted) : null,
       lost_at: personal === "denied" ? s.contact?.lost_at || brand.lost_at : brand.lost_at,
       primary_thread: "", primary_thread_at: null,
     };

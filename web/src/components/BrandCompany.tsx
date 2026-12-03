@@ -1,19 +1,19 @@
-import { BadgeCheck, Building2, ExternalLink, Linkedin, Pencil, Search } from "lucide-react";
+import { BadgeCheck, Building2, CalendarCheck, ExternalLink, Globe, Linkedin, Pencil, Share2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useData } from "../contexts/DataContext";
 import { useMatch } from "../contexts/MatchContext";
 import { useToast } from "../contexts/ToastContext";
 import { brandDomain } from "../lib/match";
-import type { Brand, BrandContact, SocialLink } from "../types";
+import { dateLabel, daysAgoLabel } from "../lib/utils";
+import type { Brand, SocialLink } from "../types";
 import { TierPanel } from "./BrandTiers";
-import { PeopleFinder } from "./PeopleFinder";
 import { CompanyCard } from "./CompanyLens";
 import { companyView } from "../lib/companyFacts";
+import { SocialList } from "./SocialIcon";
 import { Button } from "./ui";
 
-// Who to reach at a brand: its LinkedIn page (only from a source tied to its own website — their site,
-// Wikidata, Hunter — or pasted by you), company facts, one-tap LinkedIn searches for the people who
-// decide on creator deals, and the people finder (components/PeopleFinder.tsx: Apollo first, by your ranked titles).
+// The brand's Company tab: the website, when you first reached them, their socials, the LinkedIn page (only from a
+// source tied to its own website — their site, Wikidata, Hunter — or pasted by you), its size tier and company facts.
 
 /** A LinkedIn company / showcase / school page, cleaned — "" when it isn't one. */
 function companyPage(url: string | undefined | null): string {
@@ -34,17 +34,7 @@ const VIA: Record<string, { label: string; tip: string; sure: boolean }> = {
   apollo: { label: "Apollo, by website", tip: "Apollo's company record for their website lists this page. Worth a glance before you rely on it.", sure: false },
 };
 
-/** Searches for the people who say yes to creator deals. */
-const ROLES: { label: string; words: string }[] = [
-  { label: "Partnerships", words: "partnerships" },
-  { label: "Influencer marketing", words: "influencer" },
-  { label: "Creator / affiliate", words: "creator affiliate" },
-  { label: "Marketing", words: "marketing" },
-  { label: "Brand & social", words: "brand social" },
-  { label: "Founder", words: "founder" },
-];
-
-export function BrandReach({ brand, contacts }: { brand: Brand; contacts: BrandContact[] }) {
+export function BrandCompany({ brand, onEdit }: { brand: Brand; onEdit: (focus?: string) => void }) {
   const data = useData();
   const m = useMatch();
   const { toast } = useToast();
@@ -79,12 +69,16 @@ export function BrandReach({ brand, contacts }: { brand: Brand; contacts: BrandC
     toast("LinkedIn page saved.", "success", { label: "Undo", run: () => data.updateBrand(brand.id, { socials: before }, { quiet: true }) });
     setEditing(false); setTyped("");
   };
-  const search = (words: string) => slug.startsWith("company/")
-    ? `https://www.linkedin.com/${slug}/people/?keywords=${encodeURIComponent(words)}`
-    : `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(`${words} ${brand.name}`)}`;
   const viaInfo = VIA[via];
 
-  return <div className="reach">
+  const site = brand.domain ? (/^https?:\/\//.test(brand.domain) ? brand.domain : `https://${brand.domain}`) : "";
+  const socials = brand.socials || [];
+  return <div className="reach bco">
+    <dl className="bco-facts">
+      <div><dt><Globe size={13} aria-hidden="true" /> Website</dt><dd>{site ? <a href={site} target="_blank" rel="noopener noreferrer" className="bco-link">{brand.domain}<ExternalLink size={12} aria-hidden="true" /></a> : <button type="button" className="bco-add" onClick={() => onEdit()}>Add their website</button>}</dd></div>
+      <div><dt><CalendarCheck size={13} aria-hidden="true" /> {brand.pipeline_status === "inbound" ? "Reached out to you" : "First contact"}</dt><dd>{brand.date_contacted ? <><b>{dateLabel(brand.date_contacted)}</b><small>{daysAgoLabel(brand.date_contacted)}</small></> : <span className="muted">Not contacted yet</span>}</dd></div>
+      <div className="bco-socials"><dt><Share2 size={13} aria-hidden="true" /> Socials{socials.length > 1 ? ` · ${socials.length}` : ""}</dt><dd>{socials.length ? <SocialList socials={socials} /> : <button type="button" className="bco-add" onClick={() => onEdit()}>Add Instagram, TikTok, YouTube…</button>}</dd></div>
+    </dl>
     <div className={`reach-li${page ? " found" : ""}`}>
       <span className="reach-li-mark" aria-hidden="true"><Linkedin size={18} /></span>
       <div className="reach-li-main">
@@ -111,11 +105,5 @@ export function BrandReach({ brand, contacts }: { brand: Brand; contacts: BrandC
     <TierPanel brand={brand} view={view} />
     <CompanyCard view={view} found={found} brand={brand} linkedin={page} checked={!!co?.wdf_at || !domain} paidNote={canFacts ? `“Company facts” asks ${services.join(", then ")} for an estimate${apollo?.configured ? " (1 Apollo credit)" : ""}.` : undefined} />
 
-    <PeopleFinder key={brand.id} brand={brand} contacts={contacts} />
-
-    <div className="reach-find">
-      <small><Search size={12} aria-hidden="true" /> Or search LinkedIn yourself{page ? ` — inside ${brand.name}'s page` : ""}</small>
-      <div className="reach-chips">{ROLES.map((r) => <a key={r.label} href={search(r.words)} target="_blank" rel="noopener noreferrer">{r.label}<ExternalLink size={11} aria-hidden="true" /></a>)}</div>
-    </div>
   </div>;
 }

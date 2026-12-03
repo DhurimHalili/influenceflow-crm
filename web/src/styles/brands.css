@@ -193,18 +193,6 @@
 .reach-li-form input[aria-invalid="true"] { border-color: var(--danger); }
 .reach-err { color: var(--danger); font-size: 11.5px; }
 .reach-li-actions { display: flex; gap: 6px; align-items: center; }
-.reach-facts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.reach-facts li { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-solid); color: var(--text-soft); font-size: 12px; }
-.reach-facts li svg { color: var(--accent); flex: none; }
-.reach-facts li b { color: var(--text); font-weight: 650; }
-.reach-facts li.reach-src { border-style: dashed; color: var(--muted); font-size: 11px; }
-.reach-find { display: grid; gap: 7px; }
-.reach-find > small { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; font-weight: 600; }
-.reach-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.reach-chips a { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-solid); color: var(--text); font-size: 12.5px; font-weight: 600; text-decoration: none; transition: border-color .15s ease-out, color .15s ease-out, background .15s ease-out; }
-.reach-chips a svg { color: var(--muted); }
-.reach-chips a:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface-solid)); }
-.reach-chips a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .reach-people { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-solid); }
 .reach-people-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; }
 .reach-people-head > span { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }

@@ -16,8 +16,8 @@ import { withDealMath } from "../lib/deal";
 
 type NewCreator = Omit<Creator, "id" | "user_id" | "created_at" | "status_updated_at" | "archived_at" | "on_roster" | "followup_count" | "last_followup_at" | "lost_reason" | "lost_at" | "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label"> &
   Partial<Pick<Creator, "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label">>;
-type NewBrand = Omit<Brand, "id" | "user_id" | "created_at" | "archived_at" | "lost_reason" | "lost_at" | "status_updated_at" | "draft_subject" | "draft_body" | "secondary_email" | "secondary_email_label"> &
-  Partial<Pick<Brand, "draft_subject" | "draft_body" | "secondary_email" | "secondary_email_label">>;
+type NewBrand = Omit<Brand, "id" | "user_id" | "created_at" | "archived_at" | "lost_reason" | "lost_at" | "status_updated_at" | "draft_subject" | "draft_body"> &
+  Partial<Pick<Brand, "draft_subject" | "draft_body">>;
 type UpdateOpts = { quiet?: boolean; activity?: string };
 type NewContact = Omit<BrandContact, "id" | "user_id" | "created_at" | "lost_reason" | "lost_at">;
 type NewCampaign = Omit<Campaign, "id" | "user_id" | "created_at" | "archived_at" | "creator_payout" | "lost_reason" | "lost_at" | "payment_status" | "invoice_due" | "paid_at" | "payout_status" | "payout_model" | "creator_fees"> &
@@ -58,7 +58,8 @@ type DataContextValue = WorkspaceData & {
   addBrand: (value: NewBrand) => Brand;
   updateBrand: (id: string, value: Partial<Brand>, opts?: UpdateOpts) => void;
   completeAction: (kind: "creator" | "brand", id: string) => void;
-  addBrands: (values: NewBrand[]) => number;
+  /** `people[i]` = the people brand i starts with (its address columns) — saved with it in one go. */
+  addBrands: (values: NewBrand[], people?: Omit<NewContact, "brand_id">[][]) => number;
   findBrandDuplicates: (name: string, domain: string, ignoreId?: string, links?: string[]) => DuplicateMatch[];
   mergeBrands: (keepId: string, removeId: string, merged: Partial<Brand>) => Promise<boolean>;
   /** Your verdict on a reply Gmail read as a (maybe) no: 'no' = they said no, 'ok' = they didn't. Saved on the server so Gmail never reads it again. */
@@ -66,6 +67,8 @@ type DataContextValue = WorkspaceData & {
   addContact: (value: NewContact) => BrandContact;
   updateContact: (id: string, value: Partial<BrandContact>) => void;
   deleteContact: (id: string) => void;
+  /** Undo of deleteContact: the same person (same id, plan and history links) comes back. */
+  restoreContact: (contact: BrandContact) => void;
   /** A brand's email order (Budget owner / Plan B / Leave out): many people at once, one activity line (or none). */
   setPlans: (brandId: string, plans: { id: string; plan: StoredPlan | null }[], activity?: string) => void;
   addCampaign: (value: NewCampaign) => Campaign;
@@ -154,8 +157,6 @@ const upgradeWorkspace = (value: WorkspaceData, userId: string): WorkspaceData =
     ...b,
     draft_subject: b.draft_subject || "",
     draft_body: b.draft_body || "",
-    secondary_email: b.secondary_email || "",
-    secondary_email_label: b.secondary_email_label || "",
     status_updated_at: b.status_updated_at || b.created_at || new Date().toISOString(),
     priority: b.priority || "none",
     next_action_date: b.next_action_date || null,
@@ -845,8 +846,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
       notes: sanitize(value.notes),
       draft_subject: value.draft_subject || "",
       draft_body: value.draft_body || "",
-      secondary_email: value.secondary_email || "",
-      secondary_email_label: value.secondary_email_label || "",
       date_contacted: contactDateFor(value.pipeline_status, value.date_contacted),
       status_updated_at: new Date().toISOString(),
       created_at: new Date().toISOString(),
@@ -858,7 +857,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return brand;
   };
 
-  const addBrands = (values: NewBrand[]) => {
+  const addBrands = (values: NewBrand[], people: Omit<NewContact, "brand_id">[][] = []) => {
     const stamp = new Date().toISOString();
     const additions = values.map((value) => ({
       ...value,
@@ -869,8 +868,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
       notes: sanitize(value.notes),
       draft_subject: value.draft_subject || "",
       draft_body: value.draft_body || "",
-      secondary_email: value.secondary_email || "",
-      secondary_email_label: value.secondary_email_label || "",
       date_contacted: contactDateFor(value.pipeline_status, value.date_contacted),
       status_updated_at: stamp,
       created_at: stamp,
@@ -878,7 +875,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       lost_reason: "",
       lost_at: null,
     }));
-    setData((current) => addActivity({ ...current, brands: [...additions, ...current.brands] }, `${additions.length} brands imported`, "system"));
+    const folks: BrandContact[] = additions.flatMap((brand, i) => (people[i] || []).map((value) => ({
+      ...value, id: uid(), user_id: userId, brand_id: brand.id,
+      first_name: sanitize(value.first_name), last_name: sanitize(value.last_name), notes: sanitize(value.notes),
+      date_contacted: contactDateFor(value.pipeline_status, value.date_contacted), created_at: stamp, lost_reason: "", lost_at: null,
+    })));
+    setData((current) => addActivity({ ...current, brands: [...additions, ...current.brands], contacts: [...folks, ...current.contacts] }, `${additions.length} brands imported${folks.length ? ` with ${folks.length} people` : ""}`, "system"));
     return additions.length;
   };
 
@@ -941,13 +943,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       current.activities.filter((a) => a.entity_id === removeId).forEach((a) => syncedActivities.current.delete(a.id));
       const activities = current.activities.map((a) => (a.entity_id === removeId ? { ...a, entity_id: keepId } : a));
       const emailEvents = (current.emailEvents || []).filter((e) => !(e.entity_id === removeId && (current.emailEvents || []).some((k) => k.entity_id === keepId && k.gmail_id === e.gmail_id))).map((e) => (e.entity_id === removeId ? { ...e, entity_id: keepId } : e));
-      const lost = [kept?.contact_email, kept?.secondary_email, removed?.contact_email, removed?.secondary_email].map((e) => (e || "").trim()).filter((e, i, all) => e && all.findIndex((x) => x.toLowerCase() === e.toLowerCase()) === i);
-      // An address that drops off the kept brand becomes one of its contacts, so Gmail still files that mail here.
-      const keptNow = brands.find((item) => item.id === keepId);
-      const have = new Set([keptNow?.contact_email, keptNow?.secondary_email, ...contacts.filter((c) => c.brand_id === keepId).map((c) => c.email)].map((e) => (e || "").trim().toLowerCase()));
-      const stamp = new Date().toISOString();
-      const extraContacts: BrandContact[] = lost.filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && !have.has(e.toLowerCase())).map((email) => ({ id: uid(), user_id: userId, brand_id: keepId, first_name: sanitize(email.split("@")[0]).slice(0, 60), last_name: "", title: "", email: email.toLowerCase(), linkedin_url: "", pipeline_status: keptNow?.pipeline_status || "contacted", date_contacted: keptNow?.date_contacted || null, notes: `Kept from merging ${removed?.name || "a duplicate"}`, lost_reason: "", lost_at: null, created_at: stamp }));
-      return addActivity({ ...current, brands, contacts: [...extraContacts, ...contacts], campaigns, meetings, followups, activities, emailEvents }, `Merged ${removed?.name} into ${kept?.name}; contacts, emails and history moved over`, "brand", keepId);
+      return addActivity({ ...current, brands, contacts, campaigns, meetings, followups, activities, emailEvents }, `Merged ${removed?.name} into ${kept?.name}; contacts, emails and history moved over`, "brand", keepId);
     });
     return true;
   };
@@ -1026,6 +1022,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
         contact?.brand_id,
       );
     });
+  };
+
+  const restoreContact = (contact: BrandContact) => {
+    // Not deleted after all: drop it from the pending deletes (if the delete already ran, the next save inserts it again).
+    const cur = deletedRef.current;
+    if ((cur.contacts || []).includes(contact.id)) writeDeleted({ ...cur, contacts: (cur.contacts || []).filter((x) => x !== contact.id) });
+    setData((current) => current.contacts.some((c) => c.id === contact.id) ? current : addActivity({ ...current, contacts: [contact, ...current.contacts] }, `${`${contact.first_name} ${contact.last_name}`.trim() || "Brand contact"} restored`, "brand", contact.brand_id));
   };
 
   const addCampaign = (value: NewCampaign) => {
@@ -1417,6 +1420,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       addContact,
       updateContact,
       deleteContact,
+      restoreContact,
       setPlans,
       addCampaign,
       updateCampaign,

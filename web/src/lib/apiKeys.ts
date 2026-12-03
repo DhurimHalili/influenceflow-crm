@@ -20,11 +20,11 @@ export type SaveResult = { ok: true; service: Service; slot: number; hint: strin
 export const AI_SERVICES: Service[] = ["gemini", "groq", "cloudflare", "openrouter"];
 
 /** Calls brand-match; errors come back as plain words (+ which field was wrong). */
-export async function keysCall<T>(body: Record<string, unknown>): Promise<{ data?: T; error?: string; field?: string }> {
+export async function keysCall<T>(body: Record<string, unknown>): Promise<{ data?: T; error?: string; field?: string; fix?: string; status?: number }> {
   const { data, error } = await supabase.functions.invoke("brand-match", { body });
   if (!error) return { data: data as T };
   const res = (error as { context?: Response }).context;
-  try { const parsed = res ? ((await res.clone().json()) as { error?: string; field?: string }) : null; if (parsed?.error) return { error: parsed.error, field: parsed.field }; } catch { /* plain message below */ }
+  try { const parsed = res ? ((await res.clone().json()) as { error?: string; field?: string; fix?: string }) : null; if (parsed?.error) return { error: parsed.error, field: parsed.field, fix: parsed.fix, status: res?.status }; } catch { /* plain message below */ }
   return { error: "The server didn't answer — nothing changed. Try again in a moment." };
 }
 

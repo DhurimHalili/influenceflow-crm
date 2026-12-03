@@ -223,15 +223,16 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   }, [askKey]);
   const nextStep = state && (state.kind === "waiting" || state.kind === "due") ? state.next : undefined;
   const lastBox = () => [...touches].reverse().find((t) => t.mailbox)?.mailbox || "";
+  // A brand has people, not one address: write to whoever the conversation was last with, else its first person.
+  const toAddr = () => "contact_email" in record ? record.contact_email || "" : [...touches].reverse().find((t) => t.counterpart && t.counterpart.includes("@"))?.counterpart || data.contacts.find((c) => c.brand_id === record.id && c.email)?.email || "";
   const composeUrl = () => {
     const box = lastBox();
-    const to = record.contact_email || "";
+    const to = toAddr();
     return `https://mail.google.com/mail/?${box ? `authuser=${encodeURIComponent(box)}&` : ""}view=cm&fs=1&to=${encodeURIComponent(to)}`;
   };
   // In the app this device uses (Gmail in a tab on a computer, the Gmail / Mail app on a phone).
-  // Parked day: Gmail can schedule it for the next working day; the CRM's sheet would send it now.
-  const writeNew = (e: { preventDefault: () => void }) => { e.preventDefault(); mail.compose({ to: record.contact_email || "", mailbox: lastBox(), name: record.name }, undefined, parkedHere); };
-  const appName = mail.choice === "here" ? "" : mail.choice === "ask" || mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
+  const writeNew = (e: { preventDefault: () => void }) => { e.preventDefault(); mail.compose({ to: toAddr(), mailbox: lastBox(), name: record.name }); };
+  const appName = mail.choice === "ask" || mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
   const snooze = (until: string | null, message: string) => {
     update({ followup_snooze_until: until });
     setMenu("");
