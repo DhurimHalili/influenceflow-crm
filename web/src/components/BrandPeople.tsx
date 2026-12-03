@@ -1,10 +1,10 @@
-import { AlertTriangle, ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, Globe2, GripVertical, Hand, Inbox, Layers, Pin, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowRight, BellRing, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, Globe2, GripVertical, Hand, Inbox, Layers, Pin, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
 import { useChase } from "../hooks/useChase";
 import { copyText } from "../lib/clipboard";
-import { brandLanes, flagFor, leadLane, type Lane } from "../lib/followupEngine";
+import { actOf, brandLanes, flagFor, leadLane, owedLanes, type Lane, type OwedAct } from "../lib/followupEngine";
 import { arrange, nextMove, overlap, planB, reorder, ROLE_LABEL, ROLES, type Arranged, type Phase, type Role } from "../lib/reachPlan";
 import { useCompanies } from "./CompanyLens";
 import { scopeOf } from "../lib/titleParts";
@@ -36,6 +36,33 @@ const CHANNELS: { key: string; label: string; kind: "followup" | "reply" }[] = [
 ];
 
 /** What the card says about this person right now, in one line. */
+/** The card's id on the page (a saved person by id; an inbox or unsaved address by its lane). */
+const cardId = (l: Lane) => `bp-${l.contact ? l.contact.id : l.key.replace(/[^\w-]/g, "-")}`;
+
+/** Everyone at the brand who needs you today, by name (owner, Dec 3 2026: "it said Emma; Magdalena was due too and I
+ *  thought that was her"). Each has their own thread — writing to one doesn't cover the other. Tap = their card. */
+function OwedStrip({ owed, brand, later, onGo }: { owed: Lane[]; brand: Brand; later: string; onGo: (l: Lane) => void }) {
+  const acts = [...new Set(owed.map((l) => actOf(l.state)!))];
+  const n = owed.length;
+  // "today", or the day parked follow-ups come back (a no-follow-up weekend day).
+  const day = later ? `on ${later}` : "today";
+  const name = owed[0].label;
+  const ONE: Record<OwedAct, string> = { followup: `Follow up with ${name} ${day}`, reply: `${name} is waiting for your reply`, thread: `Start a new thread with ${name}`, again: `Write ${name} a fresh email`, cancel: `Cancel the scheduled email to ${name}` };
+  const title = n === 1 ? ONE[acts[0]] : acts.length === 1 && acts[0] === "followup" ? `Follow up with ${n} people ${day}` : acts.length === 1 && acts[0] === "reply" ? `${n} people are waiting for your reply` : `${n} people at ${brand.name} need you`;
+  return <div className={`bpp-owed${acts.includes("reply") || acts.includes("cancel") ? " t-reply" : ""}`} role="status">
+    <span className="bpp-owed-ico" aria-hidden="true"><BellRing size={16} /></span>
+    <div className="bpp-owed-txt"><strong>{title}</strong><small>{n === 1 ? "Their card is below — tap to go there." : "Each one is their own conversation: writing to one doesn't cover the others. Most urgent first."}</small></div>
+    <ol className="bpp-owed-list">{owed.map((l) => {
+      const line = laneLine(l).text;
+      return <li key={l.key}><button type="button" className={`bpp-owed-who a-${actOf(l.state)}`} onClick={() => onGo(l)} aria-label={`${l.label}: ${line}. Go to their card`}>
+        {l.kind === "person" ? <Avatar name={l.label} size="sm" /> : <span className="bpp-owed-inbox" aria-hidden="true"><Inbox size={14} /></span>}
+        <span className="bpp-owed-name"><b>{l.label}</b><small>{line}</small></span>
+        <ArrowRight size={14} aria-hidden="true" className="bpp-owed-go" />
+      </button></li>;
+    })}</ol>
+  </div>;
+}
+
 function laneLine(l: Lane): { text: string; tone: "reply" | "due" | "wait" | "covered" | "calm" | "new" | "no" } {
   const s = l.state;
   if (!l.events.length && !l.followups.length) return { text: l.email ? "Not contacted yet" : "No email — reach them on LinkedIn", tone: "new" };
@@ -129,7 +156,7 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
   // What their job covers (Global / a region) — never where they live; that's the place chip.
   const cover = c ? scopeOf(c.scope, c.title) : { kind: "" as const, label: "", full: "" };
   const grip = (e: React.KeyboardEvent) => { if (!plan) return; if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); plan.onMove(e.key === "ArrowUp" ? -1 : 1); } };
-  return <article id={c ? `bp-${c.id}` : undefined} className={`bpl tone-${line.tone}${lead ? " is-lead" : ""} kind-${lane.kind}${a ? ` role-${a.role}` : ""}${plan?.drag.dragging ? " dragging" : ""}${plan?.drag.target ? " drop-here" : ""}`}
+  return <article id={cardId(lane)} tabIndex={-1} className={`bpl tone-${line.tone}${lead ? " is-lead" : ""} kind-${lane.kind}${a ? ` role-${a.role}` : ""}${plan?.drag.dragging ? " dragging" : ""}${plan?.drag.target ? " drop-here" : ""}`}
     onDragOver={plan ? (e) => { e.preventDefault(); e.stopPropagation(); plan.drag.over(); } : undefined} onDrop={plan ? (e) => { e.preventDefault(); e.stopPropagation(); plan.drag.drop(); } : undefined}>
     <header className={`bpl-head${plan ? " planned" : ""}`}>
       {lane.kind === "person" ? <span className="bpl-face"><Avatar name={lane.label} size="md" />{plan && a?.role !== "skip" && <b className={`bpl-rank role-${a?.role}`} aria-label={`${a?.role === "lead" ? "Budget owner" : "Plan B"} number ${plan.rank}`}>{plan.rank}</b>}</span> : <span className={`bpl-inbox${lane.kind === "other" ? " other" : ""}`} aria-hidden="true">{lane.kind === "other" ? <Users size={18} /> : <Inbox size={18} />}</span>}
@@ -288,6 +315,12 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
     place(dragId, role, at < 0 ? lane.length : at);
     setDragId(null); setOverId(null);
   };
+  const owed = owedLanes(lanes);
+  /** To a lane's card: open Leave out if they're folded in there, then scroll, flash and focus it. */
+  const goTo = (l: Lane) => {
+    const show = () => { const el = document.getElementById(cardId(l)); if (!el) return false; el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" }); el.focus({ preventScroll: true }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 900); return true; };
+    if (!show()) { setShowSkip(true); requestAnimationFrame(() => requestAnimationFrame(show)); }
+  };
   const jump = (id: string) => { const el = document.getElementById(`bp-${id}`); if (!el) { setShowSkip(true); return; } el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 900); };
   const cardFor = (a: Arranged, i: number, of: Arranged[]) => {
     const l = laneOf.get(a.id);
@@ -323,11 +356,12 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
       <span className="bpp-stack" aria-hidden="true">{lanes.filter((l) => l.kind === "person").slice(0, 4).map((l) => <Avatar key={l.key} name={l.label} size="sm" />)}{people > 4 && <b>+{people - 4}</b>}</span>
       <div className="bpp-sum-txt">
         <strong>{people ? `${people} ${people === 1 ? "person" : "people"}` : "No people yet"}{brand.contact_email ? ` + ${(brand.contact_email_label || "general email").toLowerCase()}` : ""}</strong>
-        <small>{emailed ? `${emailed} emailed · ${answered} answered` : "Nobody emailed yet"}{next && lead && !arranged.length ? ` · next: ${next.short.replace(/ · [^·]+$/, "").toLowerCase()} with ${lead.label}` : ""}</small>
+        <small>{emailed ? `${emailed} emailed · ${answered} answered` : "Nobody emailed yet"}{next && lead && !arranged.length && !owed.length ? ` · next: ${next.short.replace(/ · [^·]+$/, "").toLowerCase()} with ${lead.label}` : ""}</small>
       </div>
       <div className="bpp-meter" role="img" aria-label={`${answered} of ${emailed || 0} answered`}><i style={{ width: `${emailed ? Math.round((answered / emailed) * 100) : 0}%` }} /></div>
       {brandFlag && <FollowFlag state={brandFlag} />}
     </div>
+    {owed.length > 0 && <OwedStrip owed={owed} brand={brand} later={chase.today.followupsPaused && owed.every((l) => l.state.kind === "due") ? chase.today.resume : ""} onGo={goTo} />}
     {askClose && <div className="bpp-decide" role="status">
       <MessageCircleX size={18} aria-hidden="true" />
       <div><strong>{names(saidNo.map((l) => l.label))} said no for themselves, not for {brand.name}</strong><small>{names(stillOpen.map((l) => l.label))} {stillOpen.length === 1 ? "is" : "are"} still open, so {brand.name} isn't closed. Close it only if their no speaks for the brand.</small></div>

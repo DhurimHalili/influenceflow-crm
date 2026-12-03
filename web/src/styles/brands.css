@@ -485,3 +485,7 @@
 .check-strip em { font-style: normal; font-weight: 500; color: var(--text-soft); }
 .check-strip small { color: var(--muted); font-size: 12px; }
 .mx-sells-check { margin: 0 0 12px; align-items: center; } .mx-sells-check span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+/* Phone cards never grow past the screen: a long flag ("Reply + follow up · 2 people") wraps the footer to a new line. */
+.mobile-card-grid > .entity-mobile-card { min-width: 0; }
+.entity-mobile-card footer { flex-wrap: wrap; row-gap: 4px; }
+.entity-mobile-card footer > * { min-width: 0; }

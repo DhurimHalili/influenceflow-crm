@@ -356,6 +356,16 @@ console.log(fail ? `${fail} failed` : "all passed");
   const as = away[0].state as { kind: string; reason?: string; until?: string; by?: string };
   check("away: Anna waits until she's back, with her stand-in", [as.kind, as.reason, as.until, as.by], ["idle", "away", "2027-01-05", "riikka@acme.com"]);
   check("away: an out-of-office covers nobody", away[1].state.kind, "due");
+  // Several people due at once: the brand's flag counts them and names everyone (owner, Dec 3 2026 — Emma + Magdalena).
+  const two = chaseList([], [brand], [], mail.slice(0, 2), rules, now, rules, [anna, ben])[0];
+  check("two due: the flag says 2 people, not one name", flagFor(two.state)?.short, "Follow up today · 2 people");
+  check("two due: both names in the details, most urgent first", flagFor(two.state)?.long.startsWith("2 people need a follow-up: Anna Doe and Ben Doe. Anna Doe first — "), true);
+  check("three due (with the inbox): 3 people", flagFor(chaseList([], [brand], [], mail, rules, now, rules, [anna, ben])[0].state)?.short, "Follow up today · 3 people");
+  check("one due: still the name", flagFor(chaseList([], [brand], [], mail.slice(0, 1), rules, now, rules, [anna])[0].state)?.short, "Follow up today · Anna");
+  // Ben answered before you first wrote to Anna (so she isn't covered): a reply to Ben and a follow-up to Anna, both owed.
+  const mixed = chaseList([], [brand], [], [be("out", "2026-10-30T10:00:00", "ben@acme.com", "tb"), be("in", "2026-11-02T09:00:00", "ben@acme.com", "tb"), mail[0]], rules, now, rules, [anna, ben])[0];
+  check("mixed: reply + follow-up, both counted", [flagFor(mixed.state)?.short, flagFor(mixed.state)?.long.split(". ")[0]], ["Reply + follow up · 2 people", "Ben Doe needs a reply, Anna Doe needs a follow-up"]);
+  check("covered people are not counted", flagFor(chase[0].state)?.short, "Reply · 1d · Ben");
 }
 
 if (fail) throw new Error(`${fail} failed`);
