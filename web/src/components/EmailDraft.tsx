@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
+import { useMailApp } from "./MailApp";
 import { Check, ChevronRight, Copy, ExternalLink, FileText, Mail, Maximize2, Minimize2, PenLine, Save, Send, Trash2, Wand2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -6,7 +7,7 @@ import { useData } from "../contexts/DataContext";
 import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
 import { FLUSH_DRAFTS_EVENT } from "../lib/appUpdate";
-import { fillTemplate, gmailComposeUrl, mailtoUrl, relativeTime, TEMPLATE_TOKENS, uid, unfilledTokens } from "../lib/utils";
+import { fillTemplate, mailtoUrl, relativeTime, TEMPLATE_TOKENS, uid, unfilledTokens } from "../lib/utils";
 import { Button } from "./ui";
 
 type Props = {
@@ -41,6 +42,8 @@ export function EmailDraftPanel({ recordId, recipient: primaryEmail, secondary, 
   const [draftBody, setDraftBody] = useState(body);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [opened, setOpened] = useState(false);
+  const mail = useMailApp();
+  const appName = mail.choice === "ask" || mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
   const [templateId, setTemplateId] = useState("");
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const subjectRef = useRef<HTMLInputElement>(null);
@@ -192,9 +195,9 @@ export function EmailDraftPanel({ recordId, recipient: primaryEmail, secondary, 
 
   const open = (kind: "gmail" | "mail") => {
     if (dirty) onSave(draftSubject, draftBody, false);
-    const url = kind === "gmail" ? gmailComposeUrl(recipient, draftSubject, draftBody, cc) : mailtoUrl(recipient, draftSubject, draftBody, cc);
-    if (kind === "gmail") window.open(url, "_blank", "noopener,noreferrer");
-    else window.location.href = url;
+    // "Gmail" = the app this device uses for email (Gmail in a tab on a computer, the Gmail app on a phone).
+    if (kind === "gmail") mail.compose({ to: recipient, cc, subject: draftSubject, body: draftBody });
+    else window.location.href = mailtoUrl(recipient, draftSubject, draftBody, cc);
     setOpened(true);
   };
 
@@ -333,8 +336,8 @@ export function EmailDraftPanel({ recordId, recipient: primaryEmail, secondary, 
               <div className="composer-send">
                 {canGmailSend && senders.length > 1 && <label className="from-picker"><span>From</span><select value={sender?.id || ""} onChange={(event) => setFromId(event.target.value)} disabled={!!threadMailbox} title={threadMailbox ? "Replies go out from the mailbox that has the thread" : "Choose which mailbox sends this"}>{senders.map((m) => <option key={m.id} value={m.id}>{m.email}</option>)}</select></label>}
                 {canGmailSend && <Button type="button" onClick={() => void sendWithGmail()} disabled={!recipient || !hasContent} loading={sending}><Send size={14} /> {inThread && lastThread ? "Send follow-up" : "Send with Gmail"}</Button>}
-                <Button type="button" variant={canGmailSend ? "secondary" : "primary"} onClick={() => open("gmail")} disabled={!recipient || !hasContent}><ExternalLink size={14} /> Open in Gmail</Button>
-                <Button type="button" variant="secondary" onClick={() => open("mail")} disabled={!recipient || !hasContent}><Mail size={14} /> Mail app</Button>
+                <Button type="button" variant={canGmailSend ? "secondary" : "primary"} onClick={() => open("gmail")} disabled={!recipient || !hasContent}><ExternalLink size={14} /> Open in {appName}</Button>
+                {mail.choice !== "mail" && <Button type="button" variant="secondary" onClick={() => open("mail")} disabled={!recipient || !hasContent}><Mail size={14} /> Mail app</Button>}
                 {!canGmailSend && <Button type="button" variant={opened ? "primary" : "ghost"} onClick={() => { onSent(); setOpened(false); setExpanded(false); }}><Send size={14} /> {sentLabel}</Button>}
               </div>
             </footer>
@@ -362,8 +365,8 @@ export function EmailDraftPanel({ recordId, recipient: primaryEmail, secondary, 
         </button>
         {hasContent && (
           <div className="email-dock-actions">
-            <button type="button" onClick={() => open("gmail")} disabled={!recipient}><ExternalLink size={13} /> Gmail</button>
-            <button type="button" onClick={() => open("mail")} disabled={!recipient}><Mail size={13} /> Mail app</button>
+            <button type="button" onClick={() => open("gmail")} disabled={!recipient}><ExternalLink size={13} /> {appName}</button>
+            {mail.choice !== "mail" && <button type="button" onClick={() => open("mail")} disabled={!recipient}><Mail size={13} /> Mail app</button>}
             {canGmailSend ? <button type="button" className="hot" onClick={() => setExpanded(true)}><Send size={13} /> Review & send</button> : <button type="button" className={opened ? "hot" : ""} onClick={() => { onSent(); setOpened(false); }}><Send size={13} /> {sentLabel}</button>}
           </div>
         )}

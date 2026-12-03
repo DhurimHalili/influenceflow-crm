@@ -6,6 +6,7 @@ import { DataProvider } from "./contexts/DataContext";
 import { ToastProvider } from "./contexts/ToastContext";
 import { UpdateWatcher } from "./components/UpdateWatcher";
 import { GmailProvider } from "./contexts/GmailContext";
+import { MailAppProvider } from "./components/MailApp";
 import { YouTubeProvider } from "./contexts/YouTubeContext";
 import { MatchProvider } from "./contexts/MatchContext";
 import { HelperProvider } from "./contexts/HelperContext";
@@ -72,6 +73,7 @@ export default function App() {
         <ToastProvider>
           <DataProvider>
             <GmailProvider>
+            <MailAppProvider>
             <YouTubeProvider>
             <MatchProvider>
             <HelperProvider>
@@ -118,6 +120,7 @@ export default function App() {
             </HelperProvider>
             </MatchProvider>
             </YouTubeProvider>
+            </MailAppProvider>
             </GmailProvider>
           </DataProvider>
         </ToastProvider>
