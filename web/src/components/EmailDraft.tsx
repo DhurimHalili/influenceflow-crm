@@ -197,7 +197,7 @@ export function EmailDraftPanel({ recordId, recipient: primaryEmail, secondary, 
     if (dirty) onSave(draftSubject, draftBody, false);
     // "Gmail" = the app this device uses for email (Gmail in a tab on a computer, the Gmail app on a phone).
     // This panel sends by itself ("Send with Gmail"), so "Open in" always leaves for an app.
-    if (kind === "gmail") mail.compose({ to: recipient, cc, subject: draftSubject, body: draftBody }, undefined, true);
+    if (kind === "gmail") mail.compose({ to: recipient, cc, subject: draftSubject, body: draftBody });
     else window.location.href = mailtoUrl(recipient, draftSubject, draftBody, cc);
     setOpened(true);
   };

@@ -2,7 +2,7 @@
 // (Autopilot → Brands; preferences.autopilot.brands) and with your BRAND templates. Who may get one is the
 // shared rule `brandAutopilotPool` (web/src/lib/autopilot.ts): nobody at the brand ever answered, the brand is
 // still Contacted / No reply, the person's last word is your own Gmail email in their thread, a saved person
-// (or the general inbox), a mailbox that can send. Right before each send it is checked again here
+// (a shared inbox is saved as a person too), a mailbox that can send. Right before each send it is checked again here
 // (`brandReason`) and the Gmail thread is read fresh (autopilot.ts `sendOne`): anyone at the brand answering,
 // an email you wrote them yourself, a scheduled one in Gmail, the switch turned off — and it doesn't go.
 // Reads only the live brands' rows (never whole tables). Nothing here logs addresses, names or email text.
@@ -18,7 +18,7 @@ import type { Hours } from "../../../web/src/lib/smartTime.ts";
 
 type Admin = SupabaseClient;
 const LIVE = ["contacted", "no_reply"];
-const BRAND_COLS = "id, name, domain, company_check, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, contact_email, contact_email_label, secondary_email, secondary_email_label";
+const BRAND_COLS = "id, name, domain, company_check, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, people_hidden";
 const EVENT_COLS = "gmail_id, thread_id, direction, entity_type, entity_id, at, created_at, mailbox, scheduled, reply_kind, message_key, in_reply_to, subject, counterpart, gone";
 const text = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const chunk = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
@@ -50,7 +50,7 @@ export async function loadBrandWorld(admin: Admin, w: World, only?: string[]): P
   let q = admin.from("brands").select(BRAND_COLS).eq("user_id", w.userId).is("archived_at", null).in("pipeline_status", LIVE);
   if (only) q = q.in("id", only.length ? only : ["00000000-0000-0000-0000-000000000000"]);
   const { data: bs } = await q.limit(3000);
-  const brands = ((bs || []) as Record<string, unknown>[]).map((b) => ({ ...b, name: text(b.name), contact_email: text(b.contact_email), secondary_email: text(b.secondary_email), contact_channel: text(b.contact_channel) || "email", email_followups: b.email_followups !== false })) as unknown as Brand[];
+  const brands = ((bs || []) as Record<string, unknown>[]).map((b) => ({ ...b, name: text(b.name), contact_channel: text(b.contact_channel) || "email", email_followups: b.email_followups !== false })) as unknown as Brand[];
   const ids = brands.map((b) => b.id);
   const contacts: BrandContact[] = [], events: EmailEvent[] = [], followups: Followup[] = [];
   const bounces: { to: string; at: string }[] = [];

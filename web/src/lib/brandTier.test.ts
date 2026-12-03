@@ -20,4 +20,10 @@ eq("small by size, no record", tierOf({ employees: 8 }, { creators: 0, videos: 0
 eq("nothing known", tierOf({}, { creators: 0, videos: 0, last: null, paid: 0, seeded: 0 }).tier, "unknown");
 eq("one creator only = small", tierOf({}, { creators: 1, videos: 1, last: null, paid: 1, seeded: 0 }).record, "Sponsored 1 creator (1 video) in 12 months");
 
+// Retro Game Repair (Dec 3 2026): one creator with a coupon code in 50 descriptions is not a big brand.
+eq("one creator, 50 videos = small", tierOf({}, { creators: 1, videos: 50, last: null, paid: 1, seeded: 0 }).tier, "small");
+eq("two creators, many videos = medium", tierOf({}, { creators: 2, videos: 30, last: null, paid: 2, seeded: 0 }).tier, "medium");
+eq("five creators, 20+ videos = big", tierOf({}, { creators: 5, videos: 22, last: null, paid: 5, seeded: 0 }).tier, "big");
+eq("four creators, 40 videos = medium", tierOf({}, { creators: 4, videos: 40, last: null, paid: 4, seeded: 0 }).tier, "medium");
+eq("a small company with one partner stays small", tierOf({ employees: 6 }, { creators: 1, videos: 50, last: null, paid: 1, seeded: 0 }).tier, "small");
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all brand-tier tests pass");

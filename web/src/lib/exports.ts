@@ -70,7 +70,7 @@ export const CREATOR_PRESETS: ExportPreset[] = [
 ];
 
 export const BRAND_HEADERS: Record<string, string> = {
-  name: "Company", domain: "Domain", brand_type: "Type", contact_email: "Email", secondary_email: "Email 2", secondary_email_label: "Email 2 is", socials: "Socials",
+  name: "Company", domain: "Domain", brand_type: "Type", socials: "Socials",
   niches_wanted: "Creator niches", platforms_wanted: "Platforms", creator_size: "Creator size", formats: "Formats",
   budget_min: "Budget min", budget_max: "Budget max", budget_per: "Budget per", goals: "Goals", markets: "Markets", ages: "Audience age", gender: "Audience gender",
   payment_terms: "Payment terms", usage_rights: "Usage rights", exclusivity: "Exclusivity", gifting: "Gifting", avoid: "Avoid", next_launch: "Next launch",
@@ -91,7 +91,7 @@ const briefColumns = (raw: BrandBrief | undefined) => {
 };
 
 export const brandRow = (item: Brand, contacts: BrandContact[] = []) => ({
-  name: item.name, domain: item.domain, brand_type: item.brand_type, contact_email: item.contact_email, secondary_email: item.secondary_email || "", secondary_email_label: item.secondary_email ? item.secondary_email_label || "" : "", socials: (item.socials || []).map((x) => x.url).join(" "),
+  name: item.name, domain: item.domain, brand_type: item.brand_type, socials: (item.socials || []).map((x) => x.url).join(" "),
   ...briefColumns(item.brief),
   priority: priorityLabel(item.priority), pipeline_status: statusLabel(item.pipeline_status),
   date_contacted: day(item.date_contacted),

@@ -1,33 +1,32 @@
 // Who to email at a brand, in order (owner, Dec 2 2026 — Logitech: "not everyone can have the budget for YouTube
-// influencers, so like 5 people you can email, not a long list"). Every saved person at a brand gets one role:
-//   lead   = "Budget owner" — holds the creator budget; email these first (most brands have 1–5, one or two per team);
-//   backup = "Plan B"       — above or beside a budget owner; write only when the budget owners on their team go quiet;
-//   skip   = "Leave out"    — would only pass you on (or isn't their area); emailing them too shows the brand the
-//                             same pitch twice.
-// The rules here decide on the spot (no network); "Rank again" / a new people search asks the server, which adds
-// the AI's read of every title together (custom titles like "Global Head of Community & Influencers") and keeps it
-// honest with `mergePlan`. You can move people and change their role by hand — until the next search re-ranks.
+// influencers, so like 5 people you can email, not a long list"). Every saved person at a brand gets one place:
+//   lead   = "Top"       — decides on, and holds the budget for, creator sponsorships; email these first;
+//   backup = "Backup"    — worth an email if the top people go quiet;
+//   skip   = "Undecided" — the sources disagree (owner, Dec 3 2026): you choose Top / Backup / Delete when it's
+//                          between top and backup, Backup / Delete when it's between backup and not worth an email.
+// Places come from the brand's AI prompt (lib/aiPeople.ts) or from you; people saved before that are placed by the
+// rules here (no network) until you move them. You can move anyone and change their place by hand.
 // Shared by the app and brand-match (explicit `.ts` imports only).
 
 import { isExec, powerOf, regionOf, seniorityOf, sizeClass, type Power } from "./peopleFinder.ts";
 
 export type Role = "lead" | "backup" | "skip";
 export const ROLES: Role[] = ["lead", "backup", "skip"];
-export const ROLE_LABEL: Record<Role, string> = { lead: "Budget owner", backup: "Plan B", skip: "Leave out" };
-export const ROLE_PLURAL: Record<Role, string> = { lead: "Budget owners", backup: "Plan B", skip: "Leave out" };
+export const ROLE_LABEL: Record<Role, string> = { lead: "Top", backup: "Backup", skip: "Undecided" };
+export const ROLE_PLURAL: Record<Role, string> = { lead: "Top", backup: "Backup", skip: "Undecided" };
 export const ROLE_HINT: Record<Role, string> = {
-  lead: "They sign off creator deals — email them first",
-  backup: "Write them only if the budget owners on their team go quiet",
-  skip: "They'd pass you on — a second email shows the brand the same pitch twice",
+  lead: "Decide on creator deals and hold the budget — email first",
+  backup: "Worth an email if the top people go quiet",
+  skip: "The sources disagree — you decide",
 };
+/** For an Undecided person: between Top and Backup, or between Backup and not worth an email. */
+export type Between = "top" | "drop";
 
 /**
- * What's stored on a contact (`brand_contacts.plan`). `title` = the title it was decided on (a new title = decide again).
- * `locked` = "Update on new searches" switched OFF (owner, Dec 2 2026): nothing — a search, Rank again, the rules —
- * ever changes this person's role or place; only you do. Default (false): every new search re-ranks them too.
- * Either way a search never deletes a person.
+ * What's stored on a contact (`brand_contacts.plan`). `title` = the title it was decided on. `between` = which two an
+ * Undecided person sits between. `locked` / `by` are kept from older plans (a place you set is yours).
  */
-export type StoredPlan = { role: Role; by: "auto" | "you"; why: string; team: string; order: number | null; at: string; title: string; ai: boolean; locked: boolean };
+export type StoredPlan = { role: Role; by: "auto" | "you"; why: string; team: string; order: number | null; at: string; title: string; ai: boolean; locked: boolean; between?: Between };
 
 const str = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n) : "");
 /** Validate a stored plan (on load and before save). Anything odd = no plan (the rules decide). */
@@ -38,7 +37,8 @@ export function readPlan(v: unknown): StoredPlan | null {
   if (!role) return null;
   const order = typeof o.order === "number" && Number.isFinite(o.order) ? Math.max(0, Math.min(10_000, Math.round(o.order))) : null;
   const at = typeof o.at === "string" && !Number.isNaN(Date.parse(o.at)) ? new Date(o.at).toISOString() : "";
-  return { role, by: o.by === "you" ? "you" : "auto", why: str(o.why, 160), team: str(o.team, 60), order, at, title: str(o.title, 300), ai: o.ai === true, locked: o.locked === true };
+  const between = role === "skip" ? (o.between === "top" ? "top" : "drop") : undefined;
+  return { role, by: o.by === "you" ? "you" : "auto", why: str(o.why, 160), team: str(o.team, 60), order, at, title: str(o.title, 300), ai: o.ai === true, locked: o.locked === true, ...(between ? { between } : {}) };
 }
 
 // ---- how close a title is to buying creator videos -----------------------------------------------------------
@@ -163,11 +163,11 @@ export function planPeople(people: PlanIn[], company: string, opts: { employees?
       if (deciding && !r.strat && (r.focus >= 2 || (r.focus >= 1 && (r.pw.power === "budget" || size === "small"))) && backups < BACKUPS_PER_TEAM) {
         backups++;
         put(r, "backup", r.region ? `${r.region} lead — a backup to ${names.length ? list(names) : "the global team"}`
-          : r.focus >= 2 ? `${r.focus === 3 ? "Also on creator work" : `Runs ${/community/.test(fold(r.p.title)) ? "community" : /social/.test(fold(r.p.title)) ? "social" : /affiliat/.test(fold(r.p.title)) ? "affiliates" : "partnerships"}`}${where(team)} — next in line if ${list(names) || "the budget owners"} go${names.length === 1 ? "es" : ""} quiet`
+          : r.focus >= 2 ? `${r.focus === 3 ? "Also on creator work" : `Runs ${/community/.test(fold(r.p.title)) ? "community" : /social/.test(fold(r.p.title)) ? "social" : /affiliat/.test(fold(r.p.title)) ? "affiliates" : "partnerships"}`}${where(team)} — next in line if ${list(names) || "the top people"} go${names.length === 1 ? "es" : ""} quiet`
           : names.length ? `${r.level >= 4 ? "Senior marketing head" : "Marketing"}${where(team)} — write if ${list(names)} go${names.length === 1 ? "es" : ""} quiet; can hand you on`
             : `${r.level >= 4 ? "Senior marketing head" : "Marketing"}${where(team)} — can hand you to whoever runs creators`);
       } else if (deciding && r.strat) put(r, "skip", `Brand strategy${where(team)} — rarely buys creator videos`);
-      else if (deciding && backups >= BACKUPS_PER_TEAM) put(r, "skip", `Same team as ${list(names) || "your Plan B"} — enough people there already`);
+      else if (deciding && backups >= BACKUPS_PER_TEAM) put(r, "skip", `Same team as ${list(names) || "your backups"} — enough people there already`);
       else if (deciding && r.focus >= 1) put(r, "skip", `General ${/digital/.test(fold(r.p.title)) ? "digital " : ""}marketing, not a creator buyer${names.length ? ` — ${list(names)} decide${names.length === 1 ? "s" : ""}` : ""}`);
       else if (r.pw.power === "hands_on") put(r, "skip", `${r.pw.why}${names.length ? ` — ${list(names)} decide${names.length === 1 ? "s" : ""}` : ""}`);
       else put(r, "skip", r.pw.why);
@@ -203,7 +203,7 @@ export function mergePlan(rule: PlanOut, title: string, company: string, ai?: Ai
 export const sameTitle = (t: string) => str(t, 300);
 
 // ---- what the app shows ----------------------------------------------------------------------------------------
-export type Arranged = { id: string; role: Role; why: string; team: string; by: "rules" | "auto" | "you"; ai: boolean; order: number; rule: PlanOut; locked: boolean };
+export type Arranged = { id: string; role: Role; why: string; team: string; by: "rules" | "auto" | "you"; ai: boolean; order: number; rule: PlanOut; locked: boolean; between: Between };
 /**
  * Everyone at the brand in email order: your own choices first, then the last ranking (if the title hasn't changed
  * since), else the rules. Inside a role: your order, else the ranking's, else the rules'.
@@ -215,12 +215,13 @@ export function arrange<T extends PlanIn & { plan?: StoredPlan | null }>(people:
   const out = people.map((p) => {
     const rule = byId.get(p.id)!;
     const s = p.plan;
-    const fresh = !!s && (s.by === "you" || s.locked || s.title === sameTitle(p.title));
+    // A place you set, or one the AI prompt gave, stays; an older automatic ranking only while the title is the same.
+    const fresh = !!s && (s.by === "you" || s.locked || s.ai || s.title === sameTitle(p.title));
     const role = fresh ? s!.role : rule.role;
     const by = fresh ? s!.by : "rules" as const;
     const why = fresh ? (s!.why || (s!.by === "you" ? "Set by you" : rule.why)) : rule.why;
     const order = fresh && s!.order != null ? s!.order : 1000 + (ruleAt.get(p.id) ?? 0);
-    return { id: p.id, role, why, team: fresh && s!.team ? s!.team : rule.team, by, ai: fresh && s!.ai, order, rule, locked: !!s?.locked };
+    return { id: p.id, role, why, team: fresh && s!.team ? s!.team : rule.team, by, ai: fresh && s!.ai, order, rule, locked: !!s?.locked, between: fresh && s!.between === "top" ? "top" as const : "drop" as const };
   });
   // Inside each role: everyone without a stored place in the rules' order, then each stored place put back at its
   // index ("#4 in Plan B" stays 4th, not first, when the others were never placed).
@@ -254,7 +255,7 @@ export type LeadState = { name: string; phase: Phase; next?: string };
  * hold; all quiet / said no / unreachable = go; anyone still in follow-ups or not yet written = wait.
  */
 export function planB(leads: LeadState[]): { ready: boolean; tone: "go" | "wait" | "hold"; text: string } {
-  if (!leads.length) return { ready: true, tone: "go", text: "No budget owner saved on their team — they're your best shot" };
+  if (!leads.length) return { ready: true, tone: "go", text: "No top person saved on their team — they're your best shot" };
   const n = (p: Phase[]) => leads.filter((l) => p.includes(l.phase)).map((l) => first(l.name));
   const answered = n(["answered"]);
   if (answered.length) return { ready: false, tone: "hold", text: `${list(answered)} answered — hold this one while that conversation runs` };
@@ -290,18 +291,18 @@ export type StepIn = { name: string; role: Role; phase: Phase; next?: string; du
 /** The next move at this brand, in one line (over the cards). */
 export function nextMove(steps: StepIn[]): { text: string; tone: "go" | "wait" | "done" | "none" } {
   const leads = steps.filter((s) => s.role === "lead"), backs = steps.filter((s) => s.role === "backup");
-  if (!steps.length) return { text: "Nobody saved yet — add who you know, or find people below.", tone: "none" };
+  if (!steps.length) return { text: "Nobody saved yet — run the AI prompt, or add who you know.", tone: "none" };
   const talking = steps.find((s) => s.phase === "answered");
   if (talking) return { text: `${first(talking.name)} answered — keep that conversation going; nobody else needs an email now.`, tone: "done" };
   const due = steps.find((s) => s.role !== "skip" && s.due);
-  if (due) return { text: `Follow up with ${first(due.name)} today${due.role === "backup" ? " (Plan B)" : ""}.`, tone: "go" };
+  if (due) return { text: `Follow up with ${first(due.name)} today${due.role === "backup" ? " (backup)" : ""}.`, tone: "go" };
   const fresh = leads.find((s) => s.phase === "unsent");
-  if (fresh) return { text: `Write ${first(fresh.name)} — ${leads.length > 1 ? `budget owner #${leads.indexOf(fresh) + 1}` : "the budget owner"}, not emailed yet.`, tone: "go" };
+  if (fresh) return { text: `Write ${first(fresh.name)} — ${leads.length > 1 ? `top #${leads.indexOf(fresh) + 1}` : "the top person"}, not emailed yet.`, tone: "go" };
   const noMail = leads.find((s) => s.phase === "noemail");
   const readyB = backs.find((s) => s.ready && s.phase === "unsent");
-  if (readyB) return { text: `${leads.length ? `${list(leads.filter((l) => l.phase === "quiet" || l.phase === "no" || l.phase === "noemail").map((l) => first(l.name)))} ${leads.length === 1 ? "is" : "are"} out of reach — ` : ""}write ${first(readyB.name)} next (Plan B).`, tone: "go" };
-  if (noMail) return { text: `Find ${first(noMail.name)}'s email (Get email below) — or message them on LinkedIn.`, tone: "go" };
+  if (readyB) return { text: `${leads.length ? `${list(leads.filter((l) => l.phase === "quiet" || l.phase === "no" || l.phase === "noemail").map((l) => first(l.name)))} ${leads.length === 1 ? "is" : "are"} out of reach — ` : ""}write ${first(readyB.name)} next (backup).`, tone: "go" };
+  if (noMail) return { text: `Find ${first(noMail.name)}'s email (Find email on their card) — or message them on LinkedIn.`, tone: "go" };
   const waiting = steps.filter((s) => s.role !== "skip" && (s.phase === "sequence" || s.phase === "away"));
-  if (waiting.length) { const w = waiting[0]; return { text: `Wait for ${list(waiting.map((s) => first(s.name)))}${w.next ? w.phase === "away" ? ` — away until ${w.next}` : ` — next follow-up ${w.next}` : ""}. Plan B stays locked till then.`, tone: "wait" }; }
+  if (waiting.length) { const w = waiting[0]; return { text: `Wait for ${list(waiting.map((s) => first(s.name)))}${w.next ? w.phase === "away" ? ` — away until ${w.next}` : ` — next follow-up ${w.next}` : ""}. Backups wait till then.`, tone: "wait" }; }
   return { text: "Everyone you planned went quiet or said no — try LinkedIn, or add someone new.", tone: "wait" };
 }

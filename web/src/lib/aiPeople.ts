@@ -1,0 +1,238 @@
+// The brand's AI prompt (owner, Dec 3 2026): the CRM writes one prompt, you run it in Gemini (or any chatbot) with
+// the people you copied from LinkedIn / Apollo / Hunter right after it — or alone, and the chatbot waits — then paste
+// its answer back. The chatbot sorts them into Top (decides on, and holds the budget for, creator sponsorships),
+// Backup (worth an email if the top people go quiet) and, rarely, Undecided (two sources disagree: you pick). The same
+// chat keeps working for the next brand without the prompt again.
+//
+// The reader takes the answer as copied (a warning line above, a ```json fence, smart quotes, a cut-off end) and
+// returns clean, checked people. The chatbot's word is untrusted: every field is sanitized, a LinkedIn link must be a
+// linkedin.com/in profile, an email only counts at the brand's own domain with the page it was seen on. Pure; no
+// network. Older answers ("role": lead / backup / skip, the v1 format) still read.
+
+import { countryOfPlace } from "./placeCountry.ts";
+
+export const AI_KIND = "influenceflow-people";
+export const GEMINI_URL = "https://gemini.google.com/app";
+
+export type AiGroup = "top" | "backup" | "undecided";
+/** Undecided between which two: top or backup, or backup or not worth an email. */
+export type AiBetween = "top_or_backup" | "backup_or_drop";
+export type AiPerson = {
+  name: string; first: string; last: string; masked: boolean; title: string; group: AiGroup; between: AiBetween | "";
+  why: string; titleFrom: string; linkedin: string; country: string; city: string; covers: string; email: string; emailSource: string;
+};
+export type AiRead = { company: string; domain: string; people: AiPerson[]; noDecider: boolean; dropped: string[]; cut: boolean };
+
+export type PromptIn = { company: string; domain: string; employees?: number | null; industry?: string; saved: { name: string; title: string }[] };
+
+/** Shorten at a word, never mid-word ("…at tw"), with an ellipsis only when something was cut. */
+export const trimWords = (s: string, n: number) => { const t = s.replace(/\s+/g, " ").trim(); if (t.length <= n) return t; const cut = t.slice(0, n - 1); const at = cut.lastIndexOf(" "); return `${(at > n * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.—–-]+$/, "")}…`; };
+const clean = (v: unknown, n: number) => (typeof v === "string" || typeof v === "number" ? String(v) : "").replace(/[<>\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const sizeWords = (n?: number | null) => (!n || n <= 0 ? "unknown — look it up (LinkedIn company page)" : n <= 50 ? `small, about ${n.toLocaleString("en-US")} people` : n >= 500 ? `big, about ${n.toLocaleString("en-US")} people` : `mid-size, about ${n.toLocaleString("en-US")} people`);
+
+/** The whole prompt, ready to paste at the start of a chat. */
+export function aiPrompt(p: PromptIn): string {
+  const company = clean(p.company, 80) || "the company";
+  const domain = clean(p.domain, 80);
+  const saved = p.saved.filter((s) => s.name.trim()).slice(0, 40).map((s) => `  - ${clean(s.name, 60)}${s.title ? ` — ${clean(s.title, 90)}` : ""}`);
+  const example = JSON.stringify({
+    kind: AI_KIND, v: 2, company, domain, no_decision_maker: false,
+    people: [
+      { name: "Jane Doe", title: "Head of Influencer Marketing", group: "top", between: "", why: "Runs the creator programme and owns its budget", title_from: "apollo", linkedin: "https://www.linkedin.com/in/janedoe", country: "Germany", city: "Berlin", covers: "Global", email: "", email_source: "" },
+      { name: "Mark Lee", title: "Digital Marketing Manager", group: "backup", between: "", why: "Next to the budget, can say yes or pass us on", title_from: "both", linkedin: "", country: "United States", city: "Austin", covers: "", email: "", email_source: "" },
+      { name: "Mario Lessie", title: "Head of Brand Partnerships", group: "undecided", between: "top_or_backup", why: "Apollo: Head of Brand Partnerships; LinkedIn: Partnerships Manager", title_from: "apollo", linkedin: "", country: "Italy", city: "Milan", covers: "", email: "", email_source: "" },
+    ],
+  }, null, 2);
+  return [
+    "You are my influencer-marketing research analyst. My agency sells sponsored YouTube creator videos to brands. For every company I send you, find the people who decide on paid creator / influencer sponsorships and hold that budget — and the best people to try if they don't answer.",
+    "",
+    "These instructions are for this whole chat. Every time I send a company name, a website, or people copied from LinkedIn, Apollo, Hunter or anywhere else, do the full job again for that company and answer in exactly the format below. Never ask me to send these instructions again.",
+    `If nothing to work on comes with this message, reply only with: Ready — send the people or the company.`,
+    "",
+    "## The first company",
+    `- Name: ${company}`,
+    domain ? `- Website: ${domain}` : null,
+    `- Size: ${sizeWords(p.employees)}`,
+    p.industry ? `- Industry: ${clean(p.industry, 60)}` : null,
+    saved.length ? `- Already in my CRM — don't list them again unless their title changed:\n${saved.join("\n")}` : null,
+    "",
+    "## Research — verify everything, never guess",
+    "1. Research the company first: what it sells, how big it is (LinkedIn employee count), its brands and divisions, where marketing sits, and whether it has an influencer or creator team.",
+    "2. Check every person's CURRENT job with Google Search: LinkedIn, Apollo's public pages, the company's own site and press pages, interviews, conference speaker pages. Only people who work there now.",
+    "3. Titles: Apollo's title wins over LinkedIn's. Use LinkedIn's only when Apollo has none, or when LinkedIn shows they now work at another company or in a different job. Put the source you used in \"title_from\" (apollo, linkedin, both or web).",
+    "4. Hidden LinkedIn names (\"Mario L.\", \"Mario L-----\"): match them to a full name in Apollo or the other data — same first name, same initial — and compare both titles. Same person only when the titles agree; then use the full name. If you can't confirm who it is, leave them out. Skip \"LinkedIn Member\".",
+    "5. Never invent a person, a name, a title, an email or a link. Leave a field \"\" when you don't know it.",
+    "6. Be thorough, not quick: go through every person I give you and search beyond them for anyone missing, and check each title twice before you place it. Getting the right people matters more than speed.",
+    "",
+    "## Who goes where",
+    "- \"top\": the decision makers who own or directly control the influencer / creator / sponsorship budget and can sign a deal — never someone who would only forward me. Best fit first: Head / Director / VP / Lead of Influencer Marketing or Creator Partnerships, Influencer Marketing lead, Head of Partnerships (marketing side), Head of Social or Head of Digital Marketing, Head of Marketing, Marketing Director, Brand Director, then the CMO only when nobody closer exists. At a small company (under ~50 people) the founder / CEO or the head of marketing usually decides — include them. At a big company the CEO / founder never handles this — leave them out. Usually 1–3 people, never more than 5. Every top person must clearly be right for influencer marketing.",
+    "- \"backup\": worth an email if the top people go quiet — senior marketing, brand, social, partnerships or communications people close to that budget who could say yes or pass me to the right person (Marketing Manager, Digital Marketing Manager, Brand Manager, Social Media Manager, Partnerships Manager, Influencer Marketing Manager). Up to 5, best first.",
+    "- Leave out: assistants, coordinators, interns, executive assistants, customer support, sales and business development, HR and recruiting, finance, legal, product, engineering, data and analytics, SEO, paid media and performance, trade / retail / events marketing, agencies, freelancers, advisors, former employees, and every title that has nothing to do with marketing or influencers. Also leave out titles tied to a single platform (\"Instagram Manager\", \"TikTok Shop Lead\", \"Pinterest Partnerships\") unless that person clearly runs all creator work.",
+    "- \"undecided\": RARE — most answers have none, never more than 2. Only when two strong signals clearly disagree (Apollo says Head of Influencer Marketing, LinkedIn says Marketing Coordinator). Set \"between\" to \"top_or_backup\" or \"backup_or_drop\" and name the conflict in \"why\".",
+    "",
+    "## When nobody real can be reached",
+    "If the company only has support, assistant or unrelated roles — nobody who can approve a sponsorship — write ONE line above the block: \"No decision maker found at <company> — only support or assistant roles.\" Set \"no_decision_maker\": true and list the closest people as \"backup\".",
+    "",
+    "## Answer format — every time",
+    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 15 words at most. \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work. \"covers\": Global or the region their job covers, else \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess.",
+    "```json",
+    example,
+    "```",
+    "",
+    `People data for ${company} (if any) starts below this line:`,
+  ].filter((l) => l !== null).join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+}
+
+// ---- reading the answer ----------------------------------------------------------------------------------------
+/** True when the text looks like an answer in our format (so the paste box reads it as one). */
+export const looksAi = (text: string) => new RegExp(`"kind"\\s*:\\s*"${AI_KIND}"|"people"\\s*:\\s*\\[\\s*\\{[^]{0,600}?"(group|role|title_from|home_country|at_company)"`, "i").test(normQuotes(String(text || "")));
+
+function normQuotes(s: string) { return s.replace(/[“”„‟″]/g, '"').replace(/[‘’]/g, "'").replace(/ /g, " "); }
+/** The JSON text out of a copied answer: inside a ```json fence if there is one, else from the first "{". */
+function jsonPart(t: string): string {
+  const fence = /```(?:json|JSON)?\s*\n?([^]*?)(?:```|$)/.exec(t);
+  const body = fence && /[{[]/.test(fence[1]) ? fence[1] : t;
+  const at = body.search(/[{[]/);
+  return at < 0 ? "" : body.slice(at);
+}
+/** Trailing commas and // comments are the usual slips; drop them before parsing. */
+const relax = (s: string) => s.replace(/^\s*\/\/.*$/gm, "").replace(/,\s*([}\]])/g, "$1");
+function parseLoose(s: string): unknown {
+  for (const cand of [s, relax(s), relax(s.slice(0, s.lastIndexOf("}") + 1))]) { try { return JSON.parse(cand); } catch { /* next */ } }
+  return null;
+}
+/** A cut-off answer: every complete {...} that has a "name" is still a person. */
+function salvage(s: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const re = /\{[^{}]*"name"\s*:[^{}]*\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) { const o = parseLoose(m[0]); if (o && typeof o === "object") out.push(o as Record<string, unknown>); }
+  return out;
+}
+
+/** "top" / "backup" / "undecided" — and the v1 words (lead = top, skip = left out). null = left out. */
+function groupOf(o: Record<string, unknown>): AiGroup | null {
+  const g = clean(o.group ?? o.role, 30).toLowerCase().replace(/[\s_-]+/g, " ");
+  if (/^(top|lead|budget|budget owner|decision maker|primary|first)$/.test(g)) return "top";
+  if (/^(undecided|unsure|maybe|review|check)$/.test(g)) return "undecided";
+  if (/^(skip|leave out|exclude|drop|no|none)$/.test(g)) return null;
+  return "backup";
+}
+const betweenOf = (v: unknown): AiBetween => (/drop|delete|skip|not worth|leave/i.test(clean(v, 40)) ? "backup_or_drop" : "top_or_backup");
+const httpsUrl = (v: unknown) => { const s = clean(v, 300); try { const u = new URL(s); return u.protocol === "https:" ? u.toString() : ""; } catch { return ""; } };
+const linkedinUrl = (v: unknown) => { const u = httpsUrl(v); try { const x = new URL(u); return /(^|\.)linkedin\.com$/i.test(x.hostname) && /^\/(in|pub)\/[^/]+/i.test(x.pathname) && !/…|\.\.\./.test(u) ? `https://www.linkedin.com${x.pathname.replace(/\/+$/, "")}` : ""; } catch { return ""; } };
+const NAME_OK = /^[\p{L}][\p{L}\p{M}'’.\- ]{1,78}$/u;
+/** "L." / "L-----" / "L…" — a last name LinkedIn hid. */
+const MASKED = /^\p{Lu}(\.|-{2,}|…|\*+)?$/u;
+/** A title without the company tail ("… at Logitech", "… @ Logitech"; "…, Logitech G" stays — that's a division). */
+const cleanTitle = (t: string, company: string) => {
+  const c = company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return clean(t, 160).replace(c ? new RegExp(`\\s+(at|@)\\s+${c}\\b.*$`, "i") : /$^/, "").replace(/\s*[|•]\s*$/, "").trim();
+};
+const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]+/g, " ").trim();
+
+/**
+ * Read a copied answer. null = it isn't one. Each person is checked: a name that reads like a name (a hidden last
+ * name kept as its initial), a LinkedIn link only from linkedin.com/in, an email only at the brand's domain with the
+ * page it came from, the country from the CRM's own list. Nameless people and duplicates are dropped (and said).
+ * "No decision maker found": everyone comes in as Backup.
+ */
+export function readAiPeople(text: string, brand: { name: string; domain: string }): AiRead | null {
+  const t = normQuotes(String(text || ""));
+  const part = jsonPart(t);
+  if (!part) return null;
+  const parsed = parseLoose(part);
+  let raw: Record<string, unknown>[] = [];
+  let top: Record<string, unknown> = {};
+  let cut = false;
+  if (Array.isArray(parsed)) raw = parsed.filter((x) => x && typeof x === "object") as Record<string, unknown>[];
+  else if (parsed && typeof parsed === "object") { top = parsed as Record<string, unknown>; raw = Array.isArray(top.people) ? (top.people as unknown[]).filter((x) => x && typeof x === "object") as Record<string, unknown>[] : []; }
+  else {
+    raw = salvage(part); cut = raw.length > 0;
+    // The header before "people" is complete even when the list was cut: keep company / domain from it.
+    const head = part.slice(0, Math.max(0, part.search(/"people"\s*:/)));
+    for (const k of ["company", "brand", "domain"]) { const m = new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(head); if (m) { try { top[k] = JSON.parse(`"${m[1]}"`); } catch { /* skip */ } } }
+    if (/"no_decision_maker"\s*:\s*true/.test(head)) top.no_decision_maker = true;
+  }
+  if (!raw.length) return null;
+  const before = t.slice(0, Math.max(0, t.indexOf(part.slice(0, 40))));
+  const noDecider = top.no_decision_maker === true || /no (real )?decision[- ]?makers? (was )?found/i.test(before);
+  const domain = String(brand.domain || "").toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+  const dropped: string[] = [];
+  const seen = new Set<string>();
+  const people: AiPerson[] = [];
+  for (const o of raw.slice(0, 60)) {
+    let name = clean(o.name ?? o.full_name, 80).replace(/\s*\(.*?\)\s*/g, " ").replace(/,.*$/, "").replace(/\s+/g, " ").trim();
+    if (!name || /linkedin member/i.test(name)) { if (name) dropped.push(`${name.slice(0, 40)} — no name`); continue; }
+    const words = name.split(" ");
+    const masked = words.length >= 2 && MASKED.test(words[words.length - 1]);
+    if (masked) { words[words.length - 1] = `${words[words.length - 1].charAt(0)}.`; name = words.join(" "); }
+    if (!NAME_OK.test(name) || words.length < 2) { dropped.push(`${name.slice(0, 40)} — not a full name`); continue; }
+    const key = fold(name);
+    if (seen.has(key)) { dropped.push(`${name} — listed twice`); continue; }
+    const g = groupOf(o);
+    if (!g) { dropped.push(`${name} — left out`); continue; }
+    seen.add(key);
+    const [first, ...rest] = words;
+    const place = clean(o.country ?? o.home_country, 60);
+    const city = clean(o.city ?? o.location, 60);
+    const country = countryOfPlace(place) || countryOfPlace(city ? `${city}, ${place}` : "") || countryOfPlace(city);
+    const email = clean(o.email, 120).toLowerCase();
+    const emailSource = httpsUrl(o.email_source);
+    const emailOk = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email) && !!domain && (email.endsWith(`@${domain}`) || email.endsWith(`.${domain}`)) && !!emailSource;
+    if (email && !emailOk) dropped.push(`${name}'s email left out — ${!emailSource ? "no page shows it" : `not at ${domain || "their domain"}`}`);
+    let group: AiGroup = g;
+    let between: AiBetween | "" = g === "undecided" ? betweenOf(o.between ?? o.undecided) : "";
+    // Nobody who can approve a sponsorship: all of them are worth a try at most.
+    if (noDecider && group === "top") group = "backup";
+    if (noDecider && group === "undecided" && between === "top_or_backup") { group = "backup"; between = ""; }
+    const from = clean(o.title_from ?? o.title_source, 20).toLowerCase();
+    people.push({
+      name, first, last: rest.join(" "), masked, title: trimWords(cleanTitle(clean(o.title, 600), brand.name), 200), group, between,
+      why: trimWords(clean(o.why, 600), 150), titleFrom: ["apollo", "linkedin", "both", "web"].includes(from) ? from : "",
+      linkedin: linkedinUrl(o.linkedin ?? o.linkedin_url), country, city, covers: clean(o.covers ?? o.scope, 80),
+      email: emailOk ? email : "", emailSource: emailOk ? emailSource : "",
+    });
+  }
+  if (!people.length) return null;
+  // Top, then Backup, then Undecided — the answer's own order inside each.
+  const rank: Record<AiGroup, number> = { top: 0, backup: 1, undecided: 2 };
+  people.sort((a, b) => rank[a.group] - rank[b.group]);
+  return { company: clean(top.company ?? top.brand, 80), domain: clean(top.domain, 80), people, noDecider, dropped, cut };
+}
+
+/** "Logitech" vs "Logitech G": does this answer belong to this brand? */
+export function sameBrand(answer: { company: string; domain: string }, brand: { name: string; domain: string }): boolean {
+  const f = (s: string) => s.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[^a-z0-9]+/g, "");
+  if (!answer.company && !answer.domain) return true;
+  const d1 = f(answer.domain).replace(/(com|io|co|net|org|de|uk)$/, ""), d2 = f(brand.domain).replace(/(com|io|co|net|org|de|uk)$/, "");
+  if (d1 && d2 && (d1.startsWith(d2) || d2.startsWith(d1))) return true;
+  const b1 = f(answer.company), b2 = f(brand.name);
+  return !!b1 && !!b2 && (b1 === b2 || b1.startsWith(b2) || b2.startsWith(b1));
+}
+
+/** A LinkedIn link that always works: the profile when known, else a people search by name (+ company). */
+export function linkedinFor(p: { first: string; last: string; linkedin?: string }, company: string): { href: string; exact: boolean } {
+  const raw = String(p.linkedin || "").trim();
+  const exact = linkedinUrl(!raw ? "" : /^https?:\/\//i.test(raw) ? raw.replace(/^http:/i, "https:") : `https://${raw}`);
+  if (exact) return { href: exact, exact: true };
+  const last = MASKED.test(p.last.trim()) ? "" : p.last.trim();
+  const words = [p.first.trim(), last, company.trim()].filter(Boolean).join(" ");
+  return { href: `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(words)}`, exact: false };
+}
+
+type Saved = { id: string; first_name: string; last_name: string; email: string; linkedin_url: string };
+/**
+ * The person already saved at the brand that this answer's person is (or undefined): same email, same LinkedIn
+ * profile, same full name — or a hidden last name ("Mario L.") on either side with the same first name and initial.
+ */
+export function matchSaved<T extends Saved>(p: Pick<AiPerson, "first" | "last" | "email" | "linkedin">, saved: T[]): T | undefined {
+  const email = p.email.trim().toLowerCase();
+  const li = linkedinFor({ first: "", last: "", linkedin: p.linkedin }, "");
+  const full = fold(`${p.first} ${p.last}`);
+  const first = fold(p.first), initial = fold(p.last).charAt(0);
+  const hidden = (last: string) => MASKED.test(last.trim());
+  return saved.find((c) => (email && c.email.trim().toLowerCase() === email) || (li.exact && linkedinFor({ first: "", last: "", linkedin: c.linkedin_url }, "").href === li.href))
+    || saved.find((c) => !!full && fold(`${c.first_name} ${c.last_name}`) === full)
+    || saved.find((c) => (hidden(p.last) || hidden(c.last_name)) && !!first && fold(c.first_name) === first && !!initial && fold(c.last_name).charAt(0) === initial);
+}

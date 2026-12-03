@@ -899,9 +899,6 @@ var BRAND_HEADERS = {
 	name: "Company",
 	domain: "Domain",
 	brand_type: "Type",
-	contact_email: "Email",
-	secondary_email: "Email 2",
-	secondary_email_label: "Email 2 is",
 	socials: "Socials",
 	niches_wanted: "Creator niches",
 	platforms_wanted: "Platforms",
@@ -957,9 +954,6 @@ var brandRow = (item, contacts = []) => ({
 	name: item.name,
 	domain: item.domain,
 	brand_type: item.brand_type,
-	contact_email: item.contact_email,
-	secondary_email: item.secondary_email || "",
-	secondary_email_label: item.secondary_email ? item.secondary_email_label || "" : "",
 	socials: (item.socials || []).map((x) => x.url).join(" "),
 	...briefColumns(item.brief),
 	priority: priorityLabel(item.priority),
@@ -2150,16 +2144,6 @@ function crmWorkbookSheets(input) {
 				w: 22
 			},
 			{
-				key: "email",
-				header: "Email",
-				w: 26
-			},
-			{
-				key: "email2",
-				header: "Email 2",
-				w: 22
-			},
-			{
 				key: "mailbox",
 				header: "Mailbox",
 				w: 24
@@ -2226,8 +2210,6 @@ function crmWorkbookSheets(input) {
 				status: label(b.pipeline_status),
 				priority: b.priority === "urgent" ? "Urgent" : b.priority === "soon" ? "Follow up soon" : "",
 				website: b.domain || "",
-				email: b.contact_email || "",
-				email2: b.secondary_email || "",
 				mailbox: lastMailbox.get(b.id) || "",
 				btype: b.brand_type || "",
 				niches: (brief.niches || []).join("; "),

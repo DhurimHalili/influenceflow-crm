@@ -330,10 +330,13 @@ function Shell() {
     };
     const scored: { r: number; item: SearchResult }[] = [];
     data.creators.forEach((item) => { if (item.archived_at) return; const r = rank(item.name, [item.contact_email, item.niche, item.channel_link, ...(item.socials || []).map((social) => social.handle)]); if (r >= 0) scored.push({ r, item: { id: item.id, type: "Influencer", title: item.name, subtitle: `${item.platform} / ${item.contact_email || item.niche}`, to: `/app/influencers/${item.id}` } }); });
-    data.brands.forEach((item) => { if (item.archived_at) return; const r = rank(item.name, [item.contact_email, item.domain, item.brand_type]); if (r >= 0) scored.push({ r, item: { id: item.id, type: "Brand", title: item.name, subtitle: item.domain, to: `/app/brands/${item.id}` } }); });
+    // A brand is found by its people's addresses too (it has people, not one email).
+    const mails = new Map<string, string[]>();
+    for (const c of data.contacts) if (c.email) { const l = mails.get(c.brand_id); if (l) l.push(c.email); else mails.set(c.brand_id, [c.email]); }
+    data.brands.forEach((item) => { if (item.archived_at) return; const r = rank(item.name, [item.domain, item.brand_type, ...(mails.get(item.id) || [])]); if (r >= 0) scored.push({ r, item: { id: item.id, type: "Brand", title: item.name, subtitle: item.domain, to: `/app/brands/${item.id}` } }); });
     data.campaigns.forEach((item) => { if (item.archived_at) return; const r = rank(item.name, [data.brands.find((b) => b.id === item.brand_id)?.name || ""]); if (r >= 0) scored.push({ r, item: { id: item.id, type: "Campaign", title: item.name, subtitle: item.status, to: `/app/campaigns?id=${item.id}` } }); });
     return scored.sort((a, b) => a.r - b.r).slice(0, 10).map((s) => s.item);
-  }, [query, data.creators, data.brands, data.campaigns]);
+  }, [query, data.creators, data.brands, data.campaigns, data.contacts]);
 
   const completeOnboarding = () => {
     data.updateProfile({ display_name: displayName.trim() || "InfluenceFlow user", theme, onboarding_done: true });

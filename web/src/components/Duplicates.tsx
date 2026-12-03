@@ -17,7 +17,7 @@ import { Avatar, Button, FieldMergeReview, Modal, StatusBadge } from "./ui";
 const statusText = (v: unknown) => STATUS_LABELS[v as EntityStatus] || String(v);
 const dayText = (v: unknown) => dateLabel(String(v));
 export const CREATOR_MERGE_FIELDS = [{ key: "name", label: "Name" }, { key: "contact_email", label: "Email" }, { key: "secondary_email", label: "Email 2" }, { key: "secondary_email_label", label: "Email 2 is" }, { key: "channel_link", label: "Channel" }, { key: "pipeline_status", label: "Status", format: statusText }, { key: "date_contacted", label: "Contacted", format: dayText }, { key: "niche", label: "Niche" }, { key: "country", label: "Country" }, { key: "platform", label: "Platform" }, { key: "avg_views", label: "Avg. views" }, { key: "engagement_rate", label: "Engagement" }, { key: "stars_demographics", label: "Audience" }, { key: "stars_niche", label: "Niche fit" }, { key: "stars_engagement", label: "Engagement stars" }, { key: "stars_consistency", label: "Consistency" }, { key: "draft_subject", label: "Draft subject" }, { key: "draft_body", label: "Draft body" }, { key: "notes", label: "Notes" }];
-export const BRAND_MERGE_FIELDS = [{ key: "name", label: "Company" }, { key: "domain", label: "Domain" }, { key: "brand_type", label: "Type" }, { key: "contact_email", label: "Email" }, { key: "secondary_email", label: "Email 2" }, { key: "secondary_email_label", label: "Email 2 is" }, { key: "pipeline_status", label: "Status", format: statusText }, { key: "date_contacted", label: "Contacted", format: dayText }, { key: "draft_subject", label: "Draft subject" }, { key: "draft_body", label: "Draft body" }, { key: "notes", label: "Notes" }];
+export const BRAND_MERGE_FIELDS = [{ key: "name", label: "Company" }, { key: "domain", label: "Domain" }, { key: "brand_type", label: "Type" }, { key: "pipeline_status", label: "Status", format: statusText }, { key: "date_contacted", label: "Contacted", format: dayText }, { key: "draft_subject", label: "Draft subject" }, { key: "draft_body", label: "Draft body" }, { key: "notes", label: "Notes" }];
 
 const OPEN_EVENT = "if:dup-review";
 type Rec = Creator | Brand;
@@ -191,8 +191,7 @@ export function DuplicateReview({ kind, open, onClose, startId }: { kind: DupKin
             {suggested?.id === r.id && <span className="dup-suggest"><Sparkles size={12} /> More history — keep this one</span>}
             <header><Avatar name={r.name} path={r.avatar_path} /><div><strong title={r.name}>{r.name}</strong><span><StatusBadge status={r.pipeline_status} /><small>Added {dateLabel(r.created_at)}</small></span></div><Link to={`/app/${kindPath}/${r.id}`} className="dup-open" onClick={close} aria-label={`Open ${r.name}`} title="Open profile"><ExternalLink size={14} /></Link></header>
             <dl>
-              {fact("Email", r.contact_email)}
-              {r.secondary_email && fact(r.secondary_email_label || "Email 2", r.secondary_email)}
+              {kind === "creator" && <>{fact("Email", c.contact_email)}{c.secondary_email && fact(c.secondary_email_label || "Email 2", c.secondary_email)}</>}
               {kind === "creator" ? <>{fact("Channel", c.channel_link ? c.channel_link.replace(/^https?:\/\/(www\.)?/, "") : "", c.channel_link)}{c.youtube?.title && fact("YouTube", c.youtube.title)}{fact("Avg. views", c.avg_views ? compact(c.avg_views) : "", "")}</> : <>{fact("Website", b.domain)}{fact("Contacts", String(h.contacts), "")}</>}
             </dl>
             <ul className="dup-history"><li><b>{h.emails}</b> email{h.emails === 1 ? "" : "s"}{h.last && <small> · last {dateLabel(h.last)}</small>}</li><li><b>{h.followups}</b> follow-up{h.followups === 1 ? "" : "s"}</li><li><b>{h.campaigns}</b> campaign{h.campaigns === 1 ? "" : "s"}</li></ul>

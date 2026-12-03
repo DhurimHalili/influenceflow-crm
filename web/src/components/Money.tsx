@@ -120,7 +120,7 @@ function ChaseDialog({ invoice, onClose }: { invoice: Invoice; onClose: () => vo
   const contact = data.contacts.find((c) => c.brand_id === brand?.id && c.email);
   const prefs = data.profile.preferences;
   const initial = chaseEmail(invoice, { campaign, brand, contactName: contact ? `${contact.first_name} ${contact.last_name}`.trim() : "", agency: prefs.agency_name || data.profile.display_name, signature: prefs.email_signature });
-  const [to, setTo] = useState(contact?.email || brand?.contact_email || "");
+  const [to, setTo] = useState(contact?.email || "");
   const [subject, setSubject] = useState(initial.subject);
   const [body, setBody] = useState(initial.body);
   const [busy, setBusy] = useState(false);
@@ -145,7 +145,7 @@ function ChaseDialog({ invoice, onClose }: { invoice: Invoice; onClose: () => vo
       <div className="modal-actions">
         <Button variant="ghost" onClick={() => void logged("manual")}><Check size={15} /> I chased another way</Button>
         {gmail.canSend ? <Button onClick={() => void sendNow()} loading={busy}><Send size={15} /> Send from Gmail</Button>
-          : <a className="btn btn-primary btn-md" href={gmailComposeUrl(to, gmail.mailboxes[0]?.email, subject, body)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); mail.compose({ to, subject, body, mailbox: gmail.mailboxes[0]?.email }, undefined, true); void logged("gmail-compose"); }}><Mail size={15} /> Open in {mail.choice === "ask" ? "Gmail" : mail.outsideName}</a>}
+          : <a className="btn btn-primary btn-md" href={gmailComposeUrl(to, gmail.mailboxes[0]?.email, subject, body)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); mail.compose({ to, subject, body, mailbox: gmail.mailboxes[0]?.email }); void logged("gmail-compose"); }}><Mail size={15} /> Open in {mail.choice === "ask" ? "Gmail" : mail.outsideName}</a>}
       </div>
     </div>
   </Modal>;

@@ -1,14 +1,16 @@
-import { AlertTriangle, ArrowDown, ArrowRight, BellRing, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, Globe2, GripVertical, Hand, Inbox, Layers, Pin, Linkedin, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowRight, BellRing, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, Globe2, GripVertical, Hand, Inbox, Layers, Linkedin, Loader2, MailSearch, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
 import { useChase } from "../hooks/useChase";
 import { copyText } from "../lib/clipboard";
 import { actOf, brandLanes, flagFor, leadLane, owedLanes, type Lane, type OwedAct } from "../lib/followupEngine";
+import { linkedinFor } from "../lib/aiPeople";
 import { arrange, nextMove, overlap, planB, reorder, ROLE_LABEL, ROLES, type Arranged, type Phase, type Role } from "../lib/reachPlan";
+import { useEmailFinder } from "../hooks/useEmailFinder";
 import { useCompanies } from "./CompanyLens";
 import { scopeOf } from "../lib/titleParts";
-import { nextOf, phaseOf, PlanBar, RoleChip, storedOf, Tier, useRank, type Step } from "./ReachPlan";
+import { nextOf, phaseOf, PlanBar, RoleChip, storedOf, Tier, type Step } from "./ReachPlan";
 import { useSessionState } from "../hooks/useSessionState";
 import { findCountry } from "../lib/countries";
 import { brandRulesOf } from "../lib/prefs";
@@ -16,12 +18,15 @@ import { readAutopilot } from "../lib/autopilot";
 import { dateLabel, daysAgoLabel } from "../lib/utils";
 import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EmailEvent, type EntityStatus } from "../types";
 import { FollowFlag } from "./Conversation";
-import { Avatar, StatusBadge } from "./ui";
+import { Avatar, Button, Modal, StatusBadge } from "./ui";
 import { WriteEmail } from "./WriteEmail";
 
+/** An address as a name breaks after the "@" on a narrow card, never inside the domain. */
+const wrapAddress = (label: string) => { const at = label.indexOf("@"); return at > 0 ? <>{label.slice(0, at)}<wbr />{label.slice(at)}</> : label; };
+
 // Who you're talking to at a brand. An agency writes to several people at one company
-// (the partnerships lead, the influencer manager, the general inbox): each person is a
-// lane with their own emails, follow-up clock and threads (lib/followupEngine `brandLanes`).
+// (the partnerships lead, the influencer manager, a shared partnerships@ inbox — every one of them a person):
+// each is a lane with their own emails, follow-up clock and threads (lib/followupEngine `brandLanes`).
 // Once anyone there answers, the others are "covered" — never chased on top of a live
 // conversation. The card says what to do with each person; the email button writes,
 // replies in their thread, or starts a new one; touches on LinkedIn / calls are logged
@@ -56,7 +61,7 @@ function OwedStrip({ owed, brand, later, onGo }: { owed: Lane[]; brand: Brand; l
       const line = laneLine(l).text;
       return <li key={l.key}><button type="button" className={`bpp-owed-who a-${actOf(l.state)}`} onClick={() => onGo(l)} aria-label={`${l.label}: ${line}. Go to their card`}>
         {l.kind === "person" ? <Avatar name={l.label} size="sm" /> : <span className="bpp-owed-inbox" aria-hidden="true"><Inbox size={14} /></span>}
-        <span className="bpp-owed-name"><b>{l.label}</b><small>{line}</small></span>
+        <span className="bpp-owed-name"><b>{wrapAddress(l.label)}</b><small>{line}</small></span>
         <ArrowRight size={14} aria-hidden="true" className="bpp-owed-go" />
       </button></li>;
     })}</ol>
@@ -119,9 +124,9 @@ function LogMenu({ onLog }: { onLog: (channel: string, kind: "followup" | "reply
   </div>;
 }
 
-type CardPlan = { a: Arranged; rank: number; gate?: { tone: "go" | "wait" | "hold"; text: string }; first: boolean; last: boolean; onRole: (role: Role | null) => void; onPin: (locked: boolean) => void; onMove: (delta: number) => void; drag: { start: () => void; end: () => void; over: () => void; drop: () => void; dragging: boolean; target: boolean } };
+type CardPlan = { a: Arranged; rank: number; gate?: { tone: "go" | "wait" | "hold"; text: string }; first: boolean; last: boolean; onRole: (role: Role | null) => void; onMove: (delta: number) => void; drag: { start: () => void; end: () => void; over: () => void; drop: () => void; dragging: boolean; target: boolean } };
 
-function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand: Brand; lane: Lane; lead: boolean; known: Set<string>; onEdit: (c: BrandContact) => void; onSave: (email: string) => void; plan?: CardPlan }) {
+function PersonCard({ brand, lane, lead, known, onEdit, onSave, onRemove, plan }: { brand: Brand; lane: Lane; lead: boolean; known: Set<string>; onEdit: (c: BrandContact) => void; onSave: (email: string) => void; onRemove: (lane: Lane) => void; plan?: CardPlan }) {
   const data = useData();
   const live = useRef(data);
   live.current = data;
@@ -144,10 +149,9 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
     toast(kind === "reply" ? `${lane.label}'s reply logged` : `Touch with ${lane.label} logged`, "success", { label: "Undo", run: () => live.current.removeTouch({ type: "brand", id: brand.id }, id) });
   };
   const copy = () => void copyText(lane.email).then((ok) => toast(ok ? `${lane.email} copied` : "Copy failed", ok ? "success" : "error"));
-  const remove = () => {
-    if (!c || !confirm(`Remove ${lane.label} from ${brand.name}? Their emails stay in the brand's history.`)) return;
-    data.deleteContact(c.id); toast(`${lane.label} removed`);
-  };
+  const emails = useEmailFinder();
+  const finding = !!c && emails.busy(c.id);
+  const li = c && (c.linkedin_url.trim() || c.title !== "Shared inbox") ? linkedinFor({ first: c.first_name, last: c.last_name, linkedin: c.linkedin_url }, brand.name) : null;
   const name = lane.label;
   // Someone they pointed you to ("contact Riikka", an out-of-office stand-in) who isn't saved at the brand yet.
   const pointed = [...lane.events].reverse().find((e) => e.direction === "in" && e.intent_to && (e.intent === "redirect" || e.intent === "away"));
@@ -159,12 +163,12 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
   return <article id={cardId(lane)} tabIndex={-1} className={`bpl tone-${line.tone}${lead ? " is-lead" : ""} kind-${lane.kind}${a ? ` role-${a.role}` : ""}${plan?.drag.dragging ? " dragging" : ""}${plan?.drag.target ? " drop-here" : ""}`}
     onDragOver={plan ? (e) => { e.preventDefault(); e.stopPropagation(); plan.drag.over(); } : undefined} onDrop={plan ? (e) => { e.preventDefault(); e.stopPropagation(); plan.drag.drop(); } : undefined}>
     <header className={`bpl-head${plan ? " planned" : ""}`}>
-      {lane.kind === "person" ? <span className="bpl-face"><Avatar name={lane.label} size="md" />{plan && a?.role !== "skip" && <b className={`bpl-rank role-${a?.role}`} aria-label={`${a?.role === "lead" ? "Budget owner" : "Plan B"} number ${plan.rank}`}>{plan.rank}</b>}</span> : <span className={`bpl-inbox${lane.kind === "other" ? " other" : ""}`} aria-hidden="true">{lane.kind === "other" ? <Users size={18} /> : <Inbox size={18} />}</span>}
+      {lane.kind === "person" ? <span className="bpl-face"><Avatar name={lane.label} size="md" />{plan && a?.role !== "skip" && <b className={`bpl-rank role-${a?.role}`} aria-label={`${ROLE_LABEL[a?.role || "lead"]} number ${plan.rank}`}>{plan.rank}</b>}</span> : <span className={`bpl-inbox${lane.kind === "other" ? " other" : ""}`} aria-hidden="true">{lane.kind === "other" ? <Users size={18} /> : <Inbox size={18} />}</span>}
       <div className="bpl-who">
-        <strong title={name}>{name}</strong>
+        <strong title={name}>{wrapAddress(name)}</strong>
         <small title={c?.title || undefined}>{lane.kind === "person" ? c?.title || "No role yet" : lane.kind === "other" ? "Wrote with you · not saved as a person" : "Shared inbox"}</small>
         <span className="bpl-tags">
-          {plan && a && <RoleChip a={a} name={name} onSet={plan.onRole} onPin={plan.onPin} />}
+          {plan && a && a.role !== "skip" && <RoleChip a={a} name={name} onSet={plan.onRole} />}
           {lead && <em className="bpl-tag lead">Next up</em>}
           {a?.team && <em className="bpl-tag team" title={`Team: ${a.team}`}><Layers size={10} aria-hidden="true" /> {a.team}</em>}
           {cover.kind && <em className={`bpl-tag scope ${cover.kind}`} title={`Covers: ${cover.full}`}><Globe2 size={10} aria-hidden="true" /> {cover.label}</em>}
@@ -181,17 +185,24 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
           {plan && !plan.last && <button type="button" role="menuitem" onClick={() => { setMore(false); plan.onMove(1); }}><ArrowDown size={13} aria-hidden="true" /> Move down</button>}
           {c && <button type="button" role="menuitem" onClick={() => { setMore(false); onEdit(c); }}><Pencil size={13} aria-hidden="true" /> Edit person</button>}
           {lane.kind === "other" && <button type="button" role="menuitem" onClick={() => { setMore(false); onSave(lane.email); }}><UserPlus size={13} aria-hidden="true" /> Save as a person</button>}
+          {c && !c.email.trim() && <button type="button" role="menuitem" disabled={finding} onClick={() => { setMore(false); void emails.find([c.id]); }}><MailSearch size={13} aria-hidden="true" /> Find their email</button>}
           {lane.email && <button type="button" role="menuitem" onClick={() => { setMore(false); copy(); }}><Copy size={13} aria-hidden="true" /> Copy email</button>}
           {c && <label className="bpl-menu-status">Their status<select value={c.pipeline_status} onChange={(e) => { const v = e.target.value as EntityStatus; data.updateContact(c.id, { pipeline_status: v }); setMore(false); toast(`${lane.label}: ${BRAND_LABELS[v]}`); }}>{BRAND_STATUSES.map((s) => <option key={s} value={s}>{BRAND_LABELS[s]}</option>)}</select></label>}
-          {c && <button type="button" role="menuitem" className="danger" onClick={() => { setMore(false); remove(); }}><Trash2 size={13} aria-hidden="true" /> Remove</button>}
+          <button type="button" role="menuitem" className="danger" onClick={() => { setMore(false); onRemove(lane); }}><Trash2 size={13} aria-hidden="true" /> {c ? "Delete person" : "Remove from people"}</button>
         </div>}
       </div>
     </header>
-    {a && <p className={`bpl-why role-${a.role}`}>{a.locked ? <Pin size={12} aria-hidden="true" /> : a.by === "you" ? <Hand size={12} aria-hidden="true" /> : a.ai ? <Sparkles size={12} aria-hidden="true" /> : <i aria-hidden="true" />}<span>{a.locked ? <>Pinned by you — new searches leave them here{a.rule.role !== a.role ? <> · the CRM would say {ROLE_LABEL[a.rule.role]}</> : null}</> : a.by === "you" ? <>Placed by you{a.rule.role !== a.role ? <> · the CRM says {ROLE_LABEL[a.rule.role]}</> : null} · a new search can move them</> : a.why}</span></p>}
+    {a && (a.by === "you" || a.why) && <p className={`bpl-why role-${a.role}`}>{a.by === "you" ? <Hand size={12} aria-hidden="true" /> : a.ai ? <Sparkles size={12} aria-hidden="true" /> : <i aria-hidden="true" />}<span>{a.by === "you" ? "Placed by you" : a.why}</span></p>}
+    {a?.role === "skip" && plan && <div className={`bpl-decide between-${a.between}`} role="group" aria-label={`Where does ${name} go?`}>
+      <span>{a.between === "top" ? "Top or Backup?" : "Worth an email?"}</span>
+      {a.between === "top" && <button type="button" className="bpl-btn pick-top" onClick={() => plan.onRole("lead")}>Top</button>}
+      <button type="button" className="bpl-btn pick-backup" onClick={() => plan.onRole("backup")}>Backup</button>
+      <button type="button" className="bpl-btn danger" onClick={() => onRemove(lane)}><Trash2 size={13} aria-hidden="true" /> Delete</button>
+    </div>}
     {plan?.gate && <p className={`bpl-gate tone-${plan.gate.tone}`}>{plan.gate.text}</p>}
     <div className="bpl-reach">
-      {lane.email ? <button type="button" className="bpl-addr" onClick={copy} title="Copy">{lane.email}<Copy size={11} aria-hidden="true" /></button> : <span className="bpl-addr none">No email yet</span>}
-      {c?.linkedin_url && <a className="bpl-li" href={/^https?:\/\//.test(c.linkedin_url) ? c.linkedin_url : `https://${c.linkedin_url}`} target="_blank" rel="noopener noreferrer" aria-label={`${lane.label} on LinkedIn`}><Linkedin size={13} aria-hidden="true" /> LinkedIn</a>}
+      {lane.email ? <button type="button" className="bpl-addr" onClick={copy} title="Copy">{lane.email}<Copy size={11} aria-hidden="true" /></button> : finding ? <span className="bpl-addr none finding"><Loader2 size={12} className="spin" aria-hidden="true" /> Finding their email…</span> : <span className="bpl-addr none">No email yet</span>}
+      {li && <a className={`bpl-li${li.exact ? "" : " search"}`} href={li.href} target="_blank" rel="noopener noreferrer" aria-label={`${lane.label} on LinkedIn${li.exact ? "" : " (search by name)"}`} title={li.exact ? "Their LinkedIn profile" : "Search LinkedIn by their name"}><Linkedin size={13} aria-hidden="true" /> {li.exact ? "LinkedIn" : "Find on LinkedIn"}</a>}
       {lane.via.length > 0 && <span className="bpl-via" title={lane.via.join(", ")}>+ {lane.via.length === 1 ? lane.via[0] : `${lane.via.length} colleagues`} answered here</span>}
     </div>
     <p className={`bpl-line tone-${line.tone}`}><i aria-hidden="true" />{line.text}</p>
@@ -203,7 +214,14 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, plan }: { brand:
       <FollowFlag state={plainState} compact />
     </div>
     <footer className="bpl-actions">
-      {lane.email ? <WriteEmail to={lane.email} recordId={brand.id} lane={{ events: lane.events, state: plainState }} compact /> : c?.linkedin_url ? <a className="bpl-btn primary" href={/^https?:\/\//.test(c.linkedin_url) ? c.linkedin_url : `https://${c.linkedin_url}`} target="_blank" rel="noopener noreferrer"><Linkedin size={14} aria-hidden="true" /> Message on LinkedIn</a> : c ? <button type="button" className="bpl-btn" onClick={() => onEdit(c)}><Plus size={14} aria-hidden="true" /> Add their email</button> : null}
+      {lane.email ? <WriteEmail to={lane.email} recordId={brand.id} lane={{ events: lane.events, state: plainState }} compact /> : c ? <>
+        <button type="button" className="bpl-btn primary" onClick={() => void emails.find([c.id])} disabled={finding}>{finding ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <MailSearch size={14} aria-hidden="true" />} {finding ? "Finding…" : "Find email"}</button>
+        <button type="button" className="bpl-btn" onClick={() => onEdit(c)}><Plus size={14} aria-hidden="true" /> Type it</button>
+      </> : null}
+      {lane.kind === "other" && <>
+        <button type="button" className="bpl-btn" onClick={() => onSave(lane.email)}><UserPlus size={14} aria-hidden="true" /> Save as a person</button>
+        <button type="button" className="bpl-btn ghost danger" onClick={() => onRemove(lane)}><Trash2 size={13} aria-hidden="true" /> Remove</button>
+      </>}
       <LogMenu onLog={log} />
       {(lane.events.length > 0) && <button type="button" className="bpl-btn ghost" onClick={() => setOpen((v) => !v)} aria-expanded={open}>{open ? "Hide" : "Emails"} <ChevronDown size={13} className={open ? "flip" : ""} aria-hidden="true" /></button>}
     </footer>
@@ -259,11 +277,7 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const answer = lanes.find((l) => l.state.kind === "reply-needed");
   const move = answer ? { text: `${answer.label} answered ${daysAgoLabel((answer.state as { since: string }).since).toLowerCase()} — reply there first; no new emails at ${brand.name} meanwhile.`, tone: "go" as const } : nextMove(steps.map((s) => ({ ...s, due: laneOf.get(s.id)?.state.kind === "due" })));
   const twice = overlap(arranged, phases, nameOf);
-  // When / how the order was set: the last ranking (CRM, by the AI or the rules) and how many you placed by hand.
-  const autoAt = arranged.filter((a) => a.by === "auto").map((a) => live.find((c) => c.id === a.id)?.plan?.at || "").filter(Boolean).sort().pop() || "";
-  const meta = { ai: arranged.some((a) => a.by === "auto" && a.ai), at: autoAt, mine: arranged.filter((a) => a.by === "you" && !a.locked).length, pinned: arranged.filter((a) => a.locked).length };
-  const { rank, busy } = useRank(brand, live);
-  const [showSkip, setShowSkip] = useSessionState(`people-skip-open.${brand.id}`, false);
+  const [showSkip, setShowSkip] = useSessionState(`people-skip-open.${brand.id}`, true);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const others = lanes.filter((l) => !l.contact || !planOf.has(l.contact.id));
@@ -276,7 +290,7 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
     const now = new Date().toISOString();
     const plans = moves.map((m) => {
       const a = planOf.get(m.id)!, who = live.find((x) => x.id === m.id)!;
-      return { id: m.id, plan: m.moved ? storedOf(a, who, { role, order: m.order, by: "you", why: "", at: now }) : storedOf(a, who, { order: m.order }) };
+      return { id: m.id, plan: m.moved ? storedOf(a, who, { role, order: m.order, by: "you", why: "", at: now, locked: false, between: undefined }) : storedOf(a, who, { order: m.order }) };
     });
     const label = nameOf.get(id) || c.first_name;
     data.setPlans(brand.id, plans, role !== me.role ? `${label} set as ${ROLE_LABEL[role]} at ${brand.name}` : undefined);
@@ -289,15 +303,6 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
     const before = [{ id, plan: c.plan ?? null }];
     data.setPlans(brand.id, [{ id, plan: null }]);
     toast(`${nameOf.get(id) || c.first_name}: the CRM decides again`, "success", { label: "Undo", run: () => data.setPlans(brand.id, before) });
-  };
-  /** "Update on new searches" off = pinned (role and place kept as they are now); on = the CRM may move them again. */
-  const pin = (id: string, locked: boolean) => {
-    const me = planOf.get(id), c = live.find((x) => x.id === id);
-    if (!me || !c) return;
-    const before = [{ id, plan: c.plan ?? null }];
-    const label = nameOf.get(id) || c.first_name;
-    data.setPlans(brand.id, [{ id, plan: storedOf(me, c, { locked, by: locked ? "you" : me.by === "you" ? "you" : "auto", order: me.order >= 1000 ? arranged.filter((x) => x.role === me.role).findIndex((x) => x.id === id) : me.order }) }], locked ? `${label} pinned as ${ROLE_LABEL[me.role]} at ${brand.name} — new searches leave them` : undefined);
-    toast(locked ? `${label} pinned — new searches won't move them` : `${label} updates on new searches again`, "success", { label: "Undo", run: () => data.setPlans(brand.id, before) });
   };
   const nudge = (id: string, delta: number) => {
     const me = planOf.get(id);
@@ -315,6 +320,23 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
     place(dragId, role, at < 0 ? lane.length : at);
     setDragId(null); setOverId(null);
   };
+  // Delete a person — or take an address that wrote with you off the list. Their emails stay in the brand's history,
+  // and they don't come back as "Not saved" (brand.people_hidden) unless they write again after this.
+  const [asked, setAsked] = useState<Lane | null>(null);
+  const remove = (l: Lane) => setAsked(l);
+  const confirmRemove = () => {
+    const l = asked;
+    setAsked(null);
+    if (!l) return;
+    const c = l.contact;
+    const was = brand.people_hidden || [];
+    const email = (l.email || "").trim().toLowerCase();
+    const hide = !!email && (l.events.length > 0 || !c);
+    const now = hide ? [...was.filter((h) => h.email !== email), { email, at: new Date().toISOString() }].slice(-200) : was;
+    if (c) data.deleteContact(c.id);
+    if (hide) data.updateBrand(brand.id, { people_hidden: now }, { quiet: true });
+    toast(`${l.label} ${c ? "deleted" : "removed"}`, "success", { label: "Undo", run: () => { if (c) data.restoreContact(c); if (hide) data.updateBrand(brand.id, { people_hidden: was }, { quiet: true }); } });
+  };
   const owed = owedLanes(lanes);
   /** To a lane's card: open Leave out if they're folded in there, then scroll, flash and focus it. */
   const goTo = (l: Lane) => {
@@ -325,14 +347,14 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const cardFor = (a: Arranged, i: number, of: Arranged[]) => {
     const l = laneOf.get(a.id);
     if (!l) return null;
-    return <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1 && a.role !== "skip"} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })}
+    return <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1 && a.role !== "skip"} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })} onRemove={remove}
       plan={{ a, rank: i + 1, gate: a.role === "backup" ? gateOf.get(a.id) : a.role === "skip" && phases.get(a.id) === "sequence" ? { tone: "wait", text: "In follow-ups now — let this run finish, then stop" } : undefined, first: i === 0, last: i === of.length - 1,
-        onRole: (r) => setRole(a.id, r), onPin: (l) => pin(a.id, l), onMove: (d) => nudge(a.id, d),
+        onRole: (r) => setRole(a.id, r), onMove: (d) => nudge(a.id, d),
         drag: { start: () => setDragId(a.id), end: () => { setDragId(null); setOverId(null); }, over: () => { if (dragId && overId !== a.id) setOverId(a.id); }, drop: () => dropOn(a.role, a.id), dragging: dragId === a.id, target: !!dragId && overId === a.id && dragId !== a.id } }} />;
   };
   const tier = (role: Role) => arranged.filter((a) => a.role === role);
   const next = lead ? flagFor(lead.state) : null;
-  const known = useMemo(() => new Set([...lanes.map((l) => l.email), brand.contact_email, brand.secondary_email].filter(Boolean).map((e) => String(e).toLowerCase())), [lanes, brand.contact_email, brand.secondary_email]);
+  const known = useMemo(() => new Set(lanes.map((l) => l.email).filter(Boolean).map((e) => String(e).toLowerCase())), [lanes]);
   // One person said no for themselves, others are still open: the brand isn't closed — you decide.
   const saidNo = lanes.filter((l) => lastAnswer(l)?.intent === "no_person");
   const stillOpen = lanes.filter((l) => !saidNo.includes(l) && (l.email || l.contact) && lastAnswer(l)?.intent !== "no_brand");
@@ -352,15 +374,15 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const keepGoing = () => { data.updateBrand(brand.id, {}, { activity: `Kept ${brand.name} open after ${saidNo.map((l) => l.label).join(", ")} said no` }); toast(`${brand.name} stays open — ${stillOpen.length} still to hear from`); };
 
   return <div className="bpeople">
-    <div className="bpp-summary">
+    {lanes.length > 0 && <div className="bpp-summary">
       <span className="bpp-stack" aria-hidden="true">{lanes.filter((l) => l.kind === "person").slice(0, 4).map((l) => <Avatar key={l.key} name={l.label} size="sm" />)}{people > 4 && <b>+{people - 4}</b>}</span>
       <div className="bpp-sum-txt">
-        <strong>{people ? `${people} ${people === 1 ? "person" : "people"}` : "No people yet"}{brand.contact_email ? ` + ${(brand.contact_email_label || "general email").toLowerCase()}` : ""}</strong>
+        <strong>{people ? `${people} ${people === 1 ? "person" : "people"}` : "No people yet"}</strong>
         <small>{emailed ? `${emailed} emailed · ${answered} answered` : "Nobody emailed yet"}{next && lead && !arranged.length && !owed.length ? ` · next: ${next.short.replace(/ · [^·]+$/, "").toLowerCase()} with ${lead.label}` : ""}</small>
       </div>
       <div className="bpp-meter" role="img" aria-label={`${answered} of ${emailed || 0} answered`}><i style={{ width: `${emailed ? Math.round((answered / emailed) * 100) : 0}%` }} /></div>
       {brandFlag && <FollowFlag state={brandFlag} />}
-    </div>
+    </div>}
     {owed.length > 0 && <OwedStrip owed={owed} brand={brand} later={chase.today.followupsPaused && owed.every((l) => l.state.kind === "due") ? chase.today.resume : ""} onGo={goTo} />}
     {askClose && <div className="bpp-decide" role="status">
       <MessageCircleX size={18} aria-hidden="true" />
@@ -372,20 +394,25 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
       <div><strong>{noCountry.length === 1 ? `${noCountry[0].first_name || "One person"} has no country` : `${noCountry.length} people have no country`}</strong><small>Autopilot only emails brand people inside their own working hours ({hoursLabel}). Without a country it goes by your clock — add where each person works (not where {brand.name} is based).</small></div>
       <span className="bpp-missing-list">{noCountry.slice(0, 4).map((c) => <button key={c.id} type="button" className="bpl-btn" onClick={() => onEdit(c)}><MapPin size={12} aria-hidden="true" /> {`${c.first_name} ${c.last_name}`.trim() || c.email}</button>)}{noCountry.length > 4 && <small>+{noCountry.length - 4}</small>}</span>
     </div>}
-    {arranged.length > 0 && <PlanBar brand={brand} steps={steps} skipped={tier("skip").length} move={move} meta={meta} busy={busy} onRank={() => void rank("button")} onJump={jump} />}
+    {arranged.length > 0 && <PlanBar brand={brand} steps={steps} undecided={tier("skip").length} move={move} onJump={jump} />}
     {twice.length > 0 && <div className="rp-twice" role="status"><AlertTriangle size={16} aria-hidden="true" /><span><strong>Same pitch twice{twice[0].team ? ` at ${twice[0].team}` : ""}</strong><small>{twice.map((t) => `${t.extra.join(" and ")} ${t.extra.length === 1 ? "is" : "are"} being chased while ${t.lead} is still in follow-ups`).join(" · ")}. They sit on the same team — let {twice[0].lead}'s run finish first.</small></span></div>}
     {lanes.length > 0 ? <>
       {arranged.length > 0 && ROLES.map((role) => {
         const list = tier(role);
         if (role !== "lead" && !list.length && !dragId) return null;
-        const note = role === "lead" ? (list.length > 5 ? `${list.length} budget owners — more than most brands have; keep the ones whose team buys creators` : list.length ? `They sign off creator deals — most brands have 1–5` : "Nobody holds the budget here yet — drag someone in, or find people below") : undefined;
-        return <Tier key={role} role={role} count={list.length} note={note} onDropEnd={() => dropOn(role)} collapsible={role === "skip"} open={role !== "skip" || showSkip || !!dragId} onToggle={() => setShowSkip(!showSkip)}>
+        const note = role === "lead" ? (list.length > 5 ? `${list.length} at the top — most brands have 1–5 who decide` : list.length ? undefined : "Nobody here yet — make someone Top, or paste the AI's answer") : role === "skip" ? "Your call — pick where each one goes" : undefined;
+        return <Tier key={role} role={role} count={list.length} note={note} onDropEnd={() => dropOn(role)} collapsible={role === "skip" && list.length > 3} open={role !== "skip" || list.length <= 3 || showSkip || !!dragId} onToggle={() => setShowSkip(!showSkip)}>
           {list.map((a, i) => cardFor(a, i, list))}
         </Tier>;
       })}
-      <div className="bpp-grid">{others.map((l) => <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })} />)}
-        <button type="button" className="bpl-add" onClick={() => onAdd()}><UserPlus size={18} aria-hidden="true" /><span><b>Add a person</b><small>The CRM places them: budget owner, Plan B or leave out</small></span></button>
-      </div>
-    </> : <div className="bpp-empty"><Users size={20} aria-hidden="true" /><span><b>Who decides on creator deals at {brand.name}?</b><small>Add the person you know, or find them below — the partnerships or influencer-marketing lead closes these deals.</small></span><button type="button" className="bpl-btn primary" onClick={() => onAdd()}><UserPlus size={14} aria-hidden="true" /> Add a person</button></div>}
+      {others.length > 0 && <section className="rp-tier tier-other" aria-label="Wrote with you, not saved">
+        <div className="rp-tier-head"><span className="rp-tier-ico" aria-hidden="true"><Users size={15} /></span><span className="rp-tier-txt"><b>Not saved <em>{others.length}</em></b><small>They wrote with you — save them as a person, or remove them</small></span></div>
+        <div className="bpp-grid">{others.map((l) => <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })} onRemove={remove} />)}</div>
+      </section>}
+      <button type="button" className="bpl-add wide" onClick={() => onAdd()}><UserPlus size={18} aria-hidden="true" /><span><b>Add a person</b><small>Someone you know at {brand.name}</small></span></button>
+    </> : <div className="bpp-empty"><Users size={20} aria-hidden="true" /><span><b>No people at {brand.name} yet</b><small>Use the AI prompt above, or add someone you know.</small></span><button type="button" className="bpl-btn" onClick={() => onAdd()}><UserPlus size={14} aria-hidden="true" /> Add a person</button></div>}
+    <Modal open={!!asked} onClose={() => setAsked(null)} title={asked?.contact ? `Delete ${asked.label}?` : `Remove ${asked?.label || "this address"}?`} description={asked?.events.length ? `Their emails stay in ${brand.name}'s history.${asked.contact ? "" : " They show here again only if they write again."}` : `${brand.name} keeps everything else.`}>
+      <div className="modal-actions"><Button type="button" variant="ghost" onClick={() => setAsked(null)} autoFocus>Keep</Button><Button type="button" variant="danger" onClick={confirmRemove}><Trash2 size={14} aria-hidden="true" /> {asked?.contact ? "Delete" : "Remove"}</Button></div>
+    </Modal>
   </div>;
 }

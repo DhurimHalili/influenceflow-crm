@@ -40,7 +40,10 @@ const sizeTier = (s: Size): Tier => {
   if (e >= 50 || r >= 10_000_000) return "medium";
   return "small";
 };
-const spendTier = (sp: Sponsorship): Tier => sp.creators >= 10 || sp.videos >= 20 ? "big" : sp.creators >= 3 || sp.videos >= 5 ? "medium" : sp.creators >= 1 ? "small" : "unknown";
+// Breadth, not repetition (owner, Dec 3 2026 — Retro Game Repair read "Big" from ONE creator whose coupon code sat in
+// 50 video descriptions): a brand's record is how many creators it pays. Videos only add weight when several creators
+// carry them, so one long-running partner (or one affiliate code in every description) is never a big budget.
+const spendTier = (sp: Sponsorship): Tier => sp.creators >= 10 || (sp.creators >= 5 && sp.videos >= 20) ? "big" : sp.creators >= 3 || (sp.creators >= 2 && sp.videos >= 5) ? "medium" : sp.creators >= 1 ? "small" : "unknown";
 const rank = (t: Tier) => (t === "unknown" ? 9 : TIER_ORDER.indexOf(t));
 
 const n = (x: number) => x.toLocaleString("en-US");

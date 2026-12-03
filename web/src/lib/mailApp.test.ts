@@ -8,13 +8,10 @@ const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebK
 const IPAD = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
 const PIXEL = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
 eq("platforms: iPhone, iPad (Mac UA + touch), Android, Mac", [platformOf(IPHONE), platformOf(IPAD, 5), platformOf(PIXEL), platformOf(IPAD, 0)], ["ios", "ios", "android", "desktop"]);
-eq("apps per platform: phones write here first", [appsFor("ios")[0], appsFor("android")[0], appsFor("android").includes("spark"), appsFor("desktop")], ["here", "here", false, ["web", "here", "mail"]]);
-
-eq("choice: a phone writes here, a computer keeps Gmail web", [readChoice(null, "ios"), readChoice(null, "desktop")], ["here", "web"]);
-// Picked before "here" existed (no v): those apps opened only the inbox — a phone moves to here once; a computer keeps it.
-eq("choice: an old phone pick moves to here; ask stays", [readChoice('{"app":"gmail"}', "ios"), readChoice('{"app":"mail","at":"x"}', "android"), readChoice('{"app":"ask"}', "ios"), readChoice('{"app":"mail"}', "desktop")], ["here", "here", "ask", "mail"]);
-eq("choice: a pick made now is kept; one this device can't open falls back", [readChoice('{"app":"gmail","v":2}', "android"), readChoice('{"app":"spark","v":2}', "android"), readChoice("junk", "ios"), readChoice('{"app":"ask","v":2}', "desktop")], ["gmail", "here", "here", "ask"]);
-eq("reply here = the CRM's sheet", [replyMode("here", "ios"), replyMode("here", "desktop"), openHref("here", "ios", "a@b.co", "t1")], ["here", "here", ""]);
+eq("apps per platform: phones open the Gmail app first; no in-CRM sheet anywhere", [appsFor("ios")[0], appsFor("android")[0], appsFor("android").includes("spark"), appsFor("desktop"), [...appsFor("ios"), ...appsFor("android")].includes("here" as never)], ["gmail", "gmail", false, ["web", "mail"], false]);
+eq("choice: a phone opens the Gmail app, a computer keeps Gmail web", [readChoice(null, "ios"), readChoice(null, "android"), readChoice(null, "desktop")], ["gmail", "gmail", "web"]);
+eq("choice: the removed in-CRM sheet ('here') falls back to the default", [readChoice('{"app":"here","v":2}', "ios"), readChoice('{"app":"here"}', "android"), readChoice('{"app":"here","v":2}', "desktop")], ["gmail", "gmail", "web"]);
+eq("choice: a pick is kept (old or new); one this device can't open falls back; ask stays", [readChoice('{"app":"mail"}', "ios"), readChoice('{"app":"gmail","v":2}', "android"), readChoice('{"app":"spark","v":2}', "android"), readChoice("junk", "ios"), readChoice('{"app":"ask","v":2}', "desktop"), readChoice('{"app":"mail"}', "desktop")], ["mail", "gmail", "gmail", "gmail", "ask", "mail"]);
 
 const c = { to: "jane@brand.com", subject: "Creators for Q1 & more", body: "Hi Jane,\nquick #idea", mailbox: "me@agency.com" };
 eq("Gmail web: compose in the right mailbox", composeHref("web", "desktop", c), "https://mail.google.com/mail/?view=cm&fs=1&to=jane%40brand.com&su=Creators+for+Q1+%26+more&body=Hi+Jane%2C%0Aquick+%23idea&authuser=me%40agency.com");

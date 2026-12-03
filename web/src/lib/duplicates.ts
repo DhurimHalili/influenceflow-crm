@@ -106,12 +106,9 @@ export function creatorKeys(c: Pick<Creator, "name" | "contact_email" | "seconda
   return keys;
 }
 
-export function brandKeys(b: { name: string; domain: string; contact_email: string; secondary_email: string; socials?: { url: string; platform?: string }[] }): Key[] {
+// A brand is matched by website, profile and name — its addresses belong to its people (brand_contacts), not the brand.
+export function brandKeys(b: { name: string; domain: string; socials?: { url: string; platform?: string }[] }): Key[] {
   const keys: Key[] = [];
-  const email = emailKey(b.contact_email || "");
-  if (isEmail(email)) keys.push({ reason: "email", value: email, shown: email, primary: true });
-  const second = emailKey(b.secondary_email || "");
-  if (isEmail(second) && second !== email) keys.push({ reason: "email", value: second, shown: second });
   const domain = domainKey(b.domain || "");
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) keys.push({ reason: "domain", value: domain, shown: domain });
   for (const s of b.socials || []) {
@@ -180,5 +177,5 @@ export function duplicateGroups(kind: DupKind, records: { id: string; archived_a
 export const creatorDuplicates = (creators: Creator[], dismissed: Iterable<string> = []) =>
   duplicateGroups("creator", creators.map((c) => ({ id: c.id, archived_at: c.archived_at, keys: creatorKeys(c) })), dismissed);
 
-export const brandDuplicates = (brands: { id: string; archived_at: string | null; name: string; domain: string; contact_email: string; secondary_email: string; socials?: { url: string; platform?: string }[] }[], dismissed: Iterable<string> = []) =>
+export const brandDuplicates = (brands: { id: string; archived_at: string | null; name: string; domain: string; socials?: { url: string; platform?: string }[] }[], dismissed: Iterable<string> = []) =>
   duplicateGroups("brand", brands.map((b) => ({ id: b.id, archived_at: b.archived_at, keys: brandKeys(b) })), dismissed);

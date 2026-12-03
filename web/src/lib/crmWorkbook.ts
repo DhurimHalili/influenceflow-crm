@@ -309,7 +309,7 @@ export function crmWorkbookSheets(input: WorkbookInput): { sheets: XSheet[]; nam
 
   const brDefs: ColDef[] = [
     { key: "wins", header: "Deals won (auto)", w: 10, auto: true, style: S.autoInt }, { key: "revenue", header: "Revenue (auto)", w: 13, auto: true, style: S.autoMoney },
-    { key: "priority", header: "Priority", w: 12 }, { key: "website", header: "Website", w: 22 }, { key: "email", header: "Email", w: 26 }, { key: "email2", header: "Email 2", w: 22 }, { key: "mailbox", header: "Mailbox", w: 24 },
+    { key: "priority", header: "Priority", w: 12 }, { key: "website", header: "Website", w: 22 }, { key: "mailbox", header: "Mailbox", w: 24 },
     { key: "btype", header: "Type", w: 12 }, { key: "niches", header: "Creator niches they want", w: 22 }, { key: "markets", header: "Markets", w: 14 },
     { key: "budget", header: "Budget", w: 14 }, { key: "people", header: "People", w: 30 },
     { key: "first", header: "First contacted", w: 13, style: S.date }, { key: "changed", header: "Status changed", w: 13, style: S.date },
@@ -320,7 +320,7 @@ export function crmWorkbookSheets(input: WorkbookInput): { sheets: XSheet[]; nam
     const budget = brief.budget_min || brief.budget_max ? `${brief.budget_min || ""}${brief.budget_max ? `–${brief.budget_max}` : ""}${brief.budget_period ? ` / ${brief.budget_period}` : ""}` : "";
     return {
       name: clean(b.name), status: label(b.pipeline_status), priority: b.priority === "urgent" ? "Urgent" : b.priority === "soon" ? "Follow up soon" : "",
-      website: b.domain || "", email: b.contact_email || "", email2: b.secondary_email || "", mailbox: lastMailbox.get(b.id) || "", btype: b.brand_type || "",
+      website: b.domain || "", mailbox: lastMailbox.get(b.id) || "", btype: b.brand_type || "",
       niches: (brief.niches || []).join("; "), markets: (brief.markets || []).join("; "), budget,
       people: input.contacts.filter((c) => c.brand_id === b.id).map((c) => [`${c.first_name} ${c.last_name}`.trim(), c.email].filter(Boolean).join(" · ")).join("; "),
       first: dayOnly(b.date_contacted), changed: dayOnly(b.status_updated_at), lost: b.lost_reason || "", notes: b.notes || "", added: dayOnly(b.created_at), archived: b.archived_at ? "yes" : "",

@@ -420,11 +420,12 @@ export interface Brand {
   avatar_path?: string;
   domain: string;
   brand_type: string;
-  contact_email: string;
-  /** What the general address is ("General email", "Partnerships", "Press") — your words. */
-  contact_email_label?: string;
-  secondary_email: string;
-  secondary_email_label: string;
+  /**
+   * Addresses at the brand that wrote with you but you removed from its people (owner, Dec 3 2026: "every person
+   * must be deletable"). They show again only if they write after `at`. A brand has no "general email" any more:
+   * every address is one of its people (brand_contacts).
+   */
+  people_hidden?: { email: string; at: string }[];
   brief: BrandBrief;
   socials: SocialLink[];
   /** What they sell, set by you (topic keys from lib/taxonomy.ts) — wins over their site for matching. */

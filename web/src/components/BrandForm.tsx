@@ -1,11 +1,12 @@
-import { Check, ClipboardPaste, Gift, Megaphone, Target, Users, Wallet, Wand2 } from "lucide-react";
+import { Check, ClipboardPaste, Gift, Megaphone, Target, UserPlus, Users, Wallet, Wand2, X } from "lucide-react";
 import { useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { AGES, budgetLabel, BUDGET_PRESETS, emptyBrief, EXCLUSIVITY, FORMATS, GENDERS, GOALS, normalizeBrief, PAYMENT_TERMS, PERIODS, TIERS, USAGE_RIGHTS } from "../lib/brandBrief";
 import { extractFromText, SOCIAL_META, SOCIAL_ORDER } from "../lib/socials";
-import { cleanWebsite, currencySymbol, dueLabel, isValidEmail, isValidUrl, OUTREACH_STAGES, today } from "../lib/utils";
+import { personFromAddress } from "../lib/inboxPerson";
+import { cleanWebsite, currencySymbol, dueLabel, isValidUrl, OUTREACH_STAGES, today } from "../lib/utils";
 import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandBrief, type BudgetPeriod, type CreatorTier, type EntityStatus, type Priority, type SocialPlatform } from "../types";
-import { appendSocials, ChipGroup, Fold, rowsToSocials, SecondaryEmailField, secondaryEmailError, socialRowError, SocialsEditor, socialsToRows, TagInput, useFolds, type SocialDraft } from "./FormKit";
+import { appendSocials, ChipGroup, Fold, rowsToSocials, socialRowError, SocialsEditor, socialsToRows, TagInput, useFolds, type SocialDraft } from "./FormKit";
 import { SocialGlyph } from "./SocialIcon";
 import { Input, Select, Textarea } from "./ui";
 
@@ -14,20 +15,22 @@ import { Input, Select, Textarea } from "./ui";
 // ---------------------------------------------------------------------------
 
 export type BrandDraft = {
-  name: string; domain: string; brand_type: string; contact_email: string; contact_email_label: string; secondary_email: string; secondary_email_label: string; pipeline_status: EntityStatus; date_contacted: string; notes: string; next_action: string; priority: Priority; next_action_date: string;
+  name: string; domain: string; brand_type: string;
+  /** Addresses found while adding (quick fill, a tracked email) — each becomes one of the brand's people on save. */
+  people: string[];
+  pipeline_status: EntityStatus; date_contacted: string; notes: string; next_action: string; priority: Priority; next_action_date: string;
   socials: SocialDraft[];
   brief: BrandBrief;
 };
 
-export const blankBrand: BrandDraft = { name: "", domain: "", brand_type: "", contact_email: "", contact_email_label: "", secondary_email: "", secondary_email_label: "", pipeline_status: "new", date_contacted: "", notes: "", next_action: "", priority: "none", next_action_date: "", socials: [], brief: emptyBrief() };
+export const blankBrand: BrandDraft = { name: "", domain: "", brand_type: "", people: [], pipeline_status: "new", date_contacted: "", notes: "", next_action: "", priority: "none", next_action_date: "", socials: [], brief: emptyBrief() };
 
 /** "https://www.Brand.com/en/?srsltid=…" → "brand.com/en" — what we keep as the website. */
 export const cleanDomain = cleanWebsite;
 
 // "New" means nobody reached out yet, so it never carries a contact date.
 export const brandValue = (draft: BrandDraft) => ({
-  name: draft.name.trim(), domain: cleanDomain(draft.domain), brand_type: draft.brand_type.trim(), contact_email: draft.contact_email.trim(), contact_email_label: draft.contact_email.trim() ? (draft.contact_email_label || "").trim().slice(0, 40) : "",
-  secondary_email: draft.secondary_email.trim(), secondary_email_label: draft.secondary_email.trim() ? draft.secondary_email_label.trim() : "",
+  name: draft.name.trim(), domain: cleanDomain(draft.domain), brand_type: draft.brand_type.trim(),
   pipeline_status: draft.pipeline_status, notes: draft.notes, next_action: draft.next_action,
   priority: (["none", "soon", "urgent"] as const).includes(draft.priority) ? draft.priority : "none" as Priority,
   next_action_date: draft.next_action_date || null,
@@ -37,12 +40,12 @@ export const brandValue = (draft: BrandDraft) => ({
 });
 
 export const brandToDraft = (brand: Brand): BrandDraft => ({
-  name: brand.name, domain: brand.domain, brand_type: brand.brand_type, contact_email: brand.contact_email, contact_email_label: brand.contact_email_label || "", secondary_email: brand.secondary_email || "", secondary_email_label: brand.secondary_email_label || "", pipeline_status: brand.pipeline_status, date_contacted: brand.date_contacted || "", notes: brand.notes, next_action: brand.next_action || "", priority: brand.priority || "none", next_action_date: brand.next_action_date || "",
+  name: brand.name, domain: brand.domain, brand_type: brand.brand_type, people: [], pipeline_status: brand.pipeline_status, date_contacted: brand.date_contacted || "", notes: brand.notes, next_action: brand.next_action || "", priority: brand.priority || "none", next_action_date: brand.next_action_date || "",
   socials: socialsToRows(brand.socials), brief: normalizeBrief(brand.brief),
 });
 
 export const brandDraftErrors = (draft: BrandDraft) =>
-  !draft.name.trim() || !isValidEmail(draft.contact_email) || secondaryEmailError(draft.secondary_email) || !isValidUrl(cleanDomain(draft.domain)) || draft.socials.some((row) => socialRowError(row)) || (draft.brief.budget_min > 0 && draft.brief.budget_max > 0 && draft.brief.budget_min > draft.brief.budget_max);
+  !draft.name.trim() || !isValidUrl(cleanDomain(draft.domain)) || draft.socials.some((row) => socialRowError(row)) || (draft.brief.budget_min > 0 && draft.brief.budget_max > 0 && draft.brief.budget_min > draft.brief.budget_max);
 
 // Status change inside a form: entering an outreach stage pre-fills today's
 // contact date; going back to New clears it.
@@ -57,26 +60,12 @@ const nameFromDomain = (domain: string) => {
   return root.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim();
 };
 
-const GENERAL_NAMES = ["General email", "Partnerships", "Marketing", "Influencers", "Press", "Info"];
-
-/** The brand's shared address (partnerships@, hello@…) — for when no person is known yet. You name it. */
-function GeneralEmailField({ email, label, onChange }: { email: string; label: string; onChange: (patch: { contact_email?: string; contact_email_label?: string }) => void }) {
-  const invalid = !isValidEmail(email);
-  // A name suggested from the address itself: partnerships@ → "Partnerships".
-  const local = email.trim().toLowerCase().split("@")[0] || "";
-  const guess = /partner/.test(local) ? "Partnerships" : /influenc|creator|collab|ambassador/.test(local) ? "Influencers" : /market/.test(local) ? "Marketing" : /press|pr$|media/.test(local) ? "Press" : /info|hello|contact|hi$|support/.test(local) ? "General email" : "";
-  const shown = label || guess;
-  return <div className="field-wrap ge-field">
-    <span className="field-label">{shown || "General email"} <small>· the shared inbox, when you have no person yet</small></span>
-    <input className={`field${invalid ? " field-error" : ""}`} type="email" value={email} onChange={(e) => onChange({ contact_email: e.target.value })} onBlur={() => { if (!label && guess && email.trim()) onChange({ contact_email_label: guess }); }} placeholder="partnerships@brand.com" aria-invalid={invalid} />
-    {invalid && <span className="field-hint error-text">Enter a valid email</span>}
-    {email.trim() && <div className="ge-name" role="group" aria-label="Name this address">
-      <span>Call it</span>
-      <input className="field" value={label} onChange={(e) => onChange({ contact_email_label: e.target.value.slice(0, 40) })} placeholder={guess || "General email"} maxLength={40} aria-label="Name of this address" />
-      <div className="chip-row">{GENERAL_NAMES.map((n) => <button type="button" key={n} className={`pick-chip${label === n ? " on" : ""}`} aria-pressed={label === n} onClick={() => onChange({ contact_email_label: label === n ? "" : n })}>{n}</button>)}</div>
-    </div>}
-  </div>;
-}
+/** The people a new brand starts with: one per address found while adding (a team inbox stays a person too). */
+export const draftPeople = (draft: Pick<BrandDraft, "people" | "pipeline_status" | "date_contacted">, brandId: string) =>
+  [...new Set((draft.people || []).map((e) => e.trim().toLowerCase()))].flatMap((email) => {
+    const who = personFromAddress(email);
+    return who ? [{ brand_id: brandId, ...who, linkedin_url: "", country: "", pipeline_status: draft.pipeline_status, date_contacted: OUTREACH_STAGES.includes(draft.pipeline_status) ? draft.date_contacted || today() : null, notes: "" }] : [];
+  });
 
 const listSummary = (items: string[], max = 3) => (items.length > max ? `${items.slice(0, max).join(", ")} +${items.length - max}` : items.join(", "));
 
@@ -91,6 +80,8 @@ export function BrandFields({ draft, setDraft, mode, focus }: Props) {
   const { open, toggle } = useFolds("if.brand-form-open", focus);
   const brief = draft.brief;
   const setBrief = (patch: Partial<BrandBrief>) => setDraft({ ...draft, brief: { ...brief, ...patch } });
+  // A draft kept from before brands had people (session storage) has no list yet.
+  const people = Array.isArray(draft.people) ? draft.people : [];
 
   const industries = Array.from(new Set(data.brands.filter((b) => !b.archived_at).map((b) => b.brand_type.trim()).filter(Boolean))).sort();
   const creatorNiches = Array.from(new Set([...data.creators.filter((c) => !c.archived_at).map((c) => c.niche.trim()).filter(Boolean), ...COMMON_NICHES]));
@@ -110,7 +101,7 @@ export function BrandFields({ draft, setDraft, mode, focus }: Props) {
     const next: BrandDraft = { ...draft, socials: rows };
     const filled: string[] = added.map((a) => SOCIAL_META[a.platform].label);
     if (website && !draft.domain.trim()) { next.domain = cleanDomain(website); filled.unshift("website"); }
-    if (found.email && !draft.contact_email.trim()) { next.contact_email = found.email; filled.push("email"); }
+    if (found.email && !people.includes(found.email.toLowerCase())) { next.people = [...people, found.email.toLowerCase()]; filled.push(`${found.email} to People`); }
     if (!draft.name.trim()) {
       const guess = website ? nameFromDomain(website) : found.nameGuess || (found.email ? nameFromDomain(found.email.split("@")[1]) : "");
       if (guess) { next.name = guess; filled.push("name (check it)"); }
@@ -149,10 +140,12 @@ export function BrandFields({ draft, setDraft, mode, focus }: Props) {
     <div className="form-grid cf-essentials brand-essentials">
       <Input label="Company name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required autoFocus={mode === "add"} placeholder="Northstar Labs" />
       <Input label="Website" value={draft.domain} onChange={(event) => setDraft({ ...draft, domain: event.target.value })} onBlur={() => draft.domain && setDraft({ ...draft, domain: cleanDomain(draft.domain) })} error={!isValidUrl(cleanDomain(draft.domain)) ? "Enter a valid website" : ""} placeholder="brand.com" />
-      <GeneralEmailField email={draft.contact_email} label={draft.contact_email_label || ""} onChange={(patch) => setDraft({ ...draft, ...patch })} />
       <label className="field-wrap"><span className="field-label">Industry</span><input className="field" list="bf-industries" value={draft.brand_type} onChange={(event) => setDraft({ ...draft, brand_type: event.target.value })} placeholder="Consumer tech, beauty…" /><datalist id="bf-industries">{industries.map((n) => <option key={n} value={n} />)}</datalist></label>
     </div>
-    <SecondaryEmailField email={draft.secondary_email} label={draft.secondary_email_label} onChange={(patch) => setDraft({ ...draft, ...patch })} roles={["Brand manager", "Marketing lead", "Partnerships", "PR agency", "Media buyer", "Finance", "Founder", "Assistant"]} />
+    {people.length > 0 && <div className="bf-people" role="group" aria-label="People added with this brand">
+      <span className="field-label"><UserPlus size={13} aria-hidden="true" /> Added to People</span>
+      <ul>{people.map((email) => <li key={email}><span>{email}</span><button type="button" onClick={() => setDraft({ ...draft, people: people.filter((e) => e !== email) })} aria-label={`Don't add ${email}`}><X size={12} /></button></li>)}</ul>
+    </div>}
 
     <SocialsEditor rows={draft.socials} onChange={(socials) => setDraft({ ...draft, socials })} followers={false} title="Brand socials" mainHint="marks their main account" />
 

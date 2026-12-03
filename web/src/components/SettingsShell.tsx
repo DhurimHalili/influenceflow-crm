@@ -27,7 +27,6 @@ export const SETTINGS_SECTIONS: Section[] = [
   { id: "templates", label: "Email templates", icon: FileText, words: "email templates outreach first email starter tokens" },
   { id: "youtube", label: "YouTube stats", icon: Youtube, words: "youtube stats refresh views engagement criteria min views subscribers auto" },
   { id: "scoring", label: "Creator scoring", icon: Gauge, words: "scoring stars rating weights score" },
-  { id: "people", label: "Finding people", icon: UsersRound, words: "people finder titles job titles decision makers apollo hunter seniority brand contacts" },
   { id: "keys", label: "Your API keys", icon: KeyRound, words: "api keys youtube gemini groq cloudflare openrouter apollo hunter clay brave pay as you go paid key" },
   { id: "ai-spend", label: "AI spending", icon: Wallet, words: "ai spending gemini cost money billing pay as you go free tier cap budget flash decision model" },
   { id: "ai-privacy", label: "AI privacy", icon: EyeOff, words: "ai privacy training train data google gemini free paid groq cloudflare openrouter switch off turn off private emails" },
@@ -44,7 +43,7 @@ type Group = { id: GroupId; label: string; icon: LucideIcon; blurb: string; sect
 export const SETTINGS_GROUPS: Group[] = [
   { id: "you", label: "You", icon: UserRound, blurb: "Name, agency, password, look", sections: ["profile", "security", "workspace"] },
   { id: "email", label: "Email & follow-ups", icon: Mail, blurb: "Gmail, daily goal, follow-up rules and words", sections: ["gmail", "coach", "followups", "weekend", "follow-templates", "reply", "templates"] },
-  { id: "find", label: "Finding creators & people", icon: UsersRound, blurb: "YouTube stats, scoring, who to reach at brands", sections: ["youtube", "scoring", "people"] },
+  { id: "find", label: "Finding creators", icon: UsersRound, blurb: "YouTube stats and scoring", sections: ["youtube", "scoring"] },
   { id: "keys", label: "Keys & AI", icon: KeyRound, blurb: "Your API keys and what the AI may spend", sections: ["keys", "ai-spend", "ai-privacy"] },
   { id: "team", label: "Team & alerts", icon: Bell, blurb: "Teammates and the weekly report", sections: ["team", "reminders"] },
   { id: "data", label: "Data & safety", icon: Database, blurb: "Excel, backup, import, version, delete", sections: ["data", "version", "danger"] },

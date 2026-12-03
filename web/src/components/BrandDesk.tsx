@@ -70,7 +70,7 @@ function BrandAutopilot({ zone }: { zone: string }) {
   const setOn = (on: boolean) => { data.updateProfile({ preferences: { ...prefs, autopilot: { ...ap, brands: on } } }); toast(on ? "Autopilot may send brand follow-ups now — only when you start them" : "Brand follow-ups off — anything waiting for a brand won't be sent", "success"); if (!on) void auto.cancel({ brands: true }).then(() => undefined); };
   const people = useMemo(() => new Map(data.contacts.map((c) => [c.id, `${c.first_name} ${c.last_name}`.trim()])), [data.contacts]);
   const brandName = useMemo(() => new Map(data.brands.map((b) => [b.id, b])), [data.brands]);
-  const who = (i: QueueItem) => { const b = i.brand_id ? brandName.get(i.brand_id) : undefined; const lane = i.lane_key || ""; const p = lane.startsWith("p:") ? people.get(lane.slice(2)) : lane === "general" ? b?.contact_email_label || "General email" : i.to_email; return `${p || i.to_email} · ${b?.name || "Brand"}`; };
+  const who = (i: QueueItem) => { const b = i.brand_id ? brandName.get(i.brand_id) : undefined; const lane = i.lane_key || ""; const p = lane.startsWith("p:") ? people.get(lane.slice(2)) : i.to_email; return `${p || i.to_email} · ${b?.name || "Brand"}`; };
   const rows = auto.today.filter((i) => i.brand_id).sort((a, b) => a.send_at.localeCompare(b.send_at));
   const waiting = rows.filter((i) => i.status === "pending" || i.status === "sending");
   const done = rows.filter((i) => i.status !== "pending" && i.status !== "sending");
