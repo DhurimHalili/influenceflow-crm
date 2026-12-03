@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, BadgeCheck, Check, ChevronDown, CircleAlert, ClipboardPaste, Copy, Crown, Globe, GripVertical, Linkedin, Loader2, Mail, MapPin, Plus, RefreshCw, Rocket, Search, SlidersHorizontal, Sparkles, UserPlus, UsersRound, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BadgeCheck, Check, ChevronDown, CircleAlert, ClipboardPaste, Copy, Globe, GripVertical, Linkedin, Loader2, Mail, MapPin, Plus, RefreshCw, Rocket, Search, SlidersHorizontal, Sparkles, UserPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -8,7 +8,8 @@ import { countryOfPlace } from "../lib/placeCountry";
 import { useToast } from "../contexts/ToastContext";
 import { keysCall } from "../lib/apiKeys";
 import { brandDomain } from "../lib/match";
-import { emailGuesses, groupPeople, LEVELS, linkedinSearch, MAX_TITLES, MIN_LEVEL, parsePasted, POWER_LABEL, readFinder, regionOf, shortlist, shownName, TITLE_IDEAS, type FinderPrefs, type Power, type Ranked, type SeniorityFilter } from "../lib/peopleFinder";
+import { emailGuesses, groupPeople, LEVELS, linkedinSearch, MAX_TITLES, MIN_LEVEL, parsePasted, POWER_LABEL, readFinder, shownName, sizeClass, TITLE_IDEAS, type FinderPrefs, type Power, type Ranked, type SeniorityFilter } from "../lib/peopleFinder";
+import { planPeople, type PlanOut, type StoredPlan } from "../lib/reachPlan";
 import { useCompanies } from "./CompanyLens";
 import { hasSupabase, supabase } from "../lib/supabase";
 import { dateLabel } from "../lib/utils";
@@ -16,6 +17,8 @@ import type { Brand, BrandContact } from "../types";
 import { Avatar, Button } from "./ui";
 import { announceSearch } from "./ReachPlan";
 import { splitTitle } from "../lib/titleParts";
+import { looksGemini } from "../lib/geminiPeople";
+import { GeminiBar, GeminiImport } from "./GeminiPeople";
 
 // People finder (owner's rule): the titles you rank in Settings → Finding people decide who comes first at a
 // brand. "Find people" asks Apollo (free) for everyone at the brand's website with those titles, ranked here
@@ -208,12 +211,28 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
   const companies = useCompanies(useMemo(() => [brand], [brand]));
   const view = companies.get(brand.id);
   const employees = view?.employees?.v ?? view?.estimate?.v ?? null;
-  const short = useMemo(() => shortlist(groupPeople(rows || [], titles, brand.name).flatMap((l) => l.people), employees), [rows, titles, employees, brand.name]);
+  // "Email these first" = the same plan the brand's People section uses (owner, Dec 2 2026: "add top contacts —
+  // the top ones and the backups, ranked"): everyone found here and everyone already saved, planned together, so a
+  // brand that already has its budget owners doesn't get a third one.
+  const pick = useMemo(() => {
+    const ranked = groupPeople((rows || []).filter((p) => p.title.trim()), titles, brand.name).flatMap((l) => l.people);
+    const keyOf = (p: PersonRow) => (p.contact_id && contactOf.has(p.contact_id) ? `c:${p.contact_id}` : `p:${p.id}`);
+    const byKey = new Map(ranked.map((p) => [keyOf(p), p]));
+    const people = [
+      ...contacts.map((c) => ({ id: `c:${c.id}`, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title || "", scope: c.scope || "", status: c.pipeline_status })),
+      ...ranked.filter((p) => !byKey.has(`c:${p.contact_id}`) || keyOf(p) === `p:${p.id}`).map((p) => ({ id: keyOf(p), name: shownName(p), title: p.title })),
+    ].filter((x, i, all) => all.findIndex((y) => y.id === x.id) === i);
+    const plan = planPeople(people, brand.name, { employees });
+    const take = (role: "lead" | "backup", max: number) => plan.filter((x) => x.role === role && byKey.has(x.id)).slice(0, max).map((x) => ({ p: byKey.get(x.id)!, plan: x }));
+    return { leads: take("lead", 5), backups: take("backup", 4), size: sizeClass(employees) };
+  }, [rows, titles, employees, brand.name, contacts, contactOf]);
   // What you pasted but haven't saved yet survives a reload / app update (sessionStorage, this tab only).
   const [pasteOpen, setPasteOpen] = useSessionState(`people-paste-open.${brand.id}`, false);
   const [pasteText, setPasteText] = useSessionState(`people-paste.${brand.id}`, "");
   const [pasting, setPasting] = useState(false);
-  const parsed = useMemo(() => parsePasted(pasteText, brand.name), [pasteText, brand.name]);
+  // Gemini's whole answer pasted into the same box is read as Gemini's list, not as a LinkedIn copy.
+  const fromGemini = useMemo(() => looksGemini(pasteText), [pasteText]);
+  const parsed = useMemo(() => (fromGemini ? [] : parsePasted(pasteText, brand.name)), [pasteText, brand.name, fromGemini]);
   const savePaste = async () => {
     if (!parsed.length || pasting) return;
     setPasting(true);
@@ -246,7 +265,7 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     toast(n ? `${n} ${n === 1 ? "person" : "people"} at ${brand.name}${r.data.source === "apollo" ? " · free with Apollo" : ""}${fromWeb ? ` · ${fromWeb} from LinkedIn` : ""}` : `No one at ${domain} with those titles yet`, n ? "success" : "info");
   };
 
-  const addPeople = (list: PersonRow[]) => {
+  const addPeople = (list: PersonRow[], plans?: Map<string, StoredPlan>) => {
     const fresh = list.filter((p) => !added(p));
     if (!fresh.length) return;
     const made: { person: PersonRow; contact: BrandContact }[] = [];
@@ -256,7 +275,7 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
       const parts = splitTitle(p.title);
       const contact = data.addContact({
         brand_id: brand.id, first_name: p.first_name, last_name: p.last_name || (p.last_hint ? `${p.last_hint.charAt(0).toUpperCase()}.` : ""), title: parts.title || p.title, email: p.email, scope: parts.scope,
-        linkedin_url: p.linkedin_url || linkedinSearch(p, brand.name), country: countryIn(p.location) || parts.country, pipeline_status: "new", date_contacted: null,
+        linkedin_url: p.linkedin_url || linkedinSearch(p, brand.name), country: countryIn(p.location) || parts.country, pipeline_status: "new", date_contacted: null, ...(plans?.get(p.id) ? { plan: { ...plans.get(p.id)!, title: parts.title || p.title } } : {}),
         notes: `Found with ${VIA[p.found_via || p.source] || "a search"} · ${p.title || "role not listed"}${p.power ? ` · ${POWER_LABEL[p.power as Power] || ""}` : ""}${p.location ? ` · ${p.location}` : ""}.${p.email ? "" : unlocked ? "" : " The LinkedIn link is a search until you press Get email."}`,
       });
       made.push({ person: p, contact });
@@ -264,9 +283,18 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
       void keysCall({ action: "people_mark", person: p.id, contact: contact.id });
     }
     setPicked(new Set());
-    toast(made.length === 1 ? `${shownName(made[0].person)} added to ${brand.name}'s people` : `${made.length} people added to ${brand.name}`, "success", {
+    const leadsIn = plans ? made.filter((x) => plans.get(x.person.id)?.role === "lead").length : 0;
+    toast(plans ? `${made.length} added to ${brand.name}: ${leadsIn} budget owner${leadsIn === 1 ? "" : "s"} and ${made.length - leadsIn} plan B, in order — see People below` : made.length === 1 ? `${shownName(made[0].person)} added to ${brand.name}'s people` : `${made.length} people added to ${brand.name}`, "success", {
       label: "Undo", run: () => { for (const x of made) { data.deleteContact(x.contact.id); merge({ ...x.person, contact_id: null }); void keysCall({ action: "people_mark", person: x.person.id, contact: null }); } },
     });
+  };
+
+  // One tap: the budget owners and Plan B from "Email these first", saved in that order with their roles.
+  const addTop = () => {
+    const at = new Date().toISOString();
+    const rows2 = [...pick.leads, ...pick.backups].filter((x) => !added(x.p));
+    const plans = new Map<string, StoredPlan>(rows2.map((x, i) => [x.p.id, { role: x.plan.role, by: "auto", why: x.plan.why, team: x.plan.team, order: i, at, title: x.p.title, ai: false, locked: false }]));
+    addPeople(rows2.map((x) => x.p), plans);
   };
 
   const unlock = async (p: PersonRow) => {
@@ -297,14 +325,15 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     </Head>
 
     {pasteOpen && <div id={`pf-paste-${brand.id}`} className="pf-paste">
-      <label htmlFor={`pf-paste-box-${brand.id}`}><b>Paste the people you copied</b><small>From LinkedIn (company page → People, or a people search) or Apollo's results — as much as you like. Names, titles and places are read; buttons and “2nd · Connect” lines are skipped. Works without any keys.</small></label>
+      <GeminiBar brand={brand} contacts={contacts} titles={titles} employees={employees} pasted={pasteText} gemini={fromGemini} />
+      <label htmlFor={`pf-paste-box-${brand.id}`}><b>Paste the people you copied</b><small>Gemini's whole answer, or a list from LinkedIn (company page → People, or a people search) or Apollo — as much as you like. Names, titles and places are read; buttons and “2nd · Connect” lines are skipped. Works without any keys.</small></label>
       <textarea id={`pf-paste-box-${brand.id}`} value={pasteText} onChange={(e) => setPasteText(e.target.value.slice(0, 200_000))} rows={7} placeholder={"Jane Doe\nHead of Influencer Marketing at " + brand.name + "\nLausanne, Switzerland\n…"} spellCheck={false} />
-      <div className="pf-paste-foot">
+      {fromGemini ? <GeminiImport brand={brand} contacts={contacts} employees={employees} text={pasteText} onDone={() => { setPasteText(""); setPasteOpen(false); }} onCancel={() => setPasteText("")} /> : <><div className="pf-paste-foot">
         <span aria-live="polite">{pasteText.trim() ? (parsed.length ? <><b>{parsed.length}</b> {parsed.length === 1 ? "person" : "people"} found{parsed.filter((x) => x.title).length < parsed.length ? ` · ${parsed.length - parsed.filter((x) => x.title).length} without a title` : ""}</> : "No names found yet — copy the list itself, not the page header") : "Nothing pasted yet"}</span>
         <Button size="sm" variant="ghost" onClick={() => { setPasteOpen(false); setPasteText(""); }}>Cancel</Button>
         <Button size="sm" loading={pasting} disabled={!parsed.length} onClick={() => void savePaste()}><UserPlus size={13} /> Add {parsed.length || ""} and rank them</Button>
       </div>
-      {parsed.length > 0 && <ul className="pf-paste-preview" aria-label="What was read">{parsed.slice(0, 8).map((x) => <li key={x.name}><b>{x.name}</b><span>{x.title || "no title"}{x.location ? ` · ${x.location}` : ""}</span></li>)}{parsed.length > 8 && <li className="more">and {parsed.length - 8} more</li>}</ul>}
+      {parsed.length > 0 && <ul className="pf-paste-preview" aria-label="What was read">{parsed.slice(0, 8).map((x) => <li key={x.name}><b>{x.name}</b><span>{x.title || "no title"}{x.location ? ` · ${x.location}` : ""}</span></li>)}{parsed.length > 8 && <li className="more">and {parsed.length - 8} more</li>}</ul>}</>}
     </div>}
 
     {noSearch && <div className="pf-connect"><span className="pf-connect-ico" aria-hidden="true">{domain ? <Rocket size={18} /> : <Search size={18} />}</span><div><b>{domain ? `Search ${brand.name} by job title` : "Add their website to search"}</b><p>{domain ? "Add an Apollo key (searching is free), a Brave Search key (public LinkedIn profiles, ~1,000 free searches a month) or a Gemini key (Google Search). Until then, paste the people you copy from LinkedIn or Apollo — they're ranked the same way." : "People are searched by the company's own website, never by name. Meanwhile, paste the people you copy from LinkedIn or Apollo."}</p></div>{domain ? <Link className="btn btn-secondary btn-sm" to="/app/settings#keys">Add a key</Link> : null}</div>}
@@ -333,12 +362,12 @@ export function PeopleFinder({ brand, contacts }: { brand: Brand; contacts: Bran
     {rows === null ? <div className="pf-skel" aria-busy="true" aria-label="Loading people">{[0, 1, 2].map((i) => <i key={i} />)}</div>
       : !rows.length ? (busy ? <div className="pf-skel" aria-busy="true" aria-label="Searching">{[0, 1, 2].map((i) => <i key={i} />)}</div>
         : last ? <div className="pf-empty"><UsersRound size={18} aria-hidden="true" /><div><b>No one at {domain} with those titles{seniority !== "all" ? " at that level" : ""}.</b><p>Apollo doesn't know everyone — try more titles, or everyone in marketing and leadership.</p><span className="pf-empty-actions"><Button size="sm" variant="secondary" onClick={() => void search({ titles: TITLE_IDEAS })}><Sparkles size={13} /> Try broader titles</Button>{seniority !== "all" && <Button size="sm" variant="ghost" onClick={() => setSeniority("all")}>Every level</Button>}</span></div></div>
-          : noSearch ? null : <div className="pf-empty first"><Crown size={18} aria-hidden="true" /><div><b>Who decides on creator deals at {brand.name}?</b><p>Find everyone with your titles — {titles.slice(0, 3).join(", ")}{titles.length > 3 ? "…" : ""} — best first.{apollo?.configured ? " Free with Apollo." : ""} Or paste the people you copied from LinkedIn / Apollo.</p></div></div>)
+          : noSearch ? null : <div className="pf-empty first"><BadgeCheck size={18} aria-hidden="true" /><div><b>Who decides on creator deals at {brand.name}?</b><p>Find everyone with your titles — {titles.slice(0, 3).join(", ")}{titles.length > 3 ? "…" : ""} — best first.{apollo?.configured ? " Free with Apollo." : ""} Or paste the people you copied from LinkedIn / Apollo.</p></div></div>)
         : <>
-          {(short.top.length > 0 || short.regional.length > 0) && <Shortlist short={short} brand={brand} added={added} onAdd={(p) => addPeople([p])} unlocking={unlocking} onUnlock={(p) => void unlock(p)} keyless={keyless} employees={employees} />}
+          {(pick.leads.length > 0 || pick.backups.length > 0) && <Shortlist pick={pick} brand={brand} added={added} onAdd={(p) => addPeople([p])} onAddTop={addTop} unlocking={unlocking} onUnlock={(p) => void unlock(p)} keyless={keyless} employees={employees} />}
           <div className="pf-tools">
             <label className="pf-search"><Search size={13} aria-hidden="true" /><span className="sr-only">Filter people</span><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={`Filter ${rows.length} people`} /></label>
-            <label className={`pf-toggle${deciders ? " on" : ""}`} title="Only people who hold the budget or decide on creators — no assistants or roles outside marketing"><input type="checkbox" checked={deciders} onChange={(e) => setDeciders(e.target.checked)} /><Crown size={12} aria-hidden="true" /> Decision makers{deciderCount ? ` · ${deciderCount}` : ""}</label>
+            <label className={`pf-toggle${deciders ? " on" : ""}`} title="Only people who hold the budget or decide on creators — no assistants or roles outside marketing"><input type="checkbox" checked={deciders} onChange={(e) => setDeciders(e.target.checked)} /><BadgeCheck size={12} aria-hidden="true" /> Decision makers{deciderCount ? ` · ${deciderCount}` : ""}</label>
             <label className={`pf-toggle${emailOnly ? " on" : ""}`}><input type="checkbox" checked={emailOnly} onChange={(e) => setEmailOnly(e.target.checked)} /><Mail size={12} aria-hidden="true" /> Has an email</label>
             <SeniorityPick name={`pf-flt-${brand.id}`} value={seniority} onChange={setSeniority} />
           </div>
@@ -388,7 +417,7 @@ function Clout({ p }: { p: { clout: Power; power_why?: string; cloutWhy?: string
     const away = /^(Works at (.+?), not |Their profile says (.+?), not )/.exec(why);
     return away ? <span className="pf-clout c-away" title={why}>At {(away[2] || away[3]).slice(0, 40)}</span> : null;
   }
-  return <span className={`pf-clout c-${p.clout}`} title={p.cloutWhy || p.power_why || POWER_LABEL[p.clout]}>{p.clout === "budget" && <Crown size={10} aria-hidden="true" />}{POWER_LABEL[p.clout]}</span>;
+  return <span className={`pf-clout c-${p.clout}`} title={p.cloutWhy || p.power_why || POWER_LABEL[p.clout]}>{p.clout === "budget" && <BadgeCheck size={10} aria-hidden="true" />}{POWER_LABEL[p.clout]}</span>;
 }
 
 /** An address that wraps at its natural points (after "@" and dots), never in the middle of a name. */
@@ -438,28 +467,38 @@ function Actions({ p, brand, added, onAdd, unlocking, onUnlock, keyless }: { p: 
   </span>;
 }
 
-/** "Email these first": the decision makers, best first — and regional leads (NAM, EMEA…) as backups. */
-function Shortlist({ short, brand, added, onAdd, unlocking, onUnlock, keyless, employees }: { short: ReturnType<typeof shortlist<Ranked<PersonRow>>>; brand: Brand; added: (p: PersonRow) => boolean; onAdd: (p: PersonRow) => void; unlocking: Set<string>; onUnlock: (p: PersonRow) => void; keyless: boolean; employees: number | null }) {
-  const line = (p: Ranked<PersonRow>, i: number, regional: boolean) => <li key={p.id} className={`pf-sl-row${added(p) ? " added" : ""}`}>
-    <span className={`pf-sl-n${regional ? " reg" : ""}`} aria-hidden="true">{i + 1}</span>
+type Pick = { leads: { p: Ranked<PersonRow>; plan: PlanOut }[]; backups: { p: Ranked<PersonRow>; plan: PlanOut }[]; size: ReturnType<typeof sizeClass> };
+/** "Email these first": the budget owners, best first, then Plan B — the same plan as the brand's People section. */
+function Shortlist({ pick, brand, added, onAdd, onAddTop, unlocking, onUnlock, keyless, employees }: { pick: Pick; brand: Brand; added: (p: PersonRow) => boolean; onAdd: (p: PersonRow) => void; onAddTop: () => void; unlocking: Set<string>; onUnlock: (p: PersonRow) => void; keyless: boolean; employees: number | null }) {
+  const line = ({ p, plan }: Pick["leads"][number], i: number, backup: boolean) => <li key={p.id} className={`pf-sl-row${added(p) ? " added" : ""}`}>
+    <span className={`pf-sl-n${backup ? " reg" : ""}`} aria-hidden="true">{i + 1}</span>
     <Avatar name={shownName(p)} size="sm" />
     <span className="pf-who">
       <strong>{shownName(p)}</strong>
-      <small>{p.title || "Role not listed"} <Clout p={p} />{regional && <span className="pf-region">{regionOf(p.title)}</span>}</small>
-      {(p.cloutWhy || p.power_why) && <em className="pf-why">{p.cloutWhy || p.power_why}</em>}
+      <small>{p.title || "Role not listed"} <Clout p={p} /></small>
+      <em className="pf-why">{plan.why}</em>
       <Where p={p} />
       <EmailBit p={p} />
       {!p.email && (p.unlocked_at || keyless) && <FindYourself p={p} brand={brand} keyless={keyless} />}
     </span>
     <Actions p={p} brand={brand} added={added(p)} onAdd={() => onAdd(p)} unlocking={unlocking.has(p.id)} onUnlock={() => onUnlock(p)} keyless={keyless} />
   </li>;
-  const sizeNote = short.size === "small" ? `Small company${employees ? ` (~${employees.toLocaleString("en-US")} people)` : ""} — the founder / CEO usually decides` : short.size === "big" ? `Big company${employees ? ` (~${employees.toLocaleString("en-US")} people)` : ""} — the marketing heads decide, the CEO comes last` : "";
+  const sizeNote = pick.size === "small" ? `Small company${employees ? ` (~${employees.toLocaleString("en-US")} people)` : ""} — the founder / CEO usually decides` : pick.size === "big" ? `Big company${employees ? ` (~${employees.toLocaleString("en-US")} people)` : ""} — the creator, social or marketing heads decide; the CMO and CEO come later` : "";
+  const fresh = [...pick.leads, ...pick.backups].filter((x) => !added(x.p));
   return <section className="pf-sl" aria-label="Who to email first">
-    <header><span className="pf-sl-ico" aria-hidden="true"><Crown size={14} /></span><div><b>Email these first</b><small>{sizeNote || "Who holds the budget or decides on creators — no assistants, no roles outside marketing"}</small></div></header>
-    {short.top.length ? <ol>{short.top.map((p, i) => line(p, i, false))}</ol> : <p className="pf-note">No global decision maker found yet — the regional leads below are your best way in.</p>}
-    {short.regional.length > 0 && <>
-      <h4 className="pf-sl-sub">Regional leads · backups</h4>
-      <ol className="reg">{short.regional.map((p, i) => line(p, i, true))}</ol>
+    <header>
+      <span className="pf-sl-ico" aria-hidden="true"><BadgeCheck size={14} /></span>
+      <div><b>Email these first</b><small>{sizeNote || "Who holds the creator budget, then who's next in line — no assistants, no roles outside marketing"}</small></div>
+      {fresh.length > 0 ? <Button size="sm" onClick={onAddTop} title="Saves them to this brand with their role and order — Budget owners first, then Plan B" aria-label={`Add the top ${fresh.length} to ${brand.name}, ranked`}><UserPlus size={13} /> Add top {fresh.length}</Button>
+        : <span className="pf-in"><Check size={12} aria-hidden="true" /> All in the CRM</span>}
+    </header>
+    {pick.leads.length ? <>
+      <h4 className="pf-sl-sub">Budget owners</h4>
+      <ol>{pick.leads.map((x, i) => line(x, i, false))}</ol>
+    </> : <p className="pf-note">No budget owner found yet — Plan B below is your best way in.</p>}
+    {pick.backups.length > 0 && <>
+      <h4 className="pf-sl-sub">Plan B · if they go quiet</h4>
+      <ol className="reg">{pick.backups.map((x, i) => line(x, pick.leads.length + i, true))}</ol>
     </>}
   </section>;
 }

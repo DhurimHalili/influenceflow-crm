@@ -81,7 +81,8 @@ type DataContextValue = WorkspaceData & {
   removeFollowup: (creatorId: string, followupId?: string) => void;
   /** Logs a touch by hand on an influencer or a brand: a follow-up you sent, or a reply you got (DM, call…). */
   /** Logs a touch by hand and returns its id (for Undo). */
-  logTouch: (target: TouchTarget, touch?: { kind?: "followup" | "reply"; channel?: string; note?: string; at?: string; contactId?: string }) => string;
+  /** answer = your answer to their message (not a follow-up): worded as a reply and not counted as a follow-up. */
+  logTouch: (target: TouchTarget, touch?: { kind?: "followup" | "reply"; channel?: string; note?: string; at?: string; contactId?: string; answer?: boolean }) => string;
   /** Removes one hand-logged touch (the latest follow-up when no id is given). */
   removeTouch: (target: TouchTarget, followupId?: string) => void;
   /** Reloads from the cloud now (e.g. right after a Gmail sync). */
@@ -1232,11 +1233,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (!record) return current;
       const person = target.type === "brand" && touch.contactId ? current.contacts.find((c) => c.id === touch.contactId && c.brand_id === target.id) : undefined;
       const row: Followup = { id, user_id: userId, creator_id: target.type === "creator" ? target.id : null, brand_id: target.type === "brand" ? target.id : null, ...(person ? { contact_id: person.id } : {}), kind, channel: touch.channel || "", note: sanitize(touch.note || ""), at: stamp };
-      const bump = <T extends { id: string; followup_count?: number; last_followup_at?: string | null }>(item: T): T => (item.id === target.id && kind === "followup" ? { ...item, followup_count: (item.followup_count || 0) + 1, last_followup_at: stamp } : item);
+      const bump = <T extends { id: string; followup_count?: number; last_followup_at?: string | null }>(item: T): T => (item.id === target.id && kind === "followup" && !touch.answer ? { ...item, followup_count: (item.followup_count || 0) + 1, last_followup_at: stamp } : item);
       const next = { ...current, followups: [row, ...current.followups].slice(0, 8000), ...(target.type === "creator" ? { creators: current.creators.map(bump) } : { brands: current.brands.map(bump) }) };
       const how = touch.channel ? ` (${touch.channel === "dm" ? "Instagram DM" : touch.channel})` : "";
       const who = person ? `${person.first_name} ${person.last_name}`.trim() + ` at ${record.name}` : record.name;
-      return addActivity(next, kind === "reply" ? `${who} replied${how}` : `Logged a follow-up with ${who}${how}`, target.type, target.id);
+      return addActivity(next, kind === "reply" ? `${who} replied${how}` : touch.answer ? `Logged your answer to ${who}${how}` : `Logged a follow-up with ${who}${how}`, target.type, target.id);
     });
     return id;
   };

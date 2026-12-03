@@ -236,6 +236,16 @@ const record = (extra: Record<string, unknown> = {}) => ({ type: "creator" as co
   check("their emoji reaction needs no answer", [r.kind, r.touches[r.touches.length - 1].label], ["idle", "Reacted to your email"]);
   const thanks = [...answered, ev("in", "2026-11-12T13:15:51Z", { snippet: "Perfect, thank you! Talk soon." })];
   check("a bare thanks from someone won needs no answer", followupState(roster, [], thanks, rules, new Date("2026-11-12T14:00:00Z")).kind, "idle");
+  // It's Joel, Dec 2 2026: "Sounds good, look forward to working with you" — no reply owed, a gentle "Say thanks 👍" for two weeks.
+  const joel = [...answered, ev("in", "2026-11-12T13:15:51Z", { snippet: "Sounds good, look forward to working with you. Speak soon, Joel Sent from Outlook for iOS From: Granit Demaj <g@x.com> Sent: Tuesday" })];
+  const j = followupState(roster, [], joel, rules, new Date("2026-11-20T09:00:00Z"));
+  check("warm sign-off from someone won: not reply-needed, a nudge to say thanks", [j.kind, j.kind === "idle" && !!j.nice, flagFor(j)?.short, flagFor(j)?.tone], ["idle", true, "Say thanks 👍", "wait"]);
+  check("…which fades after two weeks", flagFor(followupState(roster, [], joel, rules, new Date("2026-12-02T09:00:00Z"))), null);
+  const joelOpen = followupState(record({ pipeline_status: "negotiating" }), [], joel, rules, new Date("2026-11-13T09:00:00Z"));
+  check("same sign-off mid-deal: react or reply", [joelOpen.kind, joelOpen.kind === "reply-needed" && joelOpen.ack, flagFor(joelOpen)?.short], ["reply-needed", true, "React or reply · 1d"]);
+  const marked = [{ id: "f8", creator_id: "c1", brand_id: null, kind: "followup", channel: "email", note: "Answered", at: "2026-11-13T10:00:00Z" }] as unknown as Followup[];
+  const mk = followupState(record({ pipeline_status: "negotiating" }), marked, joel, rules, new Date("2026-11-13T11:00:00Z"));
+  check("mark answered → off the reply list, worded as your answer", [mk.kind, mk.touches[mk.touches.length - 1].label], ["waiting", "You answered · Email"]);
   const asks = [...answered, ev("in", "2026-11-12T13:15:51Z", { snippet: "Thanks! When should I expect the brief?" })];
   const a = followupState(roster, [], asks, rules, new Date("2026-11-13T09:00:00Z"));
   check("a new question from someone won → reply needed, plainly worded", [a.kind, flagFor(a)?.short, a.kind === "reply-needed" && a.agreed], ["reply-needed", "Reply · 1d", false]);

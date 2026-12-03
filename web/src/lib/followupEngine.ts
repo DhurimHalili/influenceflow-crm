@@ -79,9 +79,11 @@ export type NextStep = "followup" | "new-thread";
 export type FollowupState = ({ thread?: ThreadInfo; who?: string }) & (
   /** covered = someone else at the same brand answered: no need to chase this person (by = who, at = when). */
   /** away = their out-of-office says when they're back (until), and maybe who to write meanwhile (by = that address). */
-  | { kind: "idle"; reason: "no-contact" | "paused" | "closed" | "snoozed" | "covered" | "away"; touches: Touch[]; until?: string; cancel?: Touch; by?: string; at?: string }
+  /** nice = signed / roster and their last word was a warm sign-off ("Sounds good, look forward to it"): nothing owed, a 👍 or a line is a nice touch. */
+  | { kind: "idle"; reason: "no-contact" | "paused" | "closed" | "snoozed" | "covered" | "away"; touches: Touch[]; until?: string; cancel?: Touch; by?: string; at?: string; nice?: Touch }
   /** won = they are Signed / on your roster; agreed = that message is the one that closed the price (confirm it). */
-  | { kind: "reply-needed"; since: string; days: number; touches: Touch[]; last: Touch; cancel?: Touch; won?: boolean; agreed?: boolean }
+  /** ack = their message only acknowledges ("Sounds good, looking forward") — a short line or a 👍 reaction is enough. */
+  | { kind: "reply-needed"; since: string; days: number; touches: Touch[]; last: Touch; cancel?: Touch; won?: boolean; agreed?: boolean; ack?: boolean }
   /** round = the cadence step (what sets the clock); sent = every message you sent since their last reply, on any channel (what the words say). */
   /** by = a new thread's window ends then (late after it); unit = how `overdueDays` counts. */
   /** afterNo = they said no (Denied) and your fresh email to them is scheduled: the try-again is done. */
@@ -100,6 +102,8 @@ export const SNOOZE_OFF = "9999-12-31";
 const silent = (kind: Touch["kind"]) => kind === "auto" || kind === "reaction";
 /** A won relationship's unanswered message stops being flagged after this many days (it would never clear by itself). */
 export const OWED_DAYS = 45;
+/** How long a warm sign-off from someone signed / on the roster shows "Say thanks" (calendar days). */
+export const NICE_DAYS = 14;
 /** A manual log within this window of a Gmail email in the same direction is the same touch. */
 const SAME_TOUCH_MS = 6 * 3600 * 1000;
 
@@ -299,7 +303,7 @@ export function timeline(target: Target, followups: Followup[], events: EmailEve
     .map<Touch>((f) => {
       const dir = f.kind === "reply" ? "in" : "out";
       const channel = f.channel || (dir === "out" ? "" : "");
-      return { id: f.id, at: f.at, dir, source: "manual", label: dir === "out" ? `Follow-up${channel ? ` · ${CHANNEL_LABELS[channel] || channel}` : ""}` : `They replied${channel ? ` · ${CHANNEL_LABELS[channel] || channel}` : ""}`, detail: f.note, channel, removable: true };
+      return { id: f.id, at: f.at, dir, source: "manual", label: dir === "out" ? `${/^Answered\b/.test(f.note || "") ? "You answered" : "Follow-up"}${channel ? ` · ${CHANNEL_LABELS[channel] || channel}` : ""}` : `They replied${channel ? ` · ${CHANNEL_LABELS[channel] || channel}` : ""}`, detail: f.note, channel, removable: true };
     })
     // The same email logged by hand and synced from Gmail counts once (a DM or WhatsApp next to an email is its own touch).
     .filter((t) => (t.channel && t.channel !== "email") || !mail.some((m) => m.dir === t.dir && Math.abs(new Date(m.at).getTime() - new Date(t.at).getTime()) < SAME_TOUCH_MS));
@@ -358,15 +362,19 @@ const sameMoment = (a: string, b: string) => Math.abs(new Date(a).getTime() - ne
  * bare "Thanks!", their management's automatic no, and anything older than
  * OWED_DAYS never count.
  */
-function owedReply(touches: Touch[], now: Date): Touch | null {
+function owedReply(touches: Touch[], now: Date): { owed: Touch | null; nice: Touch | null } {
   for (let i = touches.length - 1; i >= 0; i--) {
     const t = touches[i];
     if (t.dir !== "in" || silent(t.kind) || t.kind === "managed_no") continue;
-    if (t.ack || now.getTime() - new Date(t.at).getTime() > OWED_DAYS * 86400000) return null;
+    const age = now.getTime() - new Date(t.at).getTime();
+    if (age > OWED_DAYS * 86400000) return { owed: null, nice: null };
     const answered = touches.slice(i + 1).some((o) => o.dir === "out" && !o.crossed && (o.source !== "gmail" || !t.threadId || !o.threadId || o.threadId === t.threadId));
-    return answered ? null : t;
+    if (answered) return { owed: null, nice: null };
+    // A warm sign-off owes nothing: at most a 👍 or a "speak soon", for a couple of weeks.
+    if (t.ack) return { owed: null, nice: age <= NICE_DAYS * 86400000 ? t : null };
+    return { owed: t, nice: null };
   }
-  return null;
+  return { owed: null, nice: null };
 }
 
 export function followupState(target: Target, followups: Followup[], events: EmailEvent[], rules: FollowupRules, now = new Date()): FollowupState {
@@ -396,9 +404,9 @@ export function followupState(target: Target, followups: Followup[], events: Ema
   const thread = threadView(target, touches);
   if (NOT_CHASED.includes(status)) {
     // Won, so nobody is chased — but a message of theirs you never answered is still yours to answer.
-    const owed = snoozed ? null : owedReply(touches, now);
+    const { owed, nice } = snoozed ? { owed: null, nice: null } : owedReply(touches, now);
     if (owed) return { kind: "reply-needed", since: owed.at, days: businessDaysBetween(new Date(owed.at), now, rules), touches, last: owed, cancel, thread, won: true, agreed: target.record.status_source === "gmail" && !!target.record.status_updated_at && sameMoment(target.record.status_updated_at, owed.at) };
-    return { kind: "idle", reason: "paused", touches, thread };
+    return { kind: "idle", reason: "paused", touches, thread, ...(nice ? { nice } : {}) };
   }
   if (snoozed) return { kind: "idle", reason: "snoozed", touches, until: snooze!, cancel, thread };
   // They answered in another thread than the one you chose: your turn there.
@@ -419,7 +427,7 @@ export function followupState(target: Target, followups: Followup[], events: Ema
   const last = live[live.length - 1];
   if (!last) return { kind: "idle", reason: "no-contact", touches, cancel, thread };
   if (last.dir === "in") {
-    return { kind: "reply-needed", since: last.at, days: businessDaysBetween(new Date(last.at), now, rules), touches, last, cancel, thread };
+    return { kind: "reply-needed", since: last.at, days: businessDaysBetween(new Date(last.at), now, rules), touches, last, cancel, thread, ...(last.ack ? { ack: true } : {}) };
   }
   // Round = how many messages you've sent since their last reply (1 = first email).
   // A new thread is a fresh start: nothing from before it counts toward its round.
@@ -522,6 +530,11 @@ export function flagFor(state: FollowupState): Flag | null {
   if (!f || !state.who) return f;
   return { ...f, short: `${f.short} · ${firstWord(state.who)}`, long: `${state.who}: ${f.long}` };
 }
+/** "Say thanks 👍" dismissed on this device (it is only a nicety, and it fades by itself after NICE_DAYS). */
+export const NICE_DONE = "if.nice-done.";
+export const niceDone = (t: Touch) => { try { return !!localStorage.getItem(NICE_DONE + t.id); } catch { return false; } };
+/** Their words, short: "Sounds good, look forward to working with you". */
+const ackWords = (t: Touch) => { const body = (t.detail || "").split(" — ").slice(1).join(" — ") || t.detail || ""; const w = body.replace(/\s+/g, " ").replace(/\b(Sent from|Get Outlook|From:|On (Mon|Tue|Wed|Thu|Fri|Sat|Sun)).*$/i, "").trim(); return w.length > 70 ? `${w.slice(0, 68).replace(/\s+\S*$/, "")}…` : w; };
 const firstWord = (who: string) => (/@/.test(who) ? who.split("@")[0] : who.split(/\s+/)[0]).slice(0, 18);
 
 function flagOf(state: FollowupState): Flag | null {
@@ -544,6 +557,7 @@ function flagOf(state: FollowupState): Flag | null {
       if (state.won) return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `${state.last.kind === "team" ? "Their team" : "They"} wrote ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} and it's still unanswered — they're on your roster, so nothing else will remind you` };
       if (state.last.kind === "no") return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `They said no ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} while the deal was open — thank them and mark them Denied; you'll get a reminder to reach back in a month` };
       if (state.last.kind === "maybe_no") return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `Their reply ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} reads like a no, but it isn't certain — answer them, or open the profile and decide` };
+      if (state.ack) return { tone: "reply", short: state.days > 0 ? `React or reply · ${state.days}d` : "React or reply", long: `They signed off warmly ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} ("${ackWords(state.last)}") — a 👍 in Gmail or one line is enough, then you're even. Already did? Mark it answered.` };
       return { tone: "reply", short: state.days > 0 ? `Reply · ${state.days}d` : "Reply needed", long: `${state.last.kind === "team" || state.last.kind === "managed_no" ? "Their team" : "They"} wrote ${state.days > 0 ? `${state.days} business day${state.days === 1 ? "" : "s"} ago` : "today"} — your turn to answer` };
     case "waiting": {
       if (state.last.scheduled) {
@@ -559,6 +573,9 @@ function flagOf(state: FollowupState): Flag | null {
         return { tone: "wait", short: time && today ? `Follow up ${time}` : `Follow up ${weekday(state.due)}`, long: `Waiting for a reply to ${lastLabel(state)} — follow up ${weekday(state.due)}${time ? ` from ${time}` : ""} if they stay quiet` };
       }
     }
+    case "idle":
+      if (state.nice && !niceDone(state.nice)) return { tone: "wait", short: "Say thanks 👍", long: `They signed off warmly ${agoWords(state.nice.at)} ("${ackWords(state.nice)}") — nothing owed. A 👍 reaction in Gmail or a quick "speak soon" is a nice touch.` };
+      return null;
     case "exhausted":
       return { tone: "muted", short: "No reply", long: `No reply after ${(state.sent ?? state.round) - 1} follow-ups — consider marking them No reply` };
     default:
