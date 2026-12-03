@@ -1,6 +1,6 @@
 // deno run supabase/functions/_shared/replyDraft.test.ts
 import { fillReply, readTemplate, templateFor } from "../../../web/src/lib/replyTemplate.ts";
-import { addressList, bodyOf, draftHtml, htmlToText, leadHtml, msgIds, pickSendAs, pickTarget, quotable, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, threadUrl, type Msg } from "./replyDraft.ts";
+import { addressList, bodyOf, draftHtml, htmlToText, leadHtml, msgIds, pickSendAs, pickTarget, quotable, ownWords, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, threadUrl, type Msg } from "./replyDraft.ts";
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -99,6 +99,13 @@ eq("sent html: your lines as divs, escaped", sentHtml("Hi <Sam>,\n\nStill keen?"
 eq("sent html: signature + quote", sentHtml("Hi", "<b>D</b>", "<div class=\"gmail_quote\">q</div>").includes("gmail_signature") , true);
 eq("sent text: quote as > lines", sentText("Hi", "", { attr: "On Mon, Me wrote:", text: "Are you interested?" }), "Hi\n\nOn Mon, Me wrote:\n> Are you interested?\n");
 eq("html → text", htmlToText("<div>Hi Sam,</div><div><br></div><div>Are you&nbsp;interested?</div><script>x</script>"), "Hi Sam,\n\nAre you interested?");
+
+eq("own words: cut quoted history", ownWords("Sounds good!\nLet's talk Monday.\n\nOn Mon, 3 Nov 2026 at 10:00, Me <me@agency.com> wrote:\n> Are you in?"), "Sounds good!\nLet's talk Monday.");
+eq("own words: > lines stop it", ownWords("Yes\r\n> old"), "Yes");
+eq("own words: Outlook header stops it", ownWords("Deal.\n\nFrom: Sam <s@x.co>\nSent: Monday"), "Deal.");
+eq("own words: From: as first line kept", ownWords("From: our team\nhello"), "From: our team\nhello");
+const ccRaw = replyRaw({ from: "a@b.co", fromName: "", to: ["c@d.co"], cc: ["e@f.co", "g@h.co"], subject: "x", messageId: "", references: "", html: "" });
+eq("new email: Cc header", /\r\nCc: e@f\.co, g@h\.co\r\n/.test(ccRaw), true);
 
 if (failed) { console.error(`\n${failed} failed`); if (typeof Deno !== "undefined") Deno.exit(1); }
 else console.log("\nall passed");

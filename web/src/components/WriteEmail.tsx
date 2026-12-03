@@ -54,6 +54,13 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
   const autoReady = type === "creator" ? auto.pool.ready.find((r) => r.id === recordId) || auto.pool.held.find((h) => h.id === recordId && h.why === "no-template") || (cancelledToday && dueState?.kind === "due" ? { round: dueState.sent ?? dueState.round } : undefined) : undefined;
   const autoByHand = type === "creator" ? auto.pool.byHand.find((h) => h.id === recordId) : undefined;
   const mail = useMailApp();
+  // Who it's for, in the CRM's words: the brand person with this address, else the record.
+  const whoName = useMemo(() => {
+    const low = to.toLowerCase();
+    const c = data.contacts.find((x) => x.brand_id === recordId && (x.email || "").toLowerCase() === low);
+    if (c) return `${c.first_name} ${c.last_name}`.trim();
+    return data.creators.find((x) => x.id === recordId)?.name || data.brands.find((x) => x.id === recordId)?.name || "";
+  }, [data.contacts, data.creators, data.brands, recordId, to]);
   const plan = useMemo(() => emailPlan({ events: lane ? lane.events : (events || []).filter((e) => e.entity_id === recordId), state, mailboxes: boxes.map((m) => m.email) }), [events, recordId, state, boxes, lane]);
 
   useEffect(() => {
@@ -80,7 +87,8 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
     setOpen(false);
     mail.withApp((app) => {
       const mode = replyMode(app, mail.platform);
-      if (mode === "web") void replyWeb();
+      if (mode === "here") mail.sheet({ kind: "reply", threadId: thread.id, to, subject: thread.subject || "", name: whoName, elsewhere: mail.platform === "desktop" ? { label: "Open in Gmail instead", run: () => void replyWeb() } : { label: `Finish in ${mail.nameOf("gmail")}`, run: () => void replyInApp("gmail") } });
+      else if (mode === "web") void replyWeb();
       else if (mode === "compose") mail.launch(composeHref(app, mail.platform, { to, subject: reSubject(thread.subject || "") }), app);
       else void replyInApp(app);
     }, "Reply with…");
@@ -98,7 +106,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
       return;
     }
     const href = openHref(app, mail.platform, mb, thread.id);
-    const where = app === "gmail" ? `at the top of “${thread.subject || "the conversation"}”` : `in Drafts${many ? ` of ${mb}` : ""}`;
+    const where = app === "gmail" && mail.platform !== "ios" ? `at the top of “${thread.subject || "the conversation"}”` : `in Drafts${many ? ` of ${mb}` : ""}`;
     toast(`${res.reused ? "Your unsent reply" : res.template ? "Reply with your template" : "Reply"} is waiting ${where} in ${name} — open it and press Send`, "success", href ? { label: `Open ${name}`, run: () => mail.launch(href, app) } : undefined);
     if (href) mail.launch(href, app, true);
   };
@@ -120,7 +128,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
 
   const Icon = busy ? Loader2 : plan.mode === "reply" ? CornerUpLeft : plan.mode === "fresh" ? MailPlus : Mail;
   const label = busy ? "Opening reply…" : plan.mode === "reply" ? "Reply" : plan.mode === "fresh" ? "Write new email" : "Write email";
-  const inApp = mail.choice === "ask" ? "the app you pick" : mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
+  const inApp = mail.choice === "ask" ? "the app you pick" : mail.choice === "web" ? "Gmail" : mail.choice === "here" ? "the CRM" : mail.nameOf(mail.choice);
   const hint = plan.mode === "reply" ? `Opens “${thread?.subject || "the conversation"}” in ${inApp} (${box}) with a reply to the newest message ${usesTpl ? "that starts with your reply template" : "ready to type"}` : plan.mode === "fresh" ? `A new email in ${inApp} from ${box} — starts a fresh thread` : `Opens a new email in ${inApp}${mail.choice === "web" ? ` as ${box}` : ""}. Sync picks up what you send.`;
   const strong = plan.status.tone === "theirs" || plan.status.tone === "due" || plan.status.tone === "fresh";
   // The reply template switch for this kind of record (influencers: on/off · brands: the "brands too" tick).
@@ -137,7 +145,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
     <div className="write-line"><div className="write-row">
       {plan.mode === "reply"
         ? <button type="button" className="write-go" onClick={reply} disabled={busy} title={hint} aria-busy={busy}>{main}</button>
-        : <a className="write-go" href={gmailComposeUrl(to, box)} target="_blank" rel="noopener noreferrer" title={hint} onClick={(e) => { e.preventDefault(); mail.compose({ to, mailbox: box }); }}>{main}</a>}
+        : <a className="write-go" href={gmailComposeUrl(to, box)} target="_blank" rel="noopener noreferrer" title={hint} onClick={(e) => { e.preventDefault(); mail.compose({ to, mailbox: box, name: whoName }); }}>{main}</a>}
       <button type="button" className="write-more" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} aria-label="More ways to email"><ChevronDown size={14} /></button>
       {open && <div className="write-menu" role="menu">
         {plan.mode === "fresh" && thread && <button type="button" role="menuitem" onClick={reply}><CornerUpLeft size={14} aria-hidden="true" /><span>Reply in the old thread<small>“{thread.subject || "No subject"}”</small></span></button>}
@@ -150,8 +158,8 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
           <button type="button" role="menuitem" onClick={() => { setOpen(false); navigate("/app/settings#reply"); }}><PenLine size={14} aria-hidden="true" /><span>{tpl.text.trim() ? "Edit the template" : "Write a reply template"}<small>{!tpl.text.trim() ? "Replies start with your words — off until you turn it on" : type === "brand" && !tpl.on ? "It's off — turn it on in Settings first" : "Settings → Reply template"}</small></span></button>
         </>}
         <span className="write-menu-head">{thread ? "New email from" : "Write from"}</span>
-        {boxes.map((m) => <a role="menuitem" key={m.id} href={gmailComposeUrl(to, m.email)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); setOpen(false); mail.compose({ to, mailbox: m.email }); }}><MailPlus size={14} aria-hidden="true" /><span>{m.email}{m.email === box && <small>{thread ? "where the conversation is" : "last used"}</small>}</span></a>)}
-        <button type="button" role="menuitem" className="write-app" onClick={() => { setOpen(false); mail.pick(); }}><Smartphone size={14} aria-hidden="true" /><span>{mail.choice === "ask" ? "Ask which app every time" : `Opens in ${mail.nameOf(mail.choice)}`}<small>{mail.choice !== "web" && mail.choice !== "ask" && many ? "Pick the account in the app · " : ""}Change the app for this device</small></span></button>
+        {boxes.map((m) => <a role="menuitem" key={m.id} href={gmailComposeUrl(to, m.email)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); setOpen(false); mail.compose({ to, mailbox: m.email, name: whoName }); }}><MailPlus size={14} aria-hidden="true" /><span>{m.email}{m.email === box && <small>{thread ? "where the conversation is" : "last used"}</small>}</span></a>)}
+        <button type="button" role="menuitem" className="write-app" onClick={() => { setOpen(false); mail.pick(); }}><Smartphone size={14} aria-hidden="true" /><span>{mail.choice === "ask" ? "Ask which app every time" : mail.choice === "here" ? "Writes here in the CRM" : `Opens in ${mail.nameOf(mail.choice)}`}<small>{mail.choice !== "web" && mail.choice !== "ask" && mail.choice !== "here" && many ? "Pick the account in the app · " : ""}Change the app for this device</small></span></button>
         {autoByHand && <p className="write-menu-note"><PlaneTakeoff size={13} aria-hidden="true" />{autoByHand.why === "marked" ? "Autopilot skips them — you marked them Replied (no reply is on file). This follow-up is yours, or set them back to Contacted on the profile." : autoByHand.why === "conversation" ? "Autopilot skips them — the deal moved past outreach, so this follow-up is yours to write." : "Autopilot skips them — they answered before, so this follow-up is yours to write."}</p>}
       </div>}
     </div>
