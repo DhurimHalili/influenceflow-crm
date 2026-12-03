@@ -145,7 +145,7 @@ function ChaseDialog({ invoice, onClose }: { invoice: Invoice; onClose: () => vo
       <div className="modal-actions">
         <Button variant="ghost" onClick={() => void logged("manual")}><Check size={15} /> I chased another way</Button>
         {gmail.canSend ? <Button onClick={() => void sendNow()} loading={busy}><Send size={15} /> Send from Gmail</Button>
-          : <a className="btn btn-primary btn-md" href={gmailComposeUrl(to, gmail.mailboxes[0]?.email, subject, body)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); mail.compose({ to, subject, body, mailbox: gmail.mailboxes[0]?.email }); void logged("gmail-compose"); }}><Mail size={15} /> Open in {mail.choice === "ask" || mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice)}</a>}
+          : <a className="btn btn-primary btn-md" href={gmailComposeUrl(to, gmail.mailboxes[0]?.email, subject, body)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); mail.compose({ to, subject, body, mailbox: gmail.mailboxes[0]?.email }, undefined, true); void logged("gmail-compose"); }}><Mail size={15} /> Open in {mail.choice === "ask" ? "Gmail" : mail.outsideName}</a>}
       </div>
     </div>
   </Modal>;

@@ -43,7 +43,7 @@ export function EmailDraftPanel({ recordId, recipient: primaryEmail, secondary, 
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [opened, setOpened] = useState(false);
   const mail = useMailApp();
-  const appName = mail.choice === "ask" || mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
+  const appName = mail.choice === "ask" ? "Gmail" : mail.outsideName;
   const [templateId, setTemplateId] = useState("");
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const subjectRef = useRef<HTMLInputElement>(null);
@@ -196,7 +196,8 @@ export function EmailDraftPanel({ recordId, recipient: primaryEmail, secondary, 
   const open = (kind: "gmail" | "mail") => {
     if (dirty) onSave(draftSubject, draftBody, false);
     // "Gmail" = the app this device uses for email (Gmail in a tab on a computer, the Gmail app on a phone).
-    if (kind === "gmail") mail.compose({ to: recipient, cc, subject: draftSubject, body: draftBody });
+    // This panel sends by itself ("Send with Gmail"), so "Open in" always leaves for an app.
+    if (kind === "gmail") mail.compose({ to: recipient, cc, subject: draftSubject, body: draftBody }, undefined, true);
     else window.location.href = mailtoUrl(recipient, draftSubject, draftBody, cc);
     setOpened(true);
   };

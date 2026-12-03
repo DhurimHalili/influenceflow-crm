@@ -1,15 +1,17 @@
-import { Check, Globe, Inbox, Mail, MailOpen, Send, Smartphone, Zap } from "lucide-react";
+import { Check, Globe, Inbox, Mail, MailOpen, PenLine, Send, Smartphone, Zap } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
+import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
-import { appsFor, composeHref, isAppLink, labelOf, MAIL_APPS, platformOf, readChoice, type Compose, type MailApp, type MailChoice, type Platform } from "../lib/mailApp";
+import { appsFor, CHOICE_VERSION, composeHref, isAppLink, labelOf, MAIL_APPS, platformOf, readChoice, type Compose, type MailApp, type MailChoice, type Platform } from "../lib/mailApp";
+import { MailSheet, type SheetAsk } from "./MailSheet";
 import { Modal } from "./ui";
 
 // The mail app this device opens (rules in lib/mailApp.ts). One chooser for the whole app: "Always on this device"
 // is stored per device (localStorage), "Just this once" isn't. Every Write / Reply / Open-in-Gmail goes through here.
 
 const KEY = "if.mailapp";
-const ICON = { gmail: Mail, mail: Send, outlook: Inbox, spark: Zap, web: Globe } as const;
+const ICON = { here: PenLine, gmail: Mail, mail: Send, outlook: Inbox, spark: Zap, web: Globe } as const;
 const DEVICE: Record<Platform, string> = { ios: "this iPhone or iPad", android: "this phone", desktop: "this computer" };
 
 type Ask = { title: string; why?: string; onPick: (app: MailApp) => void };
@@ -22,12 +24,19 @@ type MailCtx = {
   nameOf: (app: MailApp) => string;
   /** Runs `then` with the device's app, asking first when it's set to ask. Call from a click (opening an app needs one). */
   withApp: (then: (app: MailApp) => void, title?: string, why?: string) => void;
-  /** A new email in the device's app. */
-  compose: (c: Compose, title?: string) => void;
+  /** A new email in the device's app ("here" = the CRM's sheet). `outsideOnly`: a screen that sends by itself already
+   *  wants an app, so "here" means the Gmail app / Gmail in a tab. */
+  compose: (c: Compose, title?: string, outsideOnly?: boolean) => void;
+  /** The app's name for "Open in …" buttons that leave the CRM. */
+  outsideName: string;
   /** Leave for that link: an app link in this tab (the page stays), a web link in a new tab. `quiet` = no "didn't open" hint. */
   launch: (href: string, app: MailApp, quiet?: boolean) => boolean;
   /** The chooser, to change the app (from Settings or the email menu). */
   pick: () => void;
+  /** Write or reply here in the CRM (the "here" app). */
+  sheet: (ask: SheetAsk) => void;
+  /** Outside the CRM: Gmail in a tab on a computer, the Gmail app on a phone. */
+  outside: MailApp;
 };
 const Ctx = createContext<MailCtx | null>(null);
 
@@ -38,11 +47,16 @@ export function MailAppProvider({ children }: { children: ReactNode }) {
   const [choice, setState] = useState<MailChoice>(read);
   // Another tab changed it: follow.
   useEffect(() => { const on = (e: StorageEvent) => { if (e.key === KEY) setState(read()); }; window.addEventListener("storage", on); return () => window.removeEventListener("storage", on); }, [read]);
-  const setChoice = useCallback((c: MailChoice) => { try { localStorage.setItem(KEY, JSON.stringify({ app: c, at: new Date().toISOString() })); } catch { /* this tab only */ } setState(c); }, []);
+  const setChoice = useCallback((c: MailChoice) => { try { localStorage.setItem(KEY, JSON.stringify({ app: c, v: CHOICE_VERSION, at: new Date().toISOString() })); } catch { /* this tab only */ } setState(c); }, []);
   const [ask, setAsk] = useState<Ask | null>(null);
-  // The chooser belongs to the screen it was opened on: going elsewhere (Back, a link) closes it.
+  const [sheetAsk, setSheet] = useState<SheetAsk | null>(null);
+  // The chooser and the sheet belong to the screen they were opened on: going elsewhere (Back, a link) closes them
+  // (what you typed in the sheet stays on this device).
   const { pathname } = useLocation();
-  useEffect(() => setAsk(null), [pathname]);
+  useEffect(() => { setAsk(null); setSheet(null); }, [pathname]);
+  const outside: MailApp = platform === "desktop" ? "web" : "gmail";
+  // The CRM sends through a connected Gmail; with none connected, "here" means the Gmail app / tab.
+  const canHere = useGmail().mailboxes.length > 0;
   const nameOf = useCallback((app: MailApp) => labelOf(app, platform), [platform]);
   // The last thing you asked to open: "Pick another app" after a failed launch runs it again with the new app.
   const lastRef = useRef<((app: MailApp) => void) | null>(null);
@@ -74,12 +88,18 @@ export function MailAppProvider({ children }: { children: ReactNode }) {
     if (now === "ask") setAsk({ title, why, onPick: then });
     else then(now);
   }, [read]);
-  const compose = useCallback((c: Compose, title = "Write with…") => withApp((app) => { launch(composeHref(app, platform, c), app); }, title), [withApp, launch, platform]);
+  const compose = useCallback((c: Compose, title = "Write with…", outsideOnly = false) => withApp((app) => {
+    if (app === "here" && (outsideOnly || !canHere)) launch(composeHref(outside, platform, c), outside);
+    else if (app === "here") setSheet({ kind: "new", to: c.to, cc: c.cc, subject: c.subject, body: c.body, mailbox: c.mailbox, name: c.name, elsewhere: { label: `Open in ${labelOf(outside, platform)} instead`, run: () => { launch(composeHref(outside, platform, c), outside); } } });
+    else launch(composeHref(app, platform, c), app);
+  }, title), [withApp, launch, platform, outside, canHere]);
   const pick = useCallback(() => setAsk({ title: "Open emails with…", onPick: () => undefined }), []);
-  const value = useMemo<MailCtx>(() => ({ platform, choice, setChoice, nameOf, withApp, compose, launch, pick }), [platform, choice, setChoice, nameOf, withApp, compose, launch, pick]);
+  const outsideName = choice === "ask" ? "your mail app" : choice === "web" || choice === "here" ? labelOf(choice === "here" ? outside : "web", platform).replace(/ in the browser$/, "") : labelOf(choice, platform);
+  const value = useMemo<MailCtx>(() => ({ platform, choice, setChoice, nameOf, withApp, compose, launch, pick, sheet: setSheet, outside, outsideName }), [platform, choice, setChoice, nameOf, withApp, compose, launch, pick, outside, outsideName]);
 
   return <Ctx.Provider value={value}>
     {children}
+    {sheetAsk && <MailSheet key={sheetAsk.kind === "reply" ? sheetAsk.threadId : sheetAsk.to} ask={sheetAsk} onClose={() => setSheet(null)} />}
     {ask && <Chooser ask={ask} platform={platform} choice={choice} onClose={() => setAsk(null)} onPick={(app, always) => { if (always) setChoice(app); setAsk(null); ask.onPick(app); }} />}
   </Ctx.Provider>;
 }

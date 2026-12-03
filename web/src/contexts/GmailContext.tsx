@@ -10,6 +10,8 @@ import { useData } from "./DataContext";
 // screen, right after you send — and every 10 minutes in the background on
 // the server even when the app is closed.
 
+/** What you are answering, read from the Gmail thread (Reply written in the CRM). */
+export type ReplyPeek = { ok: true; mailbox: string; from: string; to: string[]; subject: string; lead: string; latestId: string; theirs: { who: string; at: string; text: string; mine: boolean } } | { ok: false; code: string; message: string; url: string; mailbox: string };
 export type ReplyDraft = { ok: true; url: string; reused: boolean; mailbox: string; template: boolean } | { ok: false; url: string; mailbox: string; code: string; message: string };
 
 export type Mailbox = {
@@ -63,7 +65,8 @@ export type GmailStatus = {
   error: string;
 };
 
-type SendInput = { to: string[]; cc?: string[]; subject: string; body: string; threadId?: string; mailboxId?: string };
+/** signature = add your Gmail signature (a new email written in the CRM). */
+type SendInput = { to: string[]; cc?: string[]; subject: string; body: string; threadId?: string; mailboxId?: string; signature?: boolean };
 type GmailValue = GmailStatus & {
   syncing: boolean;
   connect: (reconnectEmail?: string) => Promise<void>;
@@ -76,6 +79,9 @@ type GmailValue = GmailStatus & {
   cancelScheduled: (gmailId: string) => Promise<{ ok: boolean; message?: string; needsModify?: boolean }>;
   /** A reply draft in that Gmail thread (like Gmail's Reply). `url` opens the thread — also when the draft couldn't be made. */
   replyDraft: (threadId: string) => Promise<ReplyDraft>;
+  /** Reply written in the CRM: what you answer, then your words sent in that thread (stops if something newer came in). */
+  replyPeek: (threadId: string) => Promise<ReplyPeek>;
+  replySend: (threadId: string, text: string, latestId: string) => Promise<{ ok: true; to: string[]; from: string } | { ok: false; code: string; message: string }>;
   refreshStatus: () => Promise<void>;
   /** Marks a still-new lead as added — false when another tab or device got there first. */
 };
@@ -317,7 +323,19 @@ export function GmailProvider({ children }: { children: ReactNode }) {
     return { ok: false, url: text(b.url), mailbox: text(b.mailbox), code: text(b.code), message: res.error || "The reply couldn't be made." };
   }, []);
 
-  const value = useMemo<GmailValue>(() => ({ ...status, syncing, connect, finishConnect, disconnect, syncNow, send, refreshStatus, cancelScheduled, replyDraft }), [status, syncing, connect, finishConnect, disconnect, syncNow, send, refreshStatus, cancelScheduled, replyDraft]);
+  const replyPeek = useCallback<GmailValue["replyPeek"]>(async (threadId) => {
+    const res = await invoke<Extract<ReplyPeek, { ok: true }>>("gmail-sync", { action: "reply_peek", threadId });
+    if (res.data?.ok) return res.data;
+    const b = res.body || {};
+    return { ok: false, code: text(b.code), url: text(b.url), mailbox: text(b.mailbox), message: res.error || "Couldn't read that conversation." };
+  }, []);
+  const replySend = useCallback<GmailValue["replySend"]>(async (threadId, words, latestId) => {
+    const res = await invoke<{ ok?: boolean; to?: string[]; from?: string }>("gmail-sync", { action: "reply_send", threadId, text: words, latestId });
+    if (res.data?.ok) { refresh.current(); return { ok: true, to: res.data.to || [], from: text(res.data.from) }; }
+    return { ok: false, code: text(res.body?.code), message: res.error || "Couldn't send it." };
+  }, []);
+
+  const value = useMemo<GmailValue>(() => ({ ...status, syncing, connect, finishConnect, disconnect, syncNow, send, refreshStatus, cancelScheduled, replyDraft, replyPeek, replySend }), [status, syncing, connect, finishConnect, disconnect, syncNow, send, refreshStatus, cancelScheduled, replyDraft, replyPeek, replySend]);
   return <GmailContext.Provider value={value}>{children}</GmailContext.Provider>;
 }
 

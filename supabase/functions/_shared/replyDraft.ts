@@ -155,13 +155,14 @@ const one = (s: string, max = 2000) => s.replace(/[\r\n]+/g, " ").trim().slice(0
 export const msgIds = (s: string) => (s.match(/<[^<>\s]{3,250}>/g) || []).slice(-30);
 
 /** A reply as Gmail would send it. With `text`, a plain-text copy rides along (multipart/alternative), as real mail apps send. */
-export function replyRaw(o: { from: string; fromName: string; to: string[]; subject: string; messageId: string; references: string; html: string; text?: string; boundary?: string }): string {
+export function replyRaw(o: { from: string; fromName: string; to: string[]; cc?: string[]; subject: string; messageId: string; references: string; html: string; text?: string; boundary?: string }): string {
   const name = one(o.fromName, 120).replace(/"/g, "'");
   const ids = msgIds(o.messageId);
   const refs = Array.from(new Set([...msgIds(o.references), ...ids]));
   const headers = [
     `From: ${name ? `${/^[\x20-\x7e]*$/.test(name) ? `"${name}"` : word(name)} ` : ""}<${one(o.from, 320)}>`,
     `To: ${o.to.map((e) => one(e, 320)).join(", ")}`,
+    ...(o.cc?.length ? [`Cc: ${o.cc.map((e) => one(e, 320)).join(", ")}`] : []),
     `Subject: =?UTF-8?B?${utf8b64(one(o.subject, 500))}?=`,
     ...(ids.length ? [`In-Reply-To: ${ids[ids.length - 1]}`, `References: ${refs.join(" ")}`] : []),
     "MIME-Version: 1.0",
@@ -205,3 +206,13 @@ export const quoteAttr = (latest: Msg) => `On ${(headerOf(latest, "Date").trim()
 
 /** Opens that thread in Gmail on the web, signed in as that mailbox (a draft in it shows open at the bottom). */
 export const threadUrl = (mailbox: string, threadId: string) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(mailbox)}#all/${threadId}`;
+
+/** Their words without the older emails they quoted, line breaks kept (to read before answering). */
+export const ownWords = (text: string) => {
+  const out: string[] = [];
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    if (/^\s*>/.test(line) || /^\s*On .{4,200} wrote:\s*$/i.test(line) || /^-{2,}\s*Original Message/i.test(line) || /^\s*From: .+/.test(line) && out.some((l) => l.trim())) break;
+    out.push(line.trimEnd());
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+};
