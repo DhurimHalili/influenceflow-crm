@@ -76,7 +76,8 @@ export type ThreadInfo = {
 export type NextStep = "followup" | "new-thread";
 
 /** who = for a brand with several people: whose conversation this is ("Anna Berg", "General email"). */
-export type FollowupState = ({ thread?: ThreadInfo; who?: string }) & (
+/** others = the brand's list flag only: everyone else there who needs you now too (the flag says "2 people", not just one). */
+export type FollowupState = ({ thread?: ThreadInfo; who?: string; others?: Owed[] }) & (
   /** covered = someone else at the same brand answered: no need to chase this person (by = who, at = when). */
   /** away = their out-of-office says when they're back (until), and maybe who to write meanwhile (by = that address). */
   /** nice = signed / roster and their last word was a warm sign-off ("Sounds good, look forward to it"): nothing owed, a 👍 or a line is a nice touch. */
@@ -528,8 +529,41 @@ export const lateWords = (n: number, unit?: DayUnit) => `${n} ${unit === "calend
 export function flagFor(state: FollowupState): Flag | null {
   const f = flagOf(state);
   if (!f || !state.who) return f;
-  return { ...f, short: `${f.short} · ${firstWord(state.who)}`, long: `${state.who}: ${f.long}` };
+  const others = state.others || [];
+  const me = actOf(state);
+  if (!others.length || !me) return { ...f, short: `${f.short} · ${firstWord(state.who)}`, long: `${state.who}: ${f.long}` };
+  // Several people at the brand need you (owner, Dec 3 2026 — "it said Emma; Magdalena was due too and I thought that was her"):
+  // the count on the flag, every name in the details, the most urgent one first.
+  const all: Owed[] = [{ who: state.who, act: me }, ...others];
+  const acts = [...new Set(all.map((o) => o.act))];
+  const head = acts.length === 1 ? f.short : acts.map((a, i) => (i ? ACT[a].verb.toLowerCase() : ACT[a].verb)).join(" + ");
+  const list = acts.length === 1 ? `${all.length} people need ${ACT[acts[0]].noun}: ${names(all.map((o) => o.who))}` : all.map((o) => `${o.who} needs ${ACT[o.act].noun}`).join(", ");
+  return { ...f, short: `${head} · ${all.length} people`, long: `${list}. ${state.who} first — ${f.long}` };
 }
+
+/** " · Emma" / " · 2 people" — whose conversation a brand's flag is about (for flags worded elsewhere, like a parked day). */
+export const whoTail = (state: FollowupState) => (!state.who ? "" : state.others?.length && actOf(state) ? ` · ${state.others.length + 1} people` : ` · ${firstWord(state.who)}`);
+
+/** Someone at a brand who needs you now, and what for. */
+export type Owed = { who: string; act: OwedAct };
+export type OwedAct = "cancel" | "reply" | "followup" | "thread" | "again";
+const ACT: Record<OwedAct, { verb: string; noun: string }> = {
+  cancel: { verb: "Cancel", noun: "a scheduled email cancelled" },
+  reply: { verb: "Reply", noun: "a reply" },
+  followup: { verb: "Follow up", noun: "a follow-up" },
+  thread: { verb: "New thread", noun: "a new thread" },
+  again: { verb: "Try again", noun: "a fresh email" },
+};
+/** What this conversation needs from you now; null = nothing yet (waiting, covered, closed…). */
+export function actOf(state: FollowupState): OwedAct | null {
+  if (state.cancel) return "cancel";
+  if (state.kind === "reply-needed") return "reply";
+  if (state.kind === "due") return state.next === "new-thread" ? "thread" : "followup";
+  if (state.kind === "reach-back") return "again";
+  return null;
+}
+/** "Emma", "Emma and Magdalena", "Emma, Magdalena and Jo". */
+const names = (l: string[]) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`);
 /** "Say thanks 👍" dismissed on this device (it is only a nicety, and it fades by itself after NICE_DAYS). */
 export const NICE_DONE = "if.nice-done.";
 export const niceDone = (t: Touch) => { try { return !!localStorage.getItem(NICE_DONE + t.id); } catch { return false; } };
@@ -632,7 +666,12 @@ export function chaseList(creators: Creator[], brands: Brand[], followups: Follo
       // A brand with people: each person has their own conversation; the brand shows the one that needs you most.
       const lanes = brandLanes(record as Brand, people.get(record.id) || [], byEntity.get(record.id) || [], fuByEntity.get(record.id) || [], brandRules, now);
       const lead = leadLane(lanes);
-      if (lead) return { type, id: record.id, name: record.name, state: lead.state, flag: flagFor(lead.state) };
+      if (lead) {
+        // Everyone else there who needs you too goes on the brand's flag ("Follow up · 2 people").
+        const others = owedLanes(lanes).filter((l) => l !== lead).map((l) => ({ who: l.label, act: actOf(l.state)! }));
+        const state = others.length && actOf(lead.state) ? { ...lead.state, others } : lead.state;
+        return { type, id: record.id, name: record.name, state, flag: flagFor(state) };
+      }
     }
     const state = followupState({ type, record: record as Creator }, fuByEntity.get(record.id) || [], byEntity.get(record.id) || [], type === "brand" ? brandRules : rules, now);
     return { type, id: record.id, name: record.name, state, flag: flagFor(state) };
@@ -756,9 +795,14 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
 /** The lane that needs you most: a scheduled email to cancel, a reply owed (oldest first), a follow-up due (latest first), the next one waiting. */
 export function leadLane(lanes: Lane[]): Lane | undefined {
   const active = lanes.filter((l) => l.events.length || l.followups.length || l.state.kind !== "idle");
-  if (!active.length) return undefined;
+  return active.length ? byUrgency(active)[0] : undefined;
+}
+/** Everyone at the brand who needs you now (a reply, a follow-up, a new thread, a try-again, a scheduled email to cancel), most urgent first. */
+export const owedLanes = (lanes: Lane[]) => byUrgency(lanes.filter((l) => actOf(l.state)));
+
+function byUrgency(lanes: Lane[]): Lane[] {
   const score = (l: Lane) => (l.state.cancel ? -1 : laneOrder[l.state.kind] ?? 9);
-  return [...active].sort((a, b) => {
+  return [...lanes].sort((a, b) => {
     const d = score(a) - score(b);
     if (d) return d;
     const sa = a.state as { since?: string; due?: string; overdueDays?: number }, sb = b.state as { since?: string; due?: string; overdueDays?: number };
@@ -766,5 +810,5 @@ export function leadLane(lanes: Lane[]): Lane | undefined {
     if (a.state.kind === "due") return (sb.overdueDays || 0) - (sa.overdueDays || 0);
     if (a.state.kind === "waiting") return (sa.due || "").localeCompare(sb.due || "");
     return b.lastAt.localeCompare(a.lastAt);
-  })[0];
+  });
 }

@@ -70,6 +70,13 @@ if (process.env.FIX) {
   ];
   for (const [id, f, l, t, c] of lg) contacts.push(contact(id, 'b11', f, l, t, `${f.toLowerCase()}@logitech.com`, { country: c, pipeline_status: ['l1', 'l2', 'l3'].includes(id) ? 'contacted' : 'new', date_contacted: ['l1', 'l2', 'l3'].includes(id) ? iso(now - day).slice(0, 10) : null }));
   contacts.push(contact('l9', 'b11', 'Diana', 'An', 'Manager of Influencer Marketing', 'diana@logitech.com', { country: 'China', scope: 'Global / US', pipeline_status: 'new', date_contacted: null }), contact('l10', 'b11', 'Jonas', 'Weber-Schmidt', 'Marketing Manager', 'jonas@logitech.com', { country: 'Germany', scope: 'Germany / EU', pipeline_status: 'new', date_contacted: null }));
+  // Owner, Dec 3 2026: Emma and Magdalena both due at one brand (the list said only Emma); Mary still waiting.
+  brands.push(brand('b16', 'Fernbrook Gaming', 'fernbrook.gg', { contact_email: 'creators@fernbrook.gg', contact_email_label: 'Creator team' }));
+  contacts.push(contact('f1', 'b16', 'Emma', 'Christon', 'Global Digital Marketing Lead', 'emma@fernbrook.gg', { date_contacted: iso(now - 14 * day).slice(0, 10) }), contact('f2', 'b16', 'Magdalena', 'Kubacka', 'Head of Social', 'magdalena@fernbrook.gg', { date_contacted: iso(now - 12 * day).slice(0, 10) }), contact('f3', 'b16', 'Mary', 'Peppi', 'Community & Influencers', 'mary@fernbrook.gg', { date_contacted: iso(now - day).slice(0, 10) }));
+  events.push(ev('out', 14, 'b16', 'emma@fernbrook.gg', 'tf1', { entity_id: 'b16' }), ev('out', 12, 'b16', 'magdalena@fernbrook.gg', 'tf2'), ev('out', 1, 'b16', 'mary@fernbrook.gg', 'tf3'));
+  // LG: Jo answered (a reply owed) and Kai, written after that, is due — two different things to do.
+  contacts.push(contact('g1', 'b13', 'Jo', 'Kim', 'Influencer Marketing Lead', 'jo@lg.com'), contact('g2', 'b13', 'Kai', 'Lindqvist-Oyelaran-Featherstonehaugh', 'Creator Partnerships, Home Entertainment Europe', 'kai@lg.com'));
+  events.push(ev('out', 12, 'b13', 'jo@lg.com', 'tg1'), ev('in', 9, 'b13', 'jo@lg.com', 'tg1', { snippet: 'Thanks — can you send rates?' }), ev('out', 8, 'b13', 'kai@lg.com', 'tg2'));
   contacts.find((c) => c.id === 'l4').plan = { role: 'backup', by: 'you', locked: true, why: '', team: '', order: 3, at: iso(now - day), title: '', ai: false };
   events.push(ev('out', 2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 0.2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 1, 'b11', 'emma@logitech.com', 'le'), ev('out', 1, 'b11', 'magdalena@logitech.com', 'lk'));
   profile.preferences.followup_templates = { 1: [{ id: 'tpl-001', name: '1st · A', text: 'Just checking this reached you, {first_name}.' }], 2: [], 3: [], 4: [] };
