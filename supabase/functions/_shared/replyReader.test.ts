@@ -126,6 +126,11 @@ check("not an ack: news", isAck("Thanks, I'll send the draft on Friday."), false
 check("not an ack: real: agreement with a question", isAck("Hi Dhurim, I think $3500 is a reasonable offer for our first collaboration, so I'm open to moving forward at that rate. Could you let me know which brand this campaign is for"), false);
 check("not an ack: no ack words", isAck("Deniel"), false);
 check("not an ack: empty", isAck(""), false);
+// It's Joel, Dec 2 2026: on the roster, his last word was a warm sign-off — nothing owed, at most a 👍
+check("ack: look forward + Outlook signature", isAck("Sounds good, look forward to working with you. Speak soon, Joel Sent from Outlook for iOS From: Granit Demaj <g@x.com> Sent: Tuesday, 24 November 2026 18:19:36 To: Joel"), true);
+check("ack: looking forward to the collab", isAck("Amazing, looking forward to the collab! Sam"), true);
+check("not an ack: agreeing to a rate", isAck("No problem at all, I'd be happy to work at that rate for our first collaboration, Thanks, Joel Sent from Outlook for iOS"), false);
+check("not an ack: looking forward + a question", isAck("Looking forward to it — when is the deadline?"), false);
 
 // Brands (owner, Nov 30 2026): their partnerships@ inbox and colleagues ARE the brand.
 check("brand partnerships@ no = a real no", classifyIncoming({ brand: true, from: "partnerships@acme.com", text: "Thanks for reaching out, but we're not interested at this time." }), "no");

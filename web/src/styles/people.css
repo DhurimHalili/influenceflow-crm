@@ -166,7 +166,7 @@
 
 /* who holds the budget · where · find it yourself */
 .pf-clout { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800; white-space: nowrap; border: 1px solid var(--line); background: var(--surface-alt); color: var(--text-soft); }
-.pf-clout.c-budget { color: color-mix(in srgb, var(--warning) 75%, var(--text)); border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); background: color-mix(in srgb, var(--warning) 12%, var(--surface-solid)); }
+.pf-clout.c-budget { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 16%, var(--surface-solid)); }
 .pf-clout.c-decides { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 9%, var(--surface-solid)); }
 .pf-clout.c-routes { color: var(--muted); border-style: dashed; }
 .pf-clout.c-away { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 8%, transparent); max-width: 100%; overflow-wrap: anywhere; }
@@ -201,15 +201,16 @@
 .pf-paste-preview li.more { place-content: center; color: var(--muted); font-size: 12px; }
 
 /* email these first */
-.pf-sl { display: grid; gap: 8px; padding: 12px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 8%, var(--surface-solid)), var(--surface-solid) 60%); }
-.pf-sl > header { display: flex; gap: 10px; align-items: center; }
-.pf-sl-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--warning); color: #fff; }
+.pf-sl { display: grid; gap: 8px; padding: 12px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, var(--surface-solid)), var(--surface-solid) 60%); container-type: inline-size; }
+.pf-sl > header { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.pf-sl > header > div { flex: 1 1 200px; min-width: 0; }
+.pf-sl-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--accent) 16%, var(--surface-solid)); color: var(--accent); }
 .pf-sl > header b { display: block; font-size: 14px; color: var(--text); }
 .pf-sl > header small { display: block; font-size: 12px; color: var(--text-soft); }
 .pf-sl ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .pf-sl-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; background: var(--surface-solid); border: 1px solid var(--line); }
 .pf-sl-row.added { border-color: color-mix(in srgb, var(--success) 35%, var(--line)); }
-.pf-sl-n { width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; color: color-mix(in srgb, var(--warning) 22%, #000); background: var(--warning); }
+.pf-sl-n { width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface-solid)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
 .pf-sl-n.reg { color: var(--text); background: var(--surface-alt); border: 1px solid var(--line-strong); }
 .pf-sl-sub { margin: 4px 0 0; font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 
@@ -593,3 +594,59 @@ button.rp-tier-head:focus-visible { outline: 2px solid var(--accent); outline-of
 /* What a brand person's job covers (Global / a region) — never where they live (that's the place chip). */
 .bpl-tag.scope.global { color: color-mix(in srgb, var(--accent) 80%, var(--text)); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, var(--surface-solid)); }
 .bpl-tag.scope.regional { color: var(--text-soft); border-style: dashed; }
+
+/* ---- Find people with Gemini (owner, Dec 3 2026): copy prompt → Gemini → paste its whole answer ---- */
+.gm-bar { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; align-items: start; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, var(--surface-solid)), var(--surface-solid) 70%); container-type: inline-size; }
+.gm-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--accent) 16%, var(--surface-solid)); color: var(--accent); }
+.gm-text { display: grid; gap: 2px; min-width: 0; }
+.gm-text b { font-size: 13.5px; color: var(--text); }
+.gm-text small { font-size: 12px; line-height: 1.45; color: var(--text-soft); }
+.gm-steps { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; counter-reset: gm; }
+.gm-steps li { display: inline-flex; align-items: center; gap: 6px; counter-increment: gm; }
+.gm-steps li::before { content: counter(gm); width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; font-size: 10.5px; font-weight: 800; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface-solid)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); flex: none; }
+.gm-step-3 span { font-size: 12px; color: var(--text-soft); }
+@container (min-width: 640px) { .gm-steps { grid-column: 2; } }
+
+.gm-import { display: grid; gap: 10px; padding: 12px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); background: var(--surface-solid); container-type: inline-size; animation: pf-in .15s ease-out; }
+.gm-head { display: flex; gap: 10px; align-items: center; }
+.gm-head > div { display: grid; gap: 1px; min-width: 0; }
+.gm-head b { font-size: 14px; color: var(--text); }
+.gm-head small { font-size: 12px; color: var(--text-soft); overflow-wrap: anywhere; }
+.gm-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; color: var(--text); background: color-mix(in srgb, var(--warning) 12%, var(--surface-solid)); border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line)); }
+.gm-warn > svg { color: color-mix(in srgb, var(--warning) 75%, var(--text)); flex: none; }
+.gm-warn > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.pf-paste .gm-anyway { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; min-height: 28px; }
+.gm-anyway input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+.gm-bad > span { flex: 1 1 0; min-width: 0; }
+.gm-bad > svg { color: color-mix(in srgb, var(--warning) 75%, var(--text)); }
+.gm-lane { display: grid; gap: 6px; }
+.gm-lane h4 { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.gm-lane.r-lead h4 { color: color-mix(in srgb, var(--accent) 80%, var(--text)); }
+.gm-fold { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; min-height: 28px; }
+.gm-fold:hover { color: var(--text); }
+.gm-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gm-fold .up { transform: rotate(180deg); }
+.gm-lane ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.gm-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 8px; border-radius: 12px; background: var(--surface-alt); border: 1px solid var(--line); transition: border-color .15s ease-out, background .15s ease-out; }
+.gm-row.on { background: var(--surface-solid); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+.gm-row > .pf-check, .gm-row > .gm-n { margin-top: 1px; }
+.r-skip .gm-row:not(.on) { opacity: .78; }
+.gm-n { width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface-solid)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.r-backup .gm-n, .r-skip .gm-n { color: var(--text); background: var(--surface-solid); border-color: var(--line-strong); }
+.gm-who { display: grid; gap: 2px; min-width: 0; }
+.gm-who strong { font-size: 13.5px; color: var(--text); overflow-wrap: anywhere; }
+.gm-who > small { font-size: 12px; color: var(--text-soft); overflow-wrap: anywhere; }
+.gm-email { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-soft); overflow-wrap: anywhere; min-width: 0; }
+.gm-email a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.gm-acts { display: flex; gap: 6px; }
+.bpl-tag.in { color: color-mix(in srgb, var(--success) 70%, var(--text)); border-color: color-mix(in srgb, var(--success) 35%, var(--line)); }
+.bpl-tag.warn { color: color-mix(in srgb, var(--warning) 70%, var(--text)); border-color: color-mix(in srgb, var(--warning) 40%, var(--line)); border-style: dashed; }
+.gm-dropped { font-size: 12px; color: var(--text-soft); }
+.gm-dropped summary { cursor: pointer; width: fit-content; padding: 2px 0; }
+.gm-dropped summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.gm-dropped ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+@container (max-width: 420px) {
+  .gm-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .gm-row > .gm-n { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .gm-import { animation: none; } .gm-row { transition: none; } }

@@ -121,6 +121,8 @@ export function planPeople(people: PlanIn[], company: string, opts: { employees?
   for (const r of rows) if (!out.has(r.p.id)) { const l = teams.get(r.team) || []; l.push(r); teams.set(r.team, l); }
   const byScore = (a: (typeof rows)[number], b: (typeof rows)[number]) => b.score - a.score || b.level - a.level || a.p.name.localeCompare(b.p.name);
   const where = (team: string) => (team ? ` at ${team}` : "");
+  // A head / director of digital, social or growth marketing is the closest marketing head to creator videos.
+  const digitalHead = (r: (typeof rows)[number]) => r.level >= 3 && /\b(digital|social|growth)\b/.test(fold(r.p.title));
 
   for (const [team, members] of teams) {
     const eligible = members.filter((r) => r.pw.power === "budget" || r.pw.power === "decides").sort(byScore);
@@ -136,8 +138,12 @@ export function planPeople(people: PlanIn[], company: string, opts: { employees?
       leadWhy = (r) => r.focus === 3 ? `Leads creator and influencer work${where(team)} — owns the creator budget` : `Runs ${/community/.test(fold(r.p.title)) ? "community" : /social/.test(fold(r.p.title)) ? "social" : /affiliat/.test(fold(r.p.title)) ? "affiliates" : "partnerships"}${where(team)} — the closest to creator deals here`;
     } else if (eligible.length) {
       // No creator, partnerships or social person saved: the top marketing head decides.
+      // Owner, Dec 2 2026: role over rank — a head of (digital) marketing before the CMO; the CMO only when nobody
+      // below them is saved (and the founder / CEO only at a small company, below).
       const top = eligible.filter((r) => !r.strat && !r.region);
-      leads = (top.length ? top : eligible).slice(0, 1);
+      const pool = top.length ? top : eligible;
+      const heads = pool.filter((r) => r.level < 6 && !r.exec).sort((a, b) => Number(digitalHead(b)) - Number(digitalHead(a)) || byScore(a, b));
+      leads = (heads.length && size !== "small" ? heads : pool).slice(0, 1);
       leadWhy = (r) => r.exec ? "Runs the company — signs off spend" : `Top marketing head${where(team)} saved — no creator or partnerships lead on file`;
     } else {
       // Only hands-on people: the one closest to creator deals is your best first email.

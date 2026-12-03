@@ -29,7 +29,8 @@ export const LEVELS = ["Team", "Senior", "Manager", "Director", "Head", "VP", "C
 /** 6 owner / founder / C-suite · 5 VP · 4 Head · 3 Director · 2 Manager / Lead · 1 Senior / Specialist · 0 the rest. */
 export function seniorityOf(title: string): number {
   const t = ` ${String(title || "").toLowerCase().replace(/[^a-z0-9&]+/g, " ")} `;
-  if (/ (chief|ceo|cmo|coo|cfo|cto|cro|cco|cpo|founder|cofounder|co founder|owner|president|managing director|general manager|partner at) /.test(t) && !/ (assistant|associate|executive assistant) to /.test(t)) return 6;
+  const own = t.replace(/ (product|process|project|account|category|channel|business|feature|data|content|service) owner /g, " ");
+  if (/ (chief|ceo|cmo|coo|cfo|cto|cro|cco|cpo|founder|cofounder|co founder|owner|president|managing director|general manager|partner at) /.test(own) && !/ (assistant|associate|executive assistant|advisor|adviser) to /.test(t)) return 6;
   if (/ (vp|svp|evp|avp|vice president) /.test(t)) return 5;
   if (/ head (of )?/.test(t) || / global lead /.test(t)) return 4;
   if (/ (director|dir) /.test(t)) return 3;
@@ -94,7 +95,8 @@ export type Ranked<T> = T & { rank: number; fit: number; level: number; clout: P
 // sales (those were "decides" before the Dec 1 2026 rules).
 const cloutOf = (p: { title: string; power?: string }, company = ""): { clout: Power; cloutWhy?: string } => {
   const rule = powerOf(p.title, company);
-  if (rule.power === "other" && /^(Works at |Blog and search|Sales —)/.test(rule.why)) return { clout: "other", cloutWhy: rule.why };
+  // Dec 2 2026 (onX with Granit): advisors, makers, product / engineering desks and marketing ops were stored as deciders.
+  if (/^(Works at |Blog and search|Sales —|Advisor, coach|Makes content|Product, engineering)/.test(rule.why) || (rule.power === "hands_on" && /^Marketing operations/.test(rule.why) && (p.power === "budget" || p.power === "decides"))) return { clout: rule.power, cloutWhy: rule.why };
   return (POWER_ORDER as string[]).includes(p.power || "") ? { clout: p.power as Power } : { clout: rule.power, cloutWhy: rule.why };
 };
 /** Your #1 title first; inside it who holds the budget, then the most senior, the closest title, those with an email. */
@@ -157,7 +159,10 @@ const AREA = /\b(marketing|marketer|brand|brands|partnership|partnerships|partne
 const DEAL_AREA = /\b(influencer|influencers|creator|creators|partnership|partnerships|affiliate|affiliates|sponsorship|sponsorships|ambassador|talent|business development|bizdev|bd|kol)\b/;
 // Blog / search traffic work — not YouTube creator deals (owner's EaseUS list, Dec 1 2026: SEO, backlinks, editors).
 const NOT_YOUTUBE = /\b(seo|search engine|backlinks?|link build(er|ing)?|link-building|guest post|outreach specialist|content editor|editor|writer|columnist|copywriter|translator|adwords|ppc|sem|paid search|search marketing)\b/;
-const SALES = /\b(sales|channel sales|reseller|account executive|account manager|software trade)\b/;
+const SALES = /\b(sales|channel sales|reseller|account executive|account manager|software trade|distribution|distributor|wholesale|export|procurement)\b/;
+// Creator deals for real — "Business Development" alone next to Sales is selling the product (owner's UPERFECT
+// paste, Dec 2 2026: "Sales Manager | Global Distribution & Business Development" is not who buys creators).
+const CREATOR_DEAL = /\b(influencer|influencers|creator|creators|partnership|partnerships|affiliate|affiliates|sponsorship|sponsorships|ambassador|talent|kol)\b/;
 /** "CEO @WritingHives", "SEO Outreach at Animus Webs" — the title names ANOTHER company: not someone at this brand. */
 export function worksElsewhere(title: string, company: string): string {
   const m = /(?:\s(?:at|@|\[at\])\s*|@)([A-Za-z0-9][\w&.' -]{1,40})/.exec(String(title || ""));
@@ -170,6 +175,25 @@ export function worksElsewhere(title: string, company: string): string {
 }
 const ROUTES = /\b(assistant|coordinator|intern|internship|trainee|apprentice|junior|jr|student|receptionist|administrator|admin|representative|rep|support|office manager|working student|werkstudent)\b/;
 const OTHER = /\b(engineer|engineering|developer|software|accountant|accounting|finance|financial|controller|payroll|hr|human resources|people partner|recruiter|recruiting|talent acquisition|legal|counsel|lawyer|it|devops|security|data scientist|logistics|supply chain|warehouse|procurement|purchasing|customer service|customer success|qa|quality|production|manufacturing|research and development|r&d|hardware|firmware|technician)\b/;
+// Not on the team that buys: advisors, coaches, consultants, fractional / former / ex- roles, board members, investors
+// (owner's onX check with Granit, Dec 2 2026: "Advisor to the CEO", "Executive Coach | Former COO", "Fractional CMO").
+const OUTSIDER = /\b(advisor|adviser|advisory|coach|consultant|fractional|freelance|freelancer|board member|board director|investor|mentor|volunteer)\b|^ (former|ex|retired) /;
+// The real marketing words — "growth", "content", "digital", "community" alone also live in engineering and product.
+const STRONG = /\b(marketing|marketer|brand|brands|partnership|partnerships|influencer|influencers|affiliate|affiliates|sponsorship|sponsorships|ambassador|pr|communications|comms|social media|cmo|creator partnerships?|kol)\b/;
+// Product, engineering and recruiting desks (a recruiter's "talent" is not creators).
+const DESK_OTHER = /\b(product|engineering|engineer|developer|software|devops|data|platform|analytics engineer|recruiting|recruiter|talent acquisition|people operations|technical|technology|it|accounting|finance|legal)\b/;
+// Someone who makes the videos themselves ("Off-Road Adventure Creator", "computer music creator") — not who books creators.
+const MAKER = /\b(content|video|ugc|adventure|music|youtube|trail|travel|lifestyle|gaming|outdoor|digital) creator\b|\b(youtuber|vlogger|streamer|photographer|videographer|filmmaker)\b/;
+// Marketing operations / automation / paid: inside marketing, but they don't pick creators.
+const OPS = /\b(operations|ops|automation|analytics|insights|crm|lifecycle|email marketing|performance marketing|paid media|paid social|media buying|seo|sem|ppc)\b/;
+/** "Technical Accounting Lead @ onX | President, MSCPA Bozeman Chapter" → the main job: the first marketing part with a rank, else the first part with a rank. */
+const mainJob = (title: string) => {
+  const parts = String(title || "").split(/\s*[|•]\s*|\s+➔\s+/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return String(title || "");
+  const f = (x: string) => ` ${x.toLowerCase().replace(/[^a-z0-9&]+/g, " ")} `;
+  // The first part that is a marketing job wins ("Program Manager | Community Manager"), else the first with a rank.
+  return parts.find((x) => AREA.test(f(x)) && seniorityOf(x) > 0) || parts.find((x) => seniorityOf(x) > 0) || parts[0];
+};
 const COMPANY_TOP = /\b(ceo|founder|cofounder|co founder|owner|president|managing director|general manager|country manager|chief executive)\b/;
 
 /**
@@ -179,21 +203,26 @@ const COMPANY_TOP = /\b(ceo|founder|cofounder|co founder|owner|president|managin
  * executives who run the programme day to day; routes = assistants, coordinators, interns (they pass you on);
  * other = a role outside marketing.
  */
-export function powerOf(title: string, company = ""): { power: Power; why: string } {
-  const t = ` ${String(title || "").toLowerCase().replace(/co-founder/g, "cofounder").replace(/[^a-z0-9&]+/g, " ").trim()} `;
-  if (!t.trim()) return { power: "other", why: "No title on file" };
-  const away = worksElsewhere(title, company);
+export function powerOf(fullTitle: string, company = ""): { power: Power; why: string } {
+  if (!String(fullTitle || "").trim()) return { power: "other", why: "No title on file" };
+  const away = worksElsewhere(fullTitle, company);
   if (away) return { power: "other", why: `Works at ${away}, not ${company}` };
+  const title = mainJob(fullTitle);
+  const t = ` ${String(title || "").toLowerCase().replace(/co-founder/g, "cofounder").replace(/[^a-z0-9&]+/g, " ").trim()} `;
+  if (OUTSIDER.test(t)) return { power: "other", why: "Advisor, coach, freelance or a former role — not on the team that buys" };
   const level = seniorityOf(title);
-  const deals = DEAL_AREA.test(t);
+  if (MAKER.test(t) && !/\b(partnership|partnerships|marketing manager|program|programme|relations|lead|head|manager|director)\b/.test(t)) return { power: "other", why: "Makes content themselves — not who books creators" };
+  if (DESK_OTHER.test(t) && !STRONG.test(t)) return { power: "other", why: "Product, engineering or another desk outside marketing" };
+  const deals = DEAL_AREA.test(t.replace(/ talent acquisition | talent management /g, " "));
   const area = AREA.test(t) || deals;
   if (NOT_YOUTUBE.test(t) && !deals) return { power: "other", why: "Blog and search work (SEO, links, writing) — not YouTube deals" };
-  if (SALES.test(t) && !deals && !/\bmarketing\b/.test(t)) return { power: "other", why: "Sales — sells their product, doesn't buy creators" };
+  if (SALES.test(t) && !CREATOR_DEAL.test(t) && !/\bmarketing\b/.test(t)) return { power: "other", why: "Sales — sells their product, doesn't buy creators" };
   // "Assistant to the CMO", "Marketing Coordinator", "Influencer Marketing Intern": they forward you.
   if (ROUTES.test(t) && !/\b(associate (director|vp|vice president)|assistant (director|vp|vice president|general manager))\b/.test(t)) return { power: "routes", why: "Assistants, coordinators and interns usually pass you on" };
   if (/\bcmo\b|chief marketing|chief brand|chief growth|chief commercial/.test(t)) return { power: "budget", why: "Owns the marketing budget" };
   if (COMPANY_TOP.test(t) && level >= 6) return { power: "budget", why: "Runs the company — signs off on spend" };
   if (OTHER.test(t) && !area) return { power: "other", why: "A role outside marketing" };
+  if (OPS.test(t) && !DEAL_AREA.test(t) && level <= 3) return { power: "hands_on", why: "Marketing operations, data or paid media — not who picks creators" };
   if (level >= 3 && area) return { power: "budget", why: `${LEVELS[level]} of ${deals ? "creator / partnership" : "marketing"} work — sets the budget` };
   if (level === 2 && area) return { power: "decides", why: deals ? "Runs creator or partnership deals" : "Manages marketing — often picks creators" };
   if (level >= 3) return { power: "other", why: "Senior, but outside marketing" };
@@ -320,9 +349,12 @@ export function shortlist<T extends { title: string; rank: number; clout: Power;
 
 // ---- people pasted from LinkedIn / Apollo (works with no keys at all) -----------------------------------------
 export type Pasted = { name: string; title: string; location: string };
-const JUNK = /^(\+?\d+%?|[-–—•·|]+|job title|name|company|emails?|phone numbers?|actions|links|location|people auto-score|qualify contact|add column|default view|show filters|search people|results updated|research with ai|save as new view|view options|access email|access mobile|click to run|excellent|good|fair|not a fit|connect|message|follow|following|pending|view profile|send inmail|save|more|see all|show more|linkedin member|·|•|\d+(st|nd|rd|th)\+?|1st|2nd|3rd\+?|degree connection|\d+ mutual connections?|.*mutual connection.*|.*followers?$|status is .*|open to work|hiring|premium|access email|save contact|add to sequence|request phone( number)?|.*connections?$)$/i;
+const JUNK = /^(\+?\d+%?|[-–—•·|]+|job title|name|company|emails?|phone numbers?|actions|links|location|people auto-score|qualify contact|add column|default view|show filters|search people|results updated|research with ai|save as new view|view options|access email|access mobile|click to run|excellent|good|fair|not a fit|connect|message|follow|following|pending|view profile|send inmail|save|more|see all|show more|linkedin member|·|•|\d+(st|nd|rd|th)\+?|1st|2nd|3rd\+?|degree connection|\d+ mutual connections?|.*mutual connection.*|.*followers?$|status is .*|open to work|hiring|premium|access email|save contact|add to sequence|request phone( number)?|.*connections?$|[·•]\s*(1st|2nd|3rd\+?)|based on your profile|people you may know|people also viewed|.*profile (picture|photo)$|.*is a mutual connection$)$/i;
+// LinkedIn hides people 3+ connections away as "LinkedIn Member" — no name, so nothing to add. The lines under one
+// belong to that hidden person, never to the name above it (owner's UPERFECT paste, Dec 2 2026).
+const LOCKED = /^linkedin member$/i;
 // Industry / page words that come with a copied Apollo or LinkedIn page and are never a person's name.
-const NOT_A_NAME = /\d|@|https?:|\b(at|of|and|the|for|&|manager|director|head|marketing|lead|ceo|vp|inc|ltd|llc|gmbh|corp|co|area|region|metropolitan|greater|county|city|software|services?|technolog(y|ies)|solutions?|information|computer|internet|products?|consulting|media|entertainment|electronics|retail|games?|gaming|industr(y|ies)|systems?|networks?|security|recovery|editing|backup|data|digital|global|group|holdings?|company|apps?|cloud|online|e-?commerce)\b/i;
+const NOT_A_NAME = /\d|@|https?:|\b(at|of|and|the|for|&|manager|director|head|marketing|lead|ceo|vp|inc|ltd|llc|gmbh|corp|co|area|region|metropolitan|greater|county|city|software|services?|technolog(y|ies)|solutions?|information|computer|internet|products?|consulting|media|entertainment|electronics|retail|games?|gaming|industr(y|ies)|systems?|networks?|security|recovery|editing|backup|data|digital|global|group|holdings?|company|apps?|cloud|online|e-?commerce|profile|picture|photo|your|member|linkedin|mutual|connection|based|viewed|insights?|resources?)\b/i;
 // "Jane Doe, MBA" is a name; "Los Angeles, California" is a place.
 const CREDENTIAL = /^(mba|phd|cpa|pmp|cfa|msc|bsc|ma|ba|md|jd|cmo|ceo|cmp|shrm-cp|she\/her|he\/him|they\/them)$/i;
 const looksName = (s: string) => {
@@ -342,7 +374,9 @@ const looksPlace = (s: string) => s.split(/,\s*/).some((p) => !!p && /^[\p{L} .'
 export function parsePasted(text: string, company = ""): Pasted[] {
   const out: Pasted[] = [];
   const seen = new Set<string>();
-  const strip = (t: string) => t.replace(new RegExp(`\\s+(at|@)\\s+${company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*$`, "i"), "").replace(/\s+(at|@)\s+[^,]{2,60}$/i, "").replace(/\s*[|·•]\s*$/, "").trim();
+  const firmKey = company.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 4);
+  const glued = (t: string) => t.replace(/\s*@\s*([^@]{2,80})$/, (all, rest: string) => (firmKey.length >= 3 && rest.toLowerCase().replace(/[^a-z0-9]+/g, "").startsWith(firmKey) ? "" : all));
+  const strip = (t: string) => glued(t).replace(new RegExp(`\\s+(at|@)\\s+${company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*$`, "i"), "").replace(/\s+(at|@)\s+[^,]{2,60}$/i, "").replace(/\s*[|·•]\s*$/, "").trim();
   const push = (name: string, title: string, location: string) => {
     const n = name.replace(/\s*\(.*?\)\s*/g, " ").replace(/\s+/g, " ").replace(/,.*$/, "").trim();
     if (!looksName(n)) return;
@@ -369,15 +403,16 @@ export function parsePasted(text: string, company = ""): Pasted[] {
   }
   // The company's own name (and its "EaseUS Software" spelling) is never a person — Apollo repeats it on every row.
   const firm = company.toLowerCase().replace(/[^a-z0-9]+/g, "");
-  const isFirm = (l: string) => { const f = l.toLowerCase().replace(/[^a-z0-9]+/g, ""); return !!firm && f.length >= 3 && (f === firm || f.startsWith(firm) || firm.startsWith(f)); };
+  const isFirm = (l: string) => { const f = l.toLowerCase().replace(/[^a-z0-9]+/g, ""); return !!firm && f.length >= 3 && (f === firm || ((f.startsWith(firm) || firm.startsWith(f)) && !looksTitle(l.replace(new RegExp(company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), "")))); };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/^(view|see)\s+/i, "").replace(/['’]s profile$/i, "");
+    const line = lines[i].replace(/^(view|see)\s+/i, "").replace(/['’]s profile( picture| photo)?$/i, "");
     if (JUNK.test(line) || isFirm(line) || !looksName(line) || looksTitle(line)) continue;
     // The next real lines: a title, then maybe a place (LinkedIn repeats the name once — skip the repeat; Apollo puts
     // the company, buttons and scores between the title and the place).
     let title = "", place = "";
     for (let j = i + 1; j < Math.min(lines.length, i + 14); j++) {
       const l = lines[j];
+      if (LOCKED.test(l)) break;
       if (JUNK.test(l) || isFirm(l) || l.toLowerCase() === line.toLowerCase()) continue;
       if (!place && looksPlace(l)) { place = l; if (title) break; continue; }
       if (looksName(l) && !looksTitle(l)) break;

@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, BellOff, BellRing, CalendarClock, CirclePause, CalendarX, Clock3, ExternalLink, Hourglass, Mail, MailPlus, MessageCircle, Reply, RotateCcw, Send, Smartphone, Trash2, Undo2, Users, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, BellOff, BellRing, CalendarClock, Check, CirclePause, CalendarX, Clock3, ExternalLink, Hourglass, Mail, MailPlus, MessageCircle, Reply, RotateCcw, Send, Smartphone, Trash2, Undo2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -6,7 +6,7 @@ import { brandRulesOf } from "../lib/prefs";
 import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
 import { useChase, useDayMode, type DayInfo } from "../hooks/useChase";
-import { businessDaysBetween, CHANNEL_LABELS, flagFor, lastLabel, lateWords, nextFollowupLabel, type Flag, sendsAt, SNOOZE_OFF, threadWindow, type FollowupState, type Touch, waitWords } from "../lib/followupEngine";
+import { businessDaysBetween, CHANNEL_LABELS, flagFor, NICE_DONE, lastLabel, lateWords, nextFollowupLabel, type Flag, sendsAt, SNOOZE_OFF, threadWindow, type FollowupState, type Touch, waitWords } from "../lib/followupEngine";
 import { dateLabel, daysAgoLabel, dayKey, stampLabel } from "../lib/utils";
 import type { Brand, Creator } from "../types";
 import { Button, Modal } from "./ui";
@@ -114,6 +114,10 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   // switching channels or turning email reminders off never resets it.
   // A new email thread starts the count over: other threads are history.
   const lastReplyAt = [...touches].reverse().find((t) => t.dir === "in" && t.kind !== "auto" && t.kind !== "reaction")?.at || "";
+  // Their message is the latest word (owed or not — "Sounds good, speak soon" from someone on your roster): what you
+  // log next is your answer, not a follow-up (It's Joel, Dec 2 2026).
+  const latest = [...touches].reverse().find((t) => !(t.dir === "in" && (t.kind === "auto" || t.kind === "reaction")) && !(t.dir === "out" && t.crossed));
+  const theirWord = state?.kind === "reply-needed" || (latest?.dir === "in" && touches.some((t) => t.dir === "out"));
   const threadFrom = state?.thread?.activeStarted || "";
   const sentSinceReply = state && (state.kind === "due" || state.kind === "waiting") ? state.sent ?? state.round : touches.filter((t) => t.dir === "out" && t.at > lastReplyAt && t.at >= threadFrom && !t.crossed && !t.otherThread).length;
   const nextLabel = sentSinceReply ? nextFollowupLabel(sentSinceReply) : "first message";
@@ -128,9 +132,18 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
       if (!confirm(`You already logged a ${CHANNEL_LABELS[via] || via} follow-up ${mins === 1 ? "a minute" : `${mins} minutes`} ago. Log another one?`)) return;
     }
     pickChannel(via);
-    const id = data.logTouch(target, { kind: "followup", channel: via });
+    // Their message is waiting on you: what you log is your answer, not a follow-up.
+    const answer = theirWord;
+    const id = data.logTouch(target, { kind: "followup", channel: via, ...(answer ? { answer: true, note: "Answered" } : {}) });
     if (record.pipeline_status === "new") update({ pipeline_status: "contacted" });
-    toast(`${sentSinceReply ? nextFollowupLabel(sentSinceReply) : "First message"} logged · ${CHANNEL_LABELS[via] || via}`, "success", { label: "Undo", run: () => dataRef.current.removeTouch(target, id) });
+    toast(answer ? `Your answer logged · ${CHANNEL_LABELS[via] || via} — off your reply list` : `${sentSinceReply ? nextFollowupLabel(sentSinceReply) : "First message"} logged · ${CHANNEL_LABELS[via] || via}`, "success", { label: "Undo", run: () => dataRef.current.removeTouch(target, id) });
+  };
+  // "Say thanks 👍" is a nicety: Done hides it on this device (it fades by itself after two weeks).
+  const [, setNiceTick] = useState(0);
+  const niceDoneNow = (id: string) => {
+    try { localStorage.setItem(NICE_DONE + id, "1"); } catch { /* private mode: hidden until reload */ }
+    setNiceTick((n) => n + 1);
+    toast("Done — nothing owed", "success", { label: "Undo", run: () => { try { localStorage.removeItem(NICE_DONE + id); } catch { /* ignore */ } setNiceTick((n) => n + 1); } });
   };
   const replied = (via: string) => {
     setMenu("");
@@ -258,6 +271,15 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
       <span className="gap-pick" role="group" aria-label={`When to start the new thread with ${record.name}`}>New thread from{([[null, `Your rule · ${waitWords(threadRule.start, threadRule.unit)}`], [7, "1 wk"], [14, "2 wk"], [21, "3 wk"], [30, "1 mo"]] as const).map(([d, label]) => <button type="button" key={label} className={(record.new_thread_gap ?? null) === d ? "on" : ""} aria-pressed={(record.new_thread_gap ?? null) === d} onClick={() => { update({ new_thread_gap: d }); toast(d === null ? `${record.name} follows your new-thread rule again` : `New thread for ${record.name}: from ${waitWords(d, "calendar")} after the last follow-up`); }}>{label}</button>)}</span>
     </div>}
 
+    {!cancel && state?.kind === "reply-needed" && <div className="chase-cta">
+      <Button size="sm" variant={state.ack ? "primary" : "secondary"} onClick={() => log(via || "email")}><Check size={14} /> {state.ack ? "Reacted or replied — mark answered" : "Already answered — mark it"}</Button>
+      <span className="chase-cta-hint">{state.ack ? "A 👍 reaction in Gmail clears this by itself once it syncs." : `Answered on ${CHANNEL_LABELS[via || "email"]} outside Gmail? This logs your answer, not a follow-up.`}</span>
+    </div>}
+    {state?.kind === "idle" && state.nice && flag && <div className="chase-cta">
+      <Button size="sm" variant="secondary" onClick={() => niceDoneNow(state.nice!.id)}><Check size={14} /> Done</Button>
+      <span className="chase-cta-hint">Not a reply you owe — it won't show in Reply needed.</span>
+    </div>}
+
     {(cancel || state?.kind === "reach-back") && <div className="chase-cta">
       {cancel && canCancel && <Button size="sm" onClick={() => void cancelNow()} loading={cancelling}><CalendarX size={14} /> Cancel it now</Button>}
       {cancel && <a className={`btn ${canCancel ? "btn-ghost" : "btn-primary"} btn-sm`} href={scheduledUrl(cancel.mailbox)} target="_blank" rel="noopener noreferrer">{!canCancel && <CalendarX size={14} />} Open Gmail's Scheduled folder <ExternalLink size={12} /></a>}
@@ -303,8 +325,8 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
 
     <div className="followup-actions conversation-actions" ref={menuRef}>
       <div className="menu-anchor">
-        <Button onClick={() => setMenu(menu === "log" ? "" : "log")} aria-expanded={menu === "log"}><Send size={15} /> {nextStep === "new-thread" ? "Log new email" : state?.kind === "reply-needed" && touches.some((t) => t.dir === "out") ? "Log your reply" : touches.some((t) => t.dir === "out") ? `Log ${nextLabel}` : "Log first message"}</Button>
-        {menu === "log" && <ChannelMenu title="How did you follow up?" current={channel} onPick={log} />}
+        <Button onClick={() => setMenu(menu === "log" ? "" : "log")} aria-expanded={menu === "log"}><Send size={15} /> {nextStep === "new-thread" ? "Log new email" : theirWord ? "Log your reply" : touches.some((t) => t.dir === "out") ? `Log ${nextLabel}` : "Log first message"}</Button>
+        {menu === "log" && <ChannelMenu title={theirWord ? "Where did you answer?" : "How did you follow up?"} current={channel} onPick={log} />}
       </div>
       <div className="menu-anchor">
         <Button variant="secondary" onClick={() => setMenu(menu === "reply" ? "" : "reply")} aria-expanded={menu === "reply"}><ArrowDownLeft size={15} /> They replied</Button>

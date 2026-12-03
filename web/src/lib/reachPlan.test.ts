@@ -81,5 +81,13 @@ eq("next: wait", nextMove([{ name: "Mary P", role: "lead", phase: "sequence", ne
 eq("next: plan B unlocked", nextMove([{ name: "Mary P", role: "lead", phase: "quiet" }, { name: "Magda K", role: "backup", phase: "unsent", ready: true }]).text, "Mary is out of reach — write Magda next (Plan B).");
 eq("next: someone answered", nextMove([{ name: "Mary P", role: "lead", phase: "answered" }]).tone, "done");
 
+// Owner, Dec 2 2026: role over rank — no creator desk saved: a head of digital marketing before the CMO; CEO only when small.
+{
+  const ppl = [{ id: "a", name: "Cora CMO", title: "Chief Marketing Officer" }, { id: "b", name: "Hal Head", title: "Head of Marketing" }, { id: "c", name: "Dee Digital", title: "Head of Digital Marketing" }, { id: "d", name: "Finn Founder", title: "Founder & CEO" }];
+  const big = planPeople(ppl, "Acme", { employees: 2000 });
+  eq("big company, no creator desk: head of digital leads, CMO is plan B, founder not first", [big[0].id, big.find((x) => x.id === "a")?.role], ["c", "backup"]);
+  const small = planPeople(ppl, "Acme", { employees: 12 });
+  eq("small company: the founder leads", small[0].id, "d");
+}
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log("all reachPlan tests pass");

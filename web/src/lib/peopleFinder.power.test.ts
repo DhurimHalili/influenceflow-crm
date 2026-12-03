@@ -111,6 +111,56 @@ eq("an influencer specialist runs it day to day", powerOf("Influencer Marketing 
 const apollo = parsePasted(["Dolly W------", "Marketing Director", "EaseUS Software", "Access email", "Click to run", "Excellent", "56", "Los Angeles, California", "88", "Information Technology & Services", "Computer Software", "+37", "Easeus Software", "Affiliate Marketing Manager", "EaseUS Software", "Fair", "37", "China", "Judy Luo", "Global Business Development & Partnerships", "EaseUS Software", "Good", "43", "Chengdu, China", "Jane Doe, MBA", "Head of Brand", "Berlin, Germany"].join("\n"), "EaseUS Software");
 eq("a copied Apollo page: people only, with places", apollo.map((p) => `${p.name}|${p.location}`), ["Dolly W------|Los Angeles, California", "Judy Luo|Chengdu, China", "Jane Doe|Berlin, Germany"]);
 
+// UPERFECT, Dec 2 2026: a LinkedIn page with hidden "LinkedIn Member" rows made a fake "Based profile" person
+const uper = parsePasted(`Fredrick Olayemi’s profile picture
+Fredrick Olayemi
+· 2nd
+🚀 Digital Marketer | Affiliate Expert | Project Manager
+Benjamin is a mutual connection
+Connect
+Edward Lau’s profile picture
+Edward Lau
+· 3rd
+UPERFECT - Overseas Sales Director
+Based on your profile
+Message
+LinkedIn Member
+Sales Manager | UPERFECT | Global Distribution & Business Development
+LinkedIn Member
+Comedian
+LinkedIn Member
+Manager at UPERFECT
+David R------
+Manager
+UPERFECT
+Access email
+Access Mobile
+Click to run
+Not a fit
+20
+West Covina, California`, "UPERFECT");
+eq("UPERFECT paste: no hidden members, no 'Based profile', titles stay with their owner", uper.map((p) => `${p.name}|${p.title}`), ["Fredrick Olayemi|🚀 Digital Marketer | Affiliate Expert | Project Manager", "Edward Lau|UPERFECT - Overseas Sales Director", "David R------|Manager"]);
+eq("sales + business development is not a creator buyer", powerOf("Sales Manager | UPERFECT | Global Distribution & Business Development", "UPERFECT").power, "other");
+eq("overseas sales director is not", powerOf("UPERFECT - Overseas Sales Director", "UPERFECT").power, "other");
+eq("partnerships in sales still counts", powerOf("Sales & Creator Partnerships Manager", "UPERFECT").power, "decides");
+
+// onX with Granit, Dec 2 2026: weak titles were stored as decision makers
+const onx = (t: string) => powerOf(t, "Onxmaps").power;
+eq("advisor to the CEO is not", onx("Advisor to the CEO"), "other");
+eq("coach / former COO is not", onx("Executive Coach | Former COO | Trusted Strategic Thought Partner"), "other");
+eq("fractional CMO is not", onx("Digital Marketing Executive, Fractional CMO ➔ D2C/B2C/B2B"), "other");
+eq("growth engineering is not", onx("Head of Growth Engineering"), "other");
+eq("product owner is not a company owner", onx("Pragmatic, self-motivated, and hands-on agile product owner"), "other");
+eq("accounting lead with a side 'President'", onx("Technical Accounting Lead @ onX | President, MSCPA Bozeman Chapter"), "other");
+eq("recruiter's 'talent' is not creators", onx("Senior Manager, Recruiting at onX | Talent Acquisition Leader"), "other");
+eq("a creator who makes videos is not who books them", onx("Off-Road Adventure Creator | onX Offroad Verified Trail Contributor"), "other");
+eq("marketing automation runs ops", onx("Marketing Automation Manager"), "hands_on");
+eq("Head of Brand, Nike alum still holds the budget", onx("Head of Brand at onX, Nike alum"), "budget");
+eq("Program Manager | Community Manager → the community job", onx("Program Manager | Community Manager | Social Media Management"), "decides");
+eq("head of influencer still the budget", onx("Head of Influencer Marketing"), "budget");
+eq("a stored 'budget' for an advisor gives way", rankPeople([{ title: "Advisor to the CEO", power: "budget" }], ["Marketing"], "Onxmaps")[0].clout, "other");
+eq("glued '@Company' and the next name come off a pasted title", parsePasted("Oliver Cheng\nManager of Hunt Marketing@onXmaps, Inc.Angella Lucisano", "Onxmaps")[0]?.title, "Manager of Hunt Marketing");
+
 // The web's word (mergeVet): guarded so the AI can't invent a decision maker
 const ev = "Julie Zhu - Head of Growth Marketing - EaseUS Software | LinkedIn · Chengdu";
 eq("profile title wins over the stale one", mergeVet({ title: "Growth & Marketing Manager" }, "EaseUS", { title: "Head of Growth Marketing", evidence: ev }).power, "budget");

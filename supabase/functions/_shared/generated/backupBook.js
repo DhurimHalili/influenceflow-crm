@@ -40,15 +40,16 @@ function stripQuoted(text) {
 	return (cut.length ? s.slice(0, Math.min(...cut)) : s).trim();
 }
 var GREETING = /^(?:hi|hey|hello|dear|yo)\b[^,.!]{0,30}[,.!]?\s*/i;
-var ACK_WORDS = /\b(?:thank(?:s| you)(?: so much| very much| a lot| again)?|thx|got it|noted|received|perfect|great|awesome|amazing|wonderful|excellent|cool|nice|super|lovely|sounds (?:good|great|perfect|fine)|ok(?:ay)?|will do|(?:talk|speak|chat) soon|looking forward(?: to (?:it|this|working (?:together|with you)|hearing from you))?|cheers|appreciate (?:it|that|this|you)|much appreciated|you too|have a (?:great|good|nice|lovely) (?:day|weekend|one|evening|week)|all good|no (?:worries|problem|rush)|sure(?: thing)?|(?:best|kind|warm)(?: regards| wishes)?|regards|sincerely)\b/gi;
-var ACK_FILLER = new Set("for the a an and to it that this so very much i we you your my me us all everything update updates info information details heads up letting know getting back quick fast reply response email message note confirmation confirming sharing sending again really too".split(" "));
+var ACK_WORDS = /\b(?:thank(?:s| you)(?: so much| very much| a lot| again)?|thx|got it|noted|received|perfect|great|awesome|amazing|wonderful|excellent|cool|nice|super|lovely|sounds (?:good|great|perfect|fine)|ok(?:ay)?|will do|(?:talk|speak|chat) soon|look(?:ing)? forward(?: to (?:it|this|that|working (?:together|with (?:you|u|you all|you guys))|hearing from you|collaborating|the collab(?:oration)?|our collab(?:oration)?))?|can'?t wait|cheers|appreciate (?:it|that|this|you)|much appreciated|you too|have a (?:great|good|nice|lovely) (?:day|weekend|one|evening|week)|all good|no (?:worries|problem|rush)|sure(?: thing)?|(?:best|kind|warm)(?: regards| wishes)?|regards|sincerely)\b/gi;
+var ACK_FILLER = new Set("for the a an and to it that this so very much i we you your my me us all everything update updates info information details heads up letting know getting back quick fast reply response email message note confirmation confirming sharing sending again really too with soon then".split(" "));
 /**
 * Only an acknowledgement: "Thanks!", "Got it, talk soon", "Perfect, thank you
 * for the update". No question, nothing new said. It is still a reply — but
 * with someone already signed or on your roster it doesn't need an answer.
 */
+var MOBILE_SIG = /\b(?:sent from (?:my )?|get )(?:outlook|iphone|ipad|android|samsung[\w ]{0,20}|galaxy[\w ]{0,20}|mobile|gmail|yahoo mail|mail)(?: for (?:ios|android|iphone))?\b/gi;
 function isAck(text) {
-	const body = stripQuoted(text).replace(GREETING, "");
+	const body = stripQuoted(text).replace(MOBILE_SIG, " ").replace(/\s+/g, " ").trim().replace(GREETING, "");
 	if (!body || body.length > 180 || body.includes("?")) return false;
 	const rest = body.replace(ACK_WORDS, " ");
 	if (rest === body) return false;
@@ -159,7 +160,7 @@ function timeline(target, followups, events) {
 			at: f.at,
 			dir,
 			source: "manual",
-			label: dir === "out" ? `Follow-up${channel ? ` · ${CHANNEL_LABELS[channel] || channel}` : ""}` : `They replied${channel ? ` · ${CHANNEL_LABELS[channel] || channel}` : ""}`,
+			label: dir === "out" ? `${/^Answered\b/.test(f.note || "") ? "You answered" : "Follow-up"}${channel ? ` · ${CHANNEL_LABELS[channel] || channel}` : ""}` : `They replied${channel ? ` · ${CHANNEL_LABELS[channel] || channel}` : ""}`,
 			detail: f.note,
 			channel,
 			removable: true

@@ -53,6 +53,9 @@ import { CSV_BOM, currencySymbol, dateLabel, daysAgoLabel, download, dueLabel, i
 import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EmailEvent, type EntityStatus, type Priority } from "../types";
 import { BrandJourney, RoadStrip, roadMatches, useBrandJourneys } from "../components/BrandRoad";
 import { brandRank, BRAND_STAGE, daysBetween } from "../lib/brandStages";
+
+/** A paste / Gemini answer left in the people finder (sessionStorage, useSessionState) reopens "Find more people" after a reload. */
+const pasteDraftOpen = (id: string) => { try { return sessionStorage.getItem(`if.session.people-paste-open.${id}`) === "true" && !!JSON.parse(sessionStorage.getItem(`if.session.people-paste.${id}`) || '""'); } catch { return false; } };
 import { notAReply } from "../lib/replyReader";
 
 // Who you emailed at each brand and whether anyone there answered — one pass over the mail, shared by every row.
@@ -431,7 +434,7 @@ function BrandProfile({ brand }: { brand: Brand }) {
       <BrandBriefCard brand={brand} onEdit={openEdit} />
       <section className="detail-section reach-section" id="people"><div className="detail-section-head"><div><span>People</span><h2>Who you're talking to</h2></div><Button size="sm" onClick={() => addPerson()}><Plus size={14} /> Add person</Button></div>
         <BrandPeople brand={brand} contacts={contacts} onAdd={addPerson} onEdit={editContact} />
-        <details className="reach-more" open={!contacts.length}><summary><span>Find more people at {brand.name}</span><small>LinkedIn page, company facts, people finder</small></summary><BrandReach brand={brand} contacts={contacts} /></details>
+        <details className="reach-more" open={!contacts.length || pasteDraftOpen(brand.id)}><summary><span>Find more people at {brand.name}</span><small>LinkedIn page, company facts, people finder, Gemini</small></summary><BrandReach brand={brand} contacts={contacts} /></details>
       </section>
       <BrandMatchPanel brand={brand} />
       <section className="detail-section"><div className="detail-section-head"><div><span>Outreach</span><h2>Email draft</h2></div><span className="section-hint">Autosaves as you type · <kbd>Ctrl S</kbd></span></div><EmailDraftPanel recordId={brand.id} recipient={brand.contact_email} secondary={{ email: brand.secondary_email || "", label: brand.secondary_email_label || "" }} recipientName={brand.name} subject={brand.draft_subject || ""} body={brand.draft_body || ""} vars={vars} onSave={(subject, body, explicit) => data.updateBrand(brand.id, { draft_subject: subject, draft_body: body }, explicit ? { activity: `Email draft saved for ${brand.name}` } : { quiet: true })} onSent={markSent} sentLabel={brand.pipeline_status === "new" ? "Mark as sent → Contacted" : brand.pipeline_status === "inbound" ? "Mark as sent → Replied" : "Mark as sent → log it"} /></section>
