@@ -1,5 +1,6 @@
 import { AlertTriangle, CalendarDays, CirclePause, Target, Check, LoaderCircle, Mail, MailPlus, Plus, Radar, RefreshCcw, RotateCcw, Send, ShieldCheck, Sparkles, Trophy, Unplug } from "lucide-react";
 import { GoalRampSettings } from "./GoalRamp";
+import { MailAppSetting } from "./MailApp";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -98,6 +99,7 @@ export function GmailSettings() {
   const top = stats.length > 1 && stats[0].sent > 0 ? stats[0].mailbox : "";
 
   return <section id="gmail" className="settings-section"><div className="settings-heading"><span><Mail /></span><div><h2>Gmail</h2><p>Emails to and from your influencers and brands update the CRM by themselves — from every mailbox you connect.</p></div></div><div className="settings-body">
+    <MailAppSetting />
     {!gmail.loaded ? <p className="muted-copy"><LoaderCircle size={14} className="spin" /> Checking…</p>
       : gmail.connected ? <div className="mbx-wrap">
         <div className="mbx-head"><span>{gmail.mailboxes.length} mailbox{gmail.mailboxes.length === 1 ? "" : "es"} connected</span><div className="mbx-head-actions"><Tabs active={range} onChange={(v) => setRange(v as "30" | "all")} tabs={[{ value: "30", label: "30 days" }, { value: "all", label: "All time" }]} /><Button size="sm" variant="secondary" onClick={() => void sync()} loading={busy === "sync" || gmail.syncing}><RefreshCcw size={14} /> Sync now</Button></div></div>

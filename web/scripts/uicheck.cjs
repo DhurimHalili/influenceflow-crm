@@ -168,7 +168,9 @@ const tables = { inbound_leads: inbound, creator_brands: creatorBrands, creator_
   const targets = JSON.parse(process.argv[3]);
   const widths = (process.env.WIDTHS || '390,820,1440').split(',').map(Number);
   for (const w of widths) {
-    const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
+    // UA=ios / UA=android: a phone's browser (the mail-app chooser and phone-only paths); default = a computer.
+    const UAS = { ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36' };
+    const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1, ...(UAS[process.env.UA] ? { userAgent: UAS[process.env.UA] } : {}) });
     await ctx.addInitScript(([tok, u]) => { localStorage.setItem('sb-fake-auth-token', JSON.stringify({ access_token: tok, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user: u })); }, [jwt, user]);
     // The night-fill warning depends on the time of day — it would cover every screenshot taken in the evening.
     await ctx.addInitScript(([u, day]) => { localStorage.setItem(`if.fillwarn.${u}.${day}`, 'off'); }, [U, new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Belgrade' }).format(new Date())]);
@@ -222,6 +224,8 @@ const tables = { inbound_leads: inbound, creator_brands: creatorBrands, creator_
       if (t.fill) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), t.fill.sel); await page.fill(t.fill.sel, t.fill.text).catch((e) => errors.push('fill ' + e.message.slice(0, 80))); await page.waitForTimeout(300); }
       // press: keys sent to the focused element after click/fill (e.g. ["ArrowDown","Enter"] to pick from a combobox).
       for (const k of [].concat(t.press || [])) { await page.keyboard.press(k); await page.waitForTimeout(200); }
+      // probe: a JS expression read after the clicks (waitMs first) — proves behaviour, not just layout.
+      if (t.probe) { if (t.waitMs) await page.waitForTimeout(t.waitMs); console.log('PROBE', w, t.name, JSON.stringify(await page.evaluate(t.probe).catch((e) => 'probe error ' + e.message.slice(0, 80)))); }
       if (t.scroll) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), t.scroll); await page.waitForTimeout(300); }
       const over = await page.evaluate(() => { const W = document.documentElement.clientWidth; const bad = []; for (const el of document.querySelectorAll('body *')) { const r = el.getBoundingClientRect(); if (r.width && r.right > W + 1 && getComputedStyle(el).position !== 'fixed') { bad.push((el.className && el.className.baseVal === undefined ? el.className : el.tagName).toString().slice(0, 60)); if (bad.length > 5) break; } } return { scrollW: document.documentElement.scrollWidth, W, bad }; });
       if (t.check) { const issues = await page.evaluate((sel) => {

@@ -1,4 +1,4 @@
-import { CalendarClock, Check, ChevronDown, CornerUpLeft, ExternalLink, Loader2, Mail, MailPlus, MessagesSquare, PenLine, PlaneTakeoff, X } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, CornerUpLeft, ExternalLink, Loader2, Mail, MailPlus, MessagesSquare, PenLine, PlaneTakeoff, Smartphone, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -13,6 +13,8 @@ import type { EmailEvent } from "../types";
 import { timeIn, placeOf } from "../lib/zones";
 import { dateFmt } from "../lib/days";
 import { FollowupSheet } from "./FollowupSheet";
+import { useMailApp } from "./MailApp";
+import { composeHref, openHref, replyMode, reSubject, type MailApp } from "../lib/mailApp";
 
 // The email button on a profile does what the conversation needs:
 //   nothing sent yet           → Write email (Gmail's composer, in your usual mailbox)
@@ -51,6 +53,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
   const cancelledToday = type === "creator" && !autoWaiting && auto.pool.queued.includes(recordId) && dueState?.kind === "due" && !auto.today.some((i) => i.creator_id === recordId && i.status === "sent");
   const autoReady = type === "creator" ? auto.pool.ready.find((r) => r.id === recordId) || auto.pool.held.find((h) => h.id === recordId && h.why === "no-template") || (cancelledToday && dueState?.kind === "due" ? { round: dueState.sent ?? dueState.round } : undefined) : undefined;
   const autoByHand = type === "creator" ? auto.pool.byHand.find((h) => h.id === recordId) : undefined;
+  const mail = useMailApp();
   const plan = useMemo(() => emailPlan({ events: lane ? lane.events : (events || []).filter((e) => e.entity_id === recordId), state, mailboxes: boxes.map((m) => m.email) }), [events, recordId, state, boxes, lane]);
 
   useEffect(() => {
@@ -63,17 +66,46 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
   }, [open]);
 
-  if (!gmail.connected) return <a className="write-plain" href={`mailto:${to}`}>Send email <ExternalLink size={13} /></a>;
+  if (!gmail.connected) return <a className="write-plain" href={`mailto:${to}`} onClick={(e) => { e.preventDefault(); mail.compose({ to }); }}>Send email <ExternalLink size={13} /></a>;
 
   const thread = plan.thread;
   const box = plan.mailbox;
   const many = boxes.length > 1;
 
-  // Reply: the tab opens at once (a popup opened after the server answers would be blocked),
-  // then lands on the conversation with your reply draft open at the bottom.
-  const reply = async () => {
+  // Reply in the app this device uses (lib/mailApp.ts `replyMode`): Gmail in a tab lands on the draft; a phone's Gmail
+  // (and Apple Mail / Outlook / Spark on iPhone) gets the draft made inside the conversation, then the app opens; an
+  // app the CRM can only hand a new email to gets a "Re:" email to them.
+  const reply = () => {
     if (!thread || busy) return;
     setOpen(false);
+    mail.withApp((app) => {
+      const mode = replyMode(app, mail.platform);
+      if (mode === "web") void replyWeb();
+      else if (mode === "compose") mail.launch(composeHref(app, mail.platform, { to, subject: reSubject(thread.subject || "") }), app);
+      else void replyInApp(app);
+    }, "Reply with…");
+  };
+  const replyInApp = async (app: MailApp) => {
+    if (!thread) return;
+    const name = mail.nameOf(app);
+    setBusy(true);
+    const res = await gmail.replyDraft(thread.id);
+    setBusy(false);
+    const mb = res.mailbox || thread.mailbox || box;
+    if (!res.ok) {
+      // No draft (not allowed / gone): offer the same reply as a new email in the app — one tap, so it's never blocked.
+      toast(`${res.message} Write it as a new email in ${name} instead?`, "error", { label: `Write in ${name}`, run: () => mail.launch(composeHref(app, mail.platform, { to, subject: reSubject(thread.subject || "") }), app) });
+      return;
+    }
+    const href = openHref(app, mail.platform, mb, thread.id);
+    const where = app === "gmail" ? `at the top of “${thread.subject || "the conversation"}”` : `in Drafts${many ? ` of ${mb}` : ""}`;
+    toast(`${res.reused ? "Your unsent reply" : res.template ? "Reply with your template" : "Reply"} is waiting ${where} in ${name} — open it and press Send`, "success", href ? { label: `Open ${name}`, run: () => mail.launch(href, app) } : undefined);
+    if (href) mail.launch(href, app, true);
+  };
+  // Gmail in a tab: the tab opens at once (a popup opened after the server answers would be blocked),
+  // then lands on the conversation with your reply draft open at the bottom.
+  const replyWeb = async () => {
+    if (!thread || busy) return;
     const tab = window.open("", "_blank");
     try { if (tab) { tab.document.title = "Opening Gmail…"; tab.document.body.style.cssText = "font:15px system-ui,sans-serif;color:#555;display:grid;place-items:center;height:90vh;margin:0"; tab.document.body.textContent = "Making your reply in Gmail…"; } } catch { /* the blank tab is enough */ }
     setBusy(true);
@@ -88,7 +120,8 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
 
   const Icon = busy ? Loader2 : plan.mode === "reply" ? CornerUpLeft : plan.mode === "fresh" ? MailPlus : Mail;
   const label = busy ? "Opening reply…" : plan.mode === "reply" ? "Reply" : plan.mode === "fresh" ? "Write new email" : "Write email";
-  const hint = plan.mode === "reply" ? `Opens “${thread?.subject || "the conversation"}” in ${box} with a reply to the newest message ${usesTpl ? "that starts with your reply template" : "ready to type"}` : plan.mode === "fresh" ? `A new email from ${box} — starts a fresh thread` : `Opens Gmail's composer as ${box}. Sync picks up what you send.`;
+  const inApp = mail.choice === "ask" ? "the app you pick" : mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
+  const hint = plan.mode === "reply" ? `Opens “${thread?.subject || "the conversation"}” in ${inApp} (${box}) with a reply to the newest message ${usesTpl ? "that starts with your reply template" : "ready to type"}` : plan.mode === "fresh" ? `A new email in ${inApp} from ${box} — starts a fresh thread` : `Opens a new email in ${inApp}${mail.choice === "web" ? ` as ${box}` : ""}. Sync picks up what you send.`;
   const strong = plan.status.tone === "theirs" || plan.status.tone === "due" || plan.status.tone === "fresh";
   // The reply template switch for this kind of record (influencers: on/off · brands: the "brands too" tick).
   const flipTemplate = () => {
@@ -103,11 +136,11 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
   return <div className={`write-email mode-${plan.mode}${strong ? " is-strong" : ""}${compact ? " is-compact" : ""}`} ref={ref}>
     <div className="write-line"><div className="write-row">
       {plan.mode === "reply"
-        ? <button type="button" className="write-go" onClick={() => void reply()} disabled={busy} title={hint} aria-busy={busy}>{main}</button>
-        : <a className="write-go" href={gmailComposeUrl(to, box)} target="_blank" rel="noopener noreferrer" title={hint}>{main}</a>}
+        ? <button type="button" className="write-go" onClick={reply} disabled={busy} title={hint} aria-busy={busy}>{main}</button>
+        : <a className="write-go" href={gmailComposeUrl(to, box)} target="_blank" rel="noopener noreferrer" title={hint} onClick={(e) => { e.preventDefault(); mail.compose({ to, mailbox: box }); }}>{main}</a>}
       <button type="button" className="write-more" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} aria-label="More ways to email"><ChevronDown size={14} /></button>
       {open && <div className="write-menu" role="menu">
-        {plan.mode === "fresh" && thread && <button type="button" role="menuitem" onClick={() => void reply()}><CornerUpLeft size={14} aria-hidden="true" /><span>Reply in the old thread<small>“{thread.subject || "No subject"}”</small></span></button>}
+        {plan.mode === "fresh" && thread && <button type="button" role="menuitem" onClick={reply}><CornerUpLeft size={14} aria-hidden="true" /><span>Reply in the old thread<small>“{thread.subject || "No subject"}”</small></span></button>}
         {thread && !plan.offline && <a role="menuitem" href={gmailThreadUrl(thread.mailbox || box, thread.id)} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}><MessagesSquare size={14} aria-hidden="true" /><span>Open the conversation<small>“{thread.subject || "No subject"}” · read it first</small></span></a>}
         {thread && !plan.offline && <>
           <span className="write-menu-head">Reply template</span>
@@ -117,7 +150,8 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
           <button type="button" role="menuitem" onClick={() => { setOpen(false); navigate("/app/settings#reply"); }}><PenLine size={14} aria-hidden="true" /><span>{tpl.text.trim() ? "Edit the template" : "Write a reply template"}<small>{!tpl.text.trim() ? "Replies start with your words — off until you turn it on" : type === "brand" && !tpl.on ? "It's off — turn it on in Settings first" : "Settings → Reply template"}</small></span></button>
         </>}
         <span className="write-menu-head">{thread ? "New email from" : "Write from"}</span>
-        {boxes.map((m) => <a role="menuitem" key={m.id} href={gmailComposeUrl(to, m.email)} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}><MailPlus size={14} aria-hidden="true" /><span>{m.email}{m.email === box && <small>{thread ? "where the conversation is" : "last used"}</small>}</span></a>)}
+        {boxes.map((m) => <a role="menuitem" key={m.id} href={gmailComposeUrl(to, m.email)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); setOpen(false); mail.compose({ to, mailbox: m.email }); }}><MailPlus size={14} aria-hidden="true" /><span>{m.email}{m.email === box && <small>{thread ? "where the conversation is" : "last used"}</small>}</span></a>)}
+        <button type="button" role="menuitem" className="write-app" onClick={() => { setOpen(false); mail.pick(); }}><Smartphone size={14} aria-hidden="true" /><span>{mail.choice === "ask" ? "Ask which app every time" : `Opens in ${mail.nameOf(mail.choice)}`}<small>{mail.choice !== "web" && mail.choice !== "ask" && many ? "Pick the account in the app · " : ""}Change the app for this device</small></span></button>
         {autoByHand && <p className="write-menu-note"><PlaneTakeoff size={13} aria-hidden="true" />{autoByHand.why === "marked" ? "Autopilot skips them — you marked them Replied (no reply is on file). This follow-up is yours, or set them back to Contacted on the profile." : autoByHand.why === "conversation" ? "Autopilot skips them — the deal moved past outreach, so this follow-up is yours to write." : "Autopilot skips them — they answered before, so this follow-up is yours to write."}</p>}
       </div>}
     </div>

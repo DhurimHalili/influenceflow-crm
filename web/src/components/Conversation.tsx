@@ -10,6 +10,7 @@ import { businessDaysBetween, CHANNEL_LABELS, flagFor, NICE_DONE, lastLabel, lat
 import { dateLabel, daysAgoLabel, dayKey, stampLabel } from "../lib/utils";
 import type { Brand, Creator } from "../types";
 import { Button, Modal } from "./ui";
+import { useMailApp } from "./MailApp";
 
 const CHANNELS = ["email", "dm", "tiktok", "whatsapp", "call", "linkedin", "other"];
 const CHANNEL_STORE = "if.touch-channel";
@@ -64,6 +65,7 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   const data = useData();
   const gmail = useGmail();
   const { toast } = useToast();
+  const mail = useMailApp();
   const chaseAll = useChase();
   const chase = chaseAll.byId.get(record.id);
   const threadRule = threadWindow(type === "brand" ? brandRulesOf(data.profile.preferences) : chaseAll.rules);
@@ -220,11 +222,15 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
     setAskThread(true);
   }, [askKey]);
   const nextStep = state && (state.kind === "waiting" || state.kind === "due") ? state.next : undefined;
+  const lastBox = () => [...touches].reverse().find((t) => t.mailbox)?.mailbox || "";
   const composeUrl = () => {
-    const box = [...touches].reverse().find((t) => t.mailbox)?.mailbox || "";
+    const box = lastBox();
     const to = record.contact_email || "";
     return `https://mail.google.com/mail/?${box ? `authuser=${encodeURIComponent(box)}&` : ""}view=cm&fs=1&to=${encodeURIComponent(to)}`;
   };
+  // In the app this device uses (Gmail in a tab on a computer, the Gmail / Mail app on a phone).
+  const writeNew = (e: { preventDefault: () => void }) => { e.preventDefault(); mail.compose({ to: record.contact_email || "", mailbox: lastBox() }); };
+  const appName = mail.choice === "ask" || mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
   const snooze = (until: string | null, message: string) => {
     update({ followup_snooze_until: until });
     setMenu("");
@@ -267,7 +273,7 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
     </div>
 
     {nextStep === "new-thread" && <div className="chase-cta">
-      {state?.kind === "due" && <a className={`btn ${parkedHere ? "btn-secondary" : "btn-primary"} btn-sm`} href={composeUrl()} target="_blank" rel="noopener noreferrer"><MailPlus size={14} /> {parkedHere ? `Write it now, schedule for ${today.resume}` : "Start a new thread in Gmail"} <ExternalLink size={12} /></a>}
+      {state?.kind === "due" && <a className={`btn ${parkedHere ? "btn-secondary" : "btn-primary"} btn-sm`} href={composeUrl()} target="_blank" rel="noopener noreferrer" onClick={writeNew}><MailPlus size={14} /> {parkedHere ? `Write it now, schedule for ${today.resume}` : `Start a new thread in ${appName}`} <ExternalLink size={12} /></a>}
       <span className="gap-pick" role="group" aria-label={`When to start the new thread with ${record.name}`}>New thread from{([[null, `Your rule · ${waitWords(threadRule.start, threadRule.unit)}`], [7, "1 wk"], [14, "2 wk"], [21, "3 wk"], [30, "1 mo"]] as const).map(([d, label]) => <button type="button" key={label} className={(record.new_thread_gap ?? null) === d ? "on" : ""} aria-pressed={(record.new_thread_gap ?? null) === d} onClick={() => { update({ new_thread_gap: d }); toast(d === null ? `${record.name} follows your new-thread rule again` : `New thread for ${record.name}: from ${waitWords(d, "calendar")} after the last follow-up`); }}>{label}</button>)}</span>
     </div>}
 
@@ -285,7 +291,7 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
       {cancel && <a className={`btn ${canCancel ? "btn-ghost" : "btn-primary"} btn-sm`} href={scheduledUrl(cancel.mailbox)} target="_blank" rel="noopener noreferrer">{!canCancel && <CalendarX size={14} />} Open Gmail's Scheduled folder <ExternalLink size={12} /></a>}
       {cancel && !canCancel && <Link className="chase-cta-note" to="/app/settings#gmail">Reconnect this mailbox to cancel from here</Link>}
       {state?.kind === "reach-back" && <>
-        <a className={`btn ${parkedHere ? "btn-secondary" : "btn-primary"} btn-sm`} href={composeUrl()} target="_blank" rel="noopener noreferrer"><MailPlus size={14} /> Start a new thread in Gmail <ExternalLink size={12} /></a>
+        <a className={`btn ${parkedHere ? "btn-secondary" : "btn-primary"} btn-sm`} href={composeUrl()} target="_blank" rel="noopener noreferrer" onClick={writeNew}><MailPlus size={14} /> Start a new thread in {appName} <ExternalLink size={12} /></a>
         <Button size="sm" variant="secondary" onClick={reachAgain}><RotateCcw size={14} /> Reached out another way</Button>
         <Button size="sm" variant="ghost" onClick={() => snooze(plusDays(30), "Reach-back reminder moved a month on")}><Clock3 size={14} /> Remind me next month</Button>
       </>}
