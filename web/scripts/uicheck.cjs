@@ -39,6 +39,7 @@ const contacts = [
   contact('p1', 'b1', 'Anna', 'Berg', 'Head of Influencer Marketing', 'anna@northstarlabs.com'),
   contact('p2', 'b1', 'Ben', 'Okafor', 'CEO & Co-founder', 'ben@northstarlabs.com'),
   contact('p3', 'b1', 'Carla', 'Mendes-Vasconcelos', 'Partnerships Manager', '', { pipeline_status: 'new', date_contacted: null }),
+  contact('p-own', 'b3', 'Dhurim', 'Halili', 'Partnerships manager', 'dhurim@agency.com', { pipeline_status: 'new', date_contacted: null }), // your own address: left out, never Top
   contact('p4', 'b3', 'Dev', 'Patel', 'Brand partnerships lead', 'dev@lumenaudio.co.uk'),
 ];
 let n = 0;
