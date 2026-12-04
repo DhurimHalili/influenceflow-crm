@@ -32,7 +32,7 @@ const first = (s: string) => String(s || "").trim().split(/\s+/)[0] || s;
 
 /** The plan to store for one person (validated again by setPlans → readPlan). */
 export const storedOf = (a: Arranged, c: BrandContact, over: Partial<StoredPlan> = {}): StoredPlan => ({
-  role: a.role, by: a.by === "you" ? "you" : "auto", why: a.by === "rules" ? a.rule.why : a.why === "Set by you" ? "" : a.why, team: a.team, order: a.order >= 1000 ? null : a.order, at: a.by === "rules" ? "" : c.plan?.at || "", title: c.title, ai: a.ai, locked: !!c.plan?.locked, ...over,
+  role: a.role, by: a.by === "you" ? "you" : "auto", why: a.by === "rules" ? a.rule.why : a.why === "Set by you" ? "" : a.why, team: a.team, order: a.order >= 1000 ? null : a.order, at: a.by === "rules" ? "" : c.plan?.at || "", title: c.title, ai: a.ai, locked: !!c.plan?.locked, ...(c.plan?.got ? { got: c.plan.got } : {}), ...over,
 });
 
 /** The role chip on a card: tap to make them Top or Backup, or let the CRM place them from their title again. */
@@ -55,7 +55,7 @@ export function RoleChip({ a, name, onSet }: { a: Arranged; name: string; onSet:
       {picks.map((r) => { const I = ROLE_ICON[r]; return <button key={r} type="button" role="menuitemradio" aria-checked={a.role === r} className={`rp-opt role-${r}`} onClick={() => { setOpen(false); if (r !== a.role || a.by !== "you") onSet(r); }}>
         <I size={14} aria-hidden="true" /><span><b>{ROLE_LABEL[r]}</b><small>{ROLE_HINT[r]}</small></span>{a.role === r && <Check size={14} aria-hidden="true" />}
       </button>; })}
-      {a.by === "you" && <button type="button" role="menuitem" className="rp-opt reset" onClick={() => { setOpen(false); onSet(null); }}><Wand2 size={14} aria-hidden="true" /><span><b>Let the CRM decide</b><small>From their title: {ROLE_LABEL[a.rule.role]}</small></span></button>}
+      {a.by === "you" && <button type="button" role="menuitem" className="rp-opt reset" onClick={() => { setOpen(false); onSet(null); }}><Wand2 size={14} aria-hidden="true" /><span>{a.got ? <><b>Back to the AI's place</b><small>The AI prompt put them in {ROLE_LABEL[a.got.role]}</small></> : <><b>Let the CRM decide</b><small>From their title: {ROLE_LABEL[a.rule.role]}</small></>}</span></button>}
     </div>}
   </div>;
 }

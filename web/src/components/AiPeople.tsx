@@ -1,14 +1,14 @@
-import { AlertTriangle, ArrowRight, Check, ClipboardPaste, Copy, ExternalLink, Linkedin, Loader2, Mail, Sparkles, UserCheck, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ArrowRight, Check, ClipboardPaste, Copy, ExternalLink, Hand, Linkedin, Loader2, Mail, Plus, RefreshCw, Sparkles, Trash2, UserCheck, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useMatch } from "../contexts/MatchContext";
 import { useToast } from "../contexts/ToastContext";
 import { useEmailFinder } from "../hooks/useEmailFinder";
 import { useSessionState } from "../hooks/useSessionState";
-import { aiPrompt, GEMINI_URL, linkedinFor, matchSaved, readAiPeople, sameBrand, type AiPerson, type AiRead } from "../lib/aiPeople";
+import { aiPrompt, GEMINI_URL, linkedinFor, readAiPeople, sameBrand, type AiPerson, type AiRead } from "../lib/aiPeople";
+import { isAiPerson, planSync, type SyncRow } from "../lib/aiSync";
 import { copyText } from "../lib/clipboard";
-import type { StoredPlan } from "../lib/reachPlan";
 import type { Brand, BrandContact } from "../types";
 import { useCompanies } from "./CompanyLens";
 import { Avatar } from "./ui";
@@ -18,24 +18,27 @@ import { Avatar } from "./ui";
 // person's work email (Apollo, then Hunter — brand-match `people_email`). Nothing is looked up until you add them.
 
 // ---- the AI card ------------------------------------------------------------------------------------------------
+// Each pasted answer is the brand's whole list (lib/aiSync.ts): the AI's people it keeps are updated in place (emails
+// and your own edits stay), the ones it leaves out are removed, new ones come in. People you added by hand are never
+// touched. The review shows all of it before anything changes; one Undo puts it all back.
 const GROUP: Record<AiPerson["group"], { label: string; tone: string }> = { top: { label: "Top", tone: "top" }, backup: { label: "Backup", tone: "backup" }, undecided: { label: "Undecided", tone: "undecided" } };
-const ROLE_OF = { top: "lead", backup: "backup", undecided: "skip" } as const;
 const FROM: Record<string, string> = { apollo: "Apollo", linkedin: "LinkedIn", both: "Apollo + LinkedIn", web: "Web" };
 const AUTO_FIND = 12;
+const KEPT: Record<string, string> = { title: "title", country: "country", region: "region", LinkedIn: "LinkedIn", name: "name", "your place": "place" };
+const low = (s: string | undefined | null) => String(s || "").trim().toLowerCase();
 
-type Row = { p: AiPerson; key: string; saved?: BrandContact; fills: string[] };
-
-/** What adding this answer would fill on someone already saved (only empty fields — nothing is overwritten). */
-function fillsOf(p: AiPerson, c: BrandContact): string[] {
-  const out: string[] = [];
-  if (p.email && !c.email.trim()) out.push("email");
-  if (p.linkedin && !c.linkedin_url.trim()) out.push("LinkedIn");
-  if (p.title && !c.title.trim()) out.push("title");
-  if (p.country && !(c.country || "").trim()) out.push("country");
-  if (p.covers && !(c.scope || "").trim()) out.push("region");
-  if (!p.masked && /^\p{Lu}[.\-*…]*$/u.test(c.last_name.trim()) && p.last) out.push("full name");
-  return out;
+type Row = SyncRow & { key: string };
+/** A visible change (the rest — the AI's order inside a group, its note — is saved quietly with them). */
+const loud = (r: SyncRow) => r.kind === "new" || (r.kind === "update" && r.changes.length > 0);
+/** "Add 2 · update 1 · remove 3" — what the button does, in the order you'd read it. */
+function applyLabel(n: number, u: number, r: number, quiet: number): string {
+  const parts = [n ? `add ${n}` : "", u ? `update ${u}` : "", r ? `remove ${r}` : ""].filter(Boolean);
+  if (parts.length === 1 && n) return `Add ${n} ${n === 1 ? "person" : "people"}`;
+  if (parts.length === 1 && r) return `Remove ${r} ${r === 1 ? "person" : "people"}`;
+  const t = parts.join(" · ");
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : quiet ? "Save the new order" : "Nothing to change";
 }
+const listWords = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: BrandContact[] }) {
   const data = useData();
@@ -46,58 +49,79 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
   const companies = useCompanies(useMemo(() => [brand], [brand]));
   const view = companies.get(brand.id);
   const employees = view?.employees?.v ?? view?.estimate?.v ?? null;
-  const prompt = useMemo(() => aiPrompt({ company: brand.name, domain: brand.domain, employees, industry: brand.brand_type, saved: contacts.map((c) => ({ name: `${c.first_name} ${c.last_name}`.trim(), title: c.title })) }), [brand.name, brand.domain, brand.brand_type, employees, contacts]);
+  const prompt = useMemo(() => aiPrompt({ company: brand.name, domain: brand.domain, employees, industry: brand.brand_type, saved: contacts.map((c) => ({ name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, email: !!c.email.trim(), mine: !isAiPerson(c) })) }), [brand.name, brand.domain, brand.brand_type, employees, contacts]);
   const [copied, setCopied] = useState(false);
   const [opened, setOpened] = useState(false);
-  // The pasted answer survives a reload until it's added or cleared.
+  // The pasted answer survives a reload until it's applied or cleared.
   const [text, setText] = useSessionState(`ai-answer.${brand.id}`, "");
   const read: AiRead | null = useMemo(() => (text.trim() ? readAiPeople(text, brand) : null), [text, brand]);
-  const rows: Row[] = useMemo(() => (read?.people || []).map((p, i) => { const saved = matchSaved(p, contacts); return { p, key: `${i}:${p.name}`, saved, fills: saved ? fillsOf(p, saved) : [] }; }), [read, contacts]);
-  const [off, setOff] = useState<Set<string>>(new Set());
-  useEffect(() => { setOff(new Set()); }, [text]);
-  const picked = rows.filter((r) => !off.has(r.key) && (!r.saved || r.fills.length));
   const other = read && !sameBrand(read, brand) ? read : null;
   const otherBrand = other ? data.brands.find((b) => !b.archived_at && b.id !== brand.id && sameBrand(other, b)) : undefined;
+  // Addresses you've written with at this brand: those people are kept unless you tick them.
+  const wrote = useMemo(() => new Set((data.emailEvents || []).filter((e) => e.entity_type === "brand" && e.entity_id === brand.id).map((e) => low(e.counterpart))), [data.emailEvents, brand.id]);
+  const emailed = useCallback((c: BrandContact) => c.pipeline_status !== "new" || !!c.date_contacted || (!!c.email.trim() && wrote.has(low(c.email))), [wrote]);
+  const sync = useMemo(() => (read ? planSync(read, contacts, { brandName: brand.name, otherCompany: !!other, emailed }) : null), [read, contacts, brand.name, other, emailed]);
+  const rows: Row[] = useMemo(() => (sync?.rows || []).map((r, i) => ({ ...r, key: `${i}:${r.p.name}` })), [sync]);
+  // What you unticked in the answer, and which removals you flipped from their default.
+  const [off, setOff] = useState<Set<string>>(new Set());
+  const [flip, setFlip] = useState<Set<string>>(new Set());
+  const applying = useRef(false);
+  useEffect(() => { setOff(new Set()); setFlip(new Set()); applying.current = false; }, [text]);
+  const isOn = (r: Row) => loud(r) && !off.has(r.key);
+  const leaveOn = (id: string, ask: boolean) => (!ask) !== flip.has(id);
+  const leaving = sync?.leaving || [];
+  const nNew = rows.filter((r) => r.kind === "new" && isOn(r)).length;
+  const nUpd = rows.filter((r) => r.kind === "update" && r.changes.length && isOn(r)).length;
+  const nRem = leaving.filter((l) => leaveOn(l.c.id, l.ask)).length;
+  const quiet = rows.filter((r) => r.kind === "update" && !r.changes.length).length;
   const keysOk = !m.status || !!m.status.apollo?.configured || !!m.status.hunter?.configured;
   useEffect(() => { if (copied) { const t = window.setTimeout(() => setCopied(false), 2400); return () => window.clearTimeout(t); } }, [copied]);
 
   const copy = () => void copyText(prompt).then((ok) => { if (ok) setCopied(true); else toast("Couldn't copy — your browser blocked the clipboard", "error"); });
   const onPaste = (value: string) => setText(value.slice(0, 120_000));
+  const toggle = (set: typeof setOff, key: string) => set((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
 
-  const add = () => {
-    if (!picked.length) return;
-    const at = new Date().toISOString();
-    const order: Record<string, number> = { top: 0, backup: 0, undecided: 0 };
+  const apply = () => {
+    if (!sync || applying.current || (!nNew && !nUpd && !nRem && !quiet)) return;
+    applying.current = true;
     const made: BrandContact[] = [];
     const before: { id: string; was: Partial<BrandContact> }[] = [];
-    for (const { p, saved, fills } of picked) {
-      const plan: StoredPlan = { role: ROLE_OF[p.group], by: "auto", why: p.why, team: "", order: order[p.group]++, at, title: p.title, ai: true, locked: false, ...(p.group === "undecided" ? { between: p.between === "backup_or_drop" ? "drop" as const : "top" as const } : {}) };
-      const li = linkedinFor(p, brand.name);
-      if (saved) {
-        // Only what's empty is filled; a place you chose by hand stays yours.
-        const patch: Partial<BrandContact> = {};
-        if (fills.includes("email")) patch.email = p.email;
-        if (fills.includes("LinkedIn") && li.exact) patch.linkedin_url = li.href;
-        if (fills.includes("title")) patch.title = p.title;
-        if (fills.includes("country")) patch.country = p.country;
-        if (fills.includes("region")) patch.scope = p.covers.slice(0, 80);
-        if (fills.includes("full name")) patch.last_name = p.last;
-        if (saved.plan?.by !== "you") patch.plan = plan;
-        before.push({ id: saved.id, was: Object.fromEntries(Object.keys(patch).map((k) => [k, saved[k as keyof BrandContact] ?? null])) as Partial<BrandContact> });
-        data.updateContact(saved.id, patch);
-        continue;
+    const updated: BrandContact[] = [];
+    for (const r of rows) {
+      if (r.kind === "new") {
+        if (!isOn(r)) continue;
+        const { p } = r;
+        made.push(data.addContact({
+          brand_id: brand.id, first_name: p.first, last_name: p.last, title: p.title, email: p.email, linkedin_url: r.plan.got?.linkedin || "",
+          country: p.country, scope: p.covers.slice(0, 80), pipeline_status: "new", date_contacted: null,
+          notes: [p.city ? `Works in ${p.city}.` : "", p.emailSource ? `Email published at ${p.emailSource}` : ""].filter(Boolean).join("\n"), plan: r.plan,
+        }));
+      } else if (r.kind === "update") {
+        // Unticked: they stay exactly as they are.
+        if (r.changes.length && !isOn(r)) continue;
+        const patch = r.patch;
+        const c = r.c as BrandContact;
+        before.push({ id: c.id, was: Object.fromEntries(Object.keys(patch).map((k) => [k, c[k as keyof BrandContact] ?? (k === "plan" ? null : "")])) as Partial<BrandContact> });
+        data.updateContact(c.id, patch);
+        if (!c.email.trim() && !patch.email) updated.push(c);
       }
-      made.push(data.addContact({
-        brand_id: brand.id, first_name: p.first, last_name: p.last, title: p.title, email: p.email, linkedin_url: li.exact ? li.href : "",
-        country: p.country, scope: p.covers.slice(0, 80), pipeline_status: "new", date_contacted: null,
-        notes: [p.city ? `Works in ${p.city}.` : "", p.emailSource ? `Email published at ${p.emailSource}` : ""].filter(Boolean).join("\n"), plan,
-      }));
     }
+    // The AI's people this answer leaves out. An address that wrote with you stays off the "Not saved" list.
+    const gone = leaving.filter((l) => leaveOn(l.c.id, l.ask)).map((l) => l.c as BrandContact);
+    const wasHidden = brand.people_hidden || [];
+    const hideNow = gone.map((c) => low(c.email)).filter((e) => e && wrote.has(e));
+    for (const c of gone) data.deleteContact(c.id);
+    if (hideNow.length) data.updateBrand(brand.id, { people_hidden: [...wasHidden.filter((h) => !hideNow.includes(h.email)), ...hideNow.map((email) => ({ email, at: new Date().toISOString() }))].slice(-200) }, { quiet: true });
     setText("");
-    const n = made.length, u = before.length;
-    toast(`${n ? `${n} ${n === 1 ? "person" : "people"} added` : ""}${n && u ? " · " : ""}${u ? `${u} updated` : ""}`, "success", { label: "Undo", run: () => { made.forEach((c) => data.deleteContact(c.id)); before.forEach((b) => data.updateContact(b.id, b.was)); } });
+    const parts = [nNew ? `${nNew} added` : "", nUpd ? `${nUpd} updated` : "", gone.length ? `${gone.length} removed` : ""].filter(Boolean);
+    toast(parts.length ? `${brand.name}: ${parts.join(" · ")}` : `${brand.name}: new order saved`, "success", { label: "Undo", run: () => {
+      made.forEach((c) => data.deleteContact(c.id));
+      before.forEach((b) => data.updateContact(b.id, b.was));
+      gone.forEach((c) => data.restoreContact(c));
+      if (hideNow.length) data.updateBrand(brand.id, { people_hidden: wasHidden }, { quiet: true });
+    } });
     // Their work emails next (Apollo, then Hunter) — the first few on their own, the rest from each card.
-    const need = [...made.filter((c) => !c.email), ...picked.filter((r) => r.saved && !r.saved.email.trim() && !r.p.email).map((r) => r.saved!)].slice(0, AUTO_FIND).map((c) => c.id);
+    const need = [...made.filter((c) => !c.email), ...updated].slice(0, AUTO_FIND).map((c) => c.id);
     if (need.length && keysOk) void emails.find(need, { quiet: true });
     requestAnimationFrame(() => document.getElementById("people-list")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }));
   };
@@ -134,37 +158,68 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
     </div>}
 
     {read && <div className="aix-review">
-      {other && <div className="aix-warn" role="alert"><AlertTriangle size={16} aria-hidden="true" /><span><b>This answer is for {other.company || other.domain}, not {brand.name}</b>{otherBrand ? <small>Add them where they belong, or here if it's the same company.</small> : <small>Check it's the right brand before you add them.</small>}</span>{otherBrand && <button type="button" className="bpl-btn" onClick={() => moveTo(otherBrand)}>Go to {otherBrand.name} <ArrowRight size={13} aria-hidden="true" /></button>}</div>}
+      {other && <div className="aix-warn" role="alert"><AlertTriangle size={16} aria-hidden="true" /><span><b>This answer is for {other.company || other.domain}, not {brand.name}</b>{otherBrand ? <small>Add them where they belong, or here if it's the same company. Nobody here is removed.</small> : <small>Check it's the right brand before you add them. Nobody here is removed.</small>}</span>{otherBrand && <button type="button" className="bpl-btn" onClick={() => moveTo(otherBrand)}>Go to {otherBrand.name} <ArrowRight size={13} aria-hidden="true" /></button>}</div>}
       {read.noDecider && <div className="aix-warn soft" role="status"><AlertTriangle size={16} aria-hidden="true" /><span><b>No decision maker found at {read.company || brand.name}</b><small>Only support or assistant roles — they come in as Backup.</small></span></div>}
-      {read.cut && <div className="aix-warn soft" role="status"><AlertTriangle size={16} aria-hidden="true" /><span><b>The answer was cut off</b><small>{rows.length} read. Ask the AI to “continue”, then paste the whole answer again.</small></span></div>}
+      {read.cut && <div className="aix-warn soft" role="status"><AlertTriangle size={16} aria-hidden="true" /><span><b>The answer was cut off</b><small>{rows.length} read, nobody removed. Ask the AI to “continue”, then paste the whole answer again.</small></span></div>}
       {groups.map(({ g, list }) => <div key={g} className={`aix-group g-${g}`}>
         <h3><span className={`aix-dot g-${g}`} aria-hidden="true" />{GROUP[g].label}<em>{list.length}</em></h3>
         <ul>{list.map((r) => {
-          const on = !off.has(r.key) && (!r.saved || r.fills.length > 0);
+          const live = loud(r);
+          const on = isOn(r);
           const li = linkedinFor(r.p, brand.name);
-          const disabled = !!r.saved && !r.fills.length;
-          return <li key={r.key} className={`aix-row${on ? " on" : ""}${disabled ? " same" : ""}`}>
+          const kept = r.kind === "update" || r.kind === "same" ? r.kept.map((k) => KEPT[k] || k) : [];
+          // What the card will say afterwards: your own name / title where they stay yours, else the answer's.
+          const yours = r.kind === "mine" ? r.c : null;
+          const keepsName = !!yours || ((r.kind === "update" || r.kind === "same") && r.kept.includes("name"));
+          const keepsTitle = !!yours || ((r.kind === "update" || r.kind === "same") && r.kept.includes("title"));
+          const c = r.kind === "new" ? null : r.c;
+          const name = keepsName && c ? `${c.first_name} ${c.last_name}`.trim() || r.p.name : r.p.name;
+          const title = keepsTitle && c ? c.title : r.p.title;
+          return <li key={r.key} className={`aix-row${on ? " on" : ""}${live ? "" : " same"}${r.kind === "mine" ? " mine" : ""}`}>
             <label className="aix-pick">
-              <input type="checkbox" checked={on} disabled={disabled} onChange={() => setOff((s) => { const n = new Set(s); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; })} aria-label={`Add ${r.p.name}`} />
-              <Avatar name={r.p.name} size="sm" />
-              <span className="aix-who"><b title={r.p.name}>{r.p.name}</b><small title={r.p.title}>{r.p.title || "No title"}</small></span>
+              <input type="checkbox" checked={on || r.kind === "same" || (r.kind === "update" && !live)} disabled={!live} onChange={() => toggle(setOff, r.key)} aria-label={r.kind === "new" ? `Add ${r.p.name}` : r.kind === "update" && live ? `Update ${r.p.name}` : `${r.p.name}: no change`} />
+              <Avatar name={name} size="sm" />
+              <span className="aix-who"><b title={name}>{name}</b><small title={title}>{title || "No title"}</small></span>
             </label>
             <span className="aix-meta">
               {r.p.between && <em className="aix-tag between">{r.p.between === "top_or_backup" ? "Top or Backup?" : "Backup or delete?"}</em>}
-              {r.saved ? <em className="aix-tag saved"><UserCheck size={11} aria-hidden="true" />{r.fills.length ? `Saved · adds ${r.fills.join(", ")}` : "Already saved"}</em> : null}
-              {FROM[r.p.titleFrom] && <em className="aix-tag src" title="Where the title comes from">{FROM[r.p.titleFrom]}</em>}
-              {r.p.email && <em className="aix-tag mail" title={r.p.emailSource}><Mail size={11} aria-hidden="true" />{r.p.email}</em>}
+              {r.kind === "new" && <em className="aix-tag new"><Plus size={11} aria-hidden="true" />New</em>}
+              {r.kind === "update" && r.changes.length > 0 && <em className="aix-tag saved"><RefreshCw size={11} aria-hidden="true" />{`Saved · ${r.changes.join(" · ")}`}</em>}
+              {(r.kind === "same" || (r.kind === "update" && !r.changes.length)) && <em className="aix-tag saved"><UserCheck size={11} aria-hidden="true" />Saved · no change</em>}
+              {r.kind === "mine" && <em className="aix-tag mine" title="You added them by hand — an answer never changes or removes them"><Hand size={11} aria-hidden="true" />Added by you · not changed</em>}
+              {kept.length > 0 && <em className="aix-tag mine" title="You changed these yourself — the answer doesn't overwrite them"><Hand size={11} aria-hidden="true" />Keeps your {listWords(kept)}</em>}
+              {FROM[r.p.titleFrom] && r.kind !== "mine" && <em className="aix-tag src" title="Where the title comes from">{FROM[r.p.titleFrom]}</em>}
+              {r.kind !== "mine" && (r.kind === "new" ? r.p.email : r.c.email || r.p.email) ? <em className="aix-tag mail" title={r.kind === "new" ? r.p.emailSource : "Saved email — kept"}><Mail size={11} aria-hidden="true" />{r.kind === "new" ? r.p.email : r.c.email || r.p.email}</em> : null}
               <a className={`aix-li${li.exact ? "" : " search"}`} href={li.href} target="_blank" rel="noopener noreferrer" title={li.exact ? "Their LinkedIn profile" : "Search LinkedIn for them"} aria-label={`${r.p.name} on LinkedIn${li.exact ? "" : " (search)"}`}><Linkedin size={13} aria-hidden="true" /></a>
             </span>
-            {r.p.why && <p className="aix-why">{r.p.why}</p>}
+            {r.p.why && r.kind !== "mine" && <p className="aix-why">{r.p.why}</p>}
           </li>;
         })}</ul>
       </div>)}
+      {leaving.length > 0 && <div className="aix-group g-leave">
+        <h3><span className="aix-dot g-leave" aria-hidden="true" />Not in this answer<em>{leaving.length}</em></h3>
+        <ul>{leaving.map(({ c, emailed: wroteThem, older, ask }) => {
+          const on = leaveOn(c.id, ask);
+          const name = `${c.first_name} ${c.last_name}`.trim() || c.email || "Unnamed";
+          return <li key={c.id} className={`aix-row leave${on ? " on" : ""}`}>
+            <label className="aix-pick">
+              <input type="checkbox" checked={on} onChange={() => toggle(setFlip, c.id)} aria-label={`Remove ${name}`} />
+              <Avatar name={name} size="sm" />
+              <span className="aix-who"><b title={name}>{name}</b><small title={c.title}>{c.title || "No title"}</small></span>
+            </label>
+            <span className="aix-meta">
+              <em className={`aix-tag ${on ? "out" : "stay"}`}>{on ? <><Trash2 size={11} aria-hidden="true" />Removed</> : <><Hand size={11} aria-hidden="true" />Stays</>}</em>
+              {ask && <em className="aix-tag src">{wroteThem ? "You've emailed them — tick to remove" : older ? "Saved before the AI prompt — tick to remove" : ""}</em>}
+              {c.email && <em className="aix-tag mail"><Mail size={11} aria-hidden="true" />{c.email}</em>}
+            </span>
+          </li>;
+        })}</ul>
+      </div>}
       {read.dropped.length > 0 && <details className="aix-dropped"><summary>{read.dropped.length} not added</summary><ul>{read.dropped.map((d) => <li key={d}>{d}</li>)}</ul></details>}
       <div className="aix-foot">
         {!keysOk && <small className="aix-keys"><Mail size={12} aria-hidden="true" /> Add an Apollo or Hunter key to find their emails</small>}
         <button type="button" className="bpl-btn ghost" onClick={() => setText("")}><X size={14} aria-hidden="true" /> Clear</button>
-        <button type="button" className="bpl-btn primary" onClick={add} disabled={!picked.length}>{picked.length ? `Add ${picked.length} ${picked.length === 1 ? "person" : "people"}` : "Nothing new to add"}</button>
+        <button type="button" className={`bpl-btn primary${nRem && !nNew && !nUpd ? " danger" : ""}`} onClick={apply} disabled={!nNew && !nUpd && !nRem && !quiet}>{applyLabel(nNew, nUpd, nRem, quiet)}</button>
       </div>
     </div>}
 

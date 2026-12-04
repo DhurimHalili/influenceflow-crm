@@ -301,8 +301,11 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
     const c = live.find((x) => x.id === id);
     if (!c) return;
     const before = [{ id, plan: c.plan ?? null }];
-    data.setPlans(brand.id, [{ id, plan: null }]);
-    toast(`${nameOf.get(id) || c.first_name}: the CRM decides again`, "success", { label: "Undo", run: () => data.setPlans(brand.id, before) });
+    // Someone the AI prompt brought in goes back to the AI's place (and stays the AI's, so its next answer still
+    // updates them); anyone else is placed by the rules from their title again.
+    const got = c.plan?.got;
+    data.setPlans(brand.id, [{ id, plan: got ? { role: got.role, by: "auto", why: got.why, team: "", order: got.order, at: c.plan?.at || new Date().toISOString(), title: c.title, ai: true, locked: false, ...(got.between ? { between: got.between } : {}), got } : null }]);
+    toast(`${nameOf.get(id) || c.first_name}: ${got ? "back to the AI's place" : "the CRM decides again"}`, "success", { label: "Undo", run: () => data.setPlans(brand.id, before) });
   };
   const nudge = (id: string, delta: number) => {
     const me = planOf.get(id);

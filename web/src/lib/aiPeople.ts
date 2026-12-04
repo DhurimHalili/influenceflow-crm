@@ -23,7 +23,8 @@ export type AiPerson = {
 };
 export type AiRead = { company: string; domain: string; people: AiPerson[]; noDecider: boolean; dropped: string[]; cut: boolean };
 
-export type PromptIn = { company: string; domain: string; employees?: number | null; industry?: string; saved: { name: string; title: string }[] };
+/** saved: everyone at the brand now. `mine` = added by hand (the answer never changes them); `email` = has a work email. */
+export type PromptIn = { company: string; domain: string; employees?: number | null; industry?: string; saved: { name: string; title: string; email?: boolean; mine?: boolean }[] };
 
 /** Shorten at a word, never mid-word ("…at tw"), with an ellipsis only when something was cut. */
 export const trimWords = (s: string, n: number) => { const t = s.replace(/\s+/g, " ").trim(); if (t.length <= n) return t; const cut = t.slice(0, n - 1); const at = cut.lastIndexOf(" "); return `${(at > n * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.—–-]+$/, "")}…`; };
@@ -34,7 +35,10 @@ const sizeWords = (n?: number | null) => (!n || n <= 0 ? "unknown — look it up
 export function aiPrompt(p: PromptIn): string {
   const company = clean(p.company, 80) || "the company";
   const domain = clean(p.domain, 80);
-  const saved = p.saved.filter((s) => s.name.trim()).slice(0, 40).map((s) => `  - ${clean(s.name, 60)}${s.title ? ` — ${clean(s.title, 90)}` : ""}`);
+  const line = (s: PromptIn["saved"][number]) => `  - ${clean(s.name, 60)}${s.title ? ` — ${clean(s.title, 90)}` : ""}${s.mine ? "" : s.email ? " (has a work email)" : " (no work email found yet)"}`;
+  const named = p.saved.filter((s) => s.name.trim());
+  const yours = named.filter((s) => !s.mine).slice(0, 40).map(line);
+  const mine = named.filter((s) => s.mine).slice(0, 30).map(line);
   const example = JSON.stringify({
     kind: AI_KIND, v: 2, company, domain, no_decision_maker: false,
     people: [
@@ -54,7 +58,8 @@ export function aiPrompt(p: PromptIn): string {
     domain ? `- Website: ${domain}` : null,
     `- Size: ${sizeWords(p.employees)}`,
     p.industry ? `- Industry: ${clean(p.industry, 60)}` : null,
-    saved.length ? `- Already in my CRM — don't list them again unless their title changed:\n${saved.join("\n")}` : null,
+    yours.length ? `- From your last list, in my CRM now — list again everyone who still belongs (I keep their emails):\n${yours.join("\n")}` : null,
+    mine.length ? `- Added by me, not part of your list — don't list them:\n${mine.join("\n")}` : null,
     "",
     "## Research — verify everything, never guess",
     "1. Research the company first: what it sells, how big it is (LinkedIn employee count), its brands and divisions, where marketing sits, and whether it has an influencer or creator team.",
@@ -63,6 +68,9 @@ export function aiPrompt(p: PromptIn): string {
     "4. Hidden LinkedIn names (\"Mario L.\", \"Mario L-----\"): match them to a full name in Apollo or the other data — same first name, same initial — and compare both titles. Same person only when the titles agree; then use the full name. If you can't confirm who it is, leave them out. Skip \"LinkedIn Member\".",
     "5. Never invent a person, a name, a title, an email or a link. Leave a field \"\" when you don't know it.",
     "6. Be thorough, not quick: go through every person I give you and search beyond them for anyone missing, and check each title twice before you place it. Getting the right people matters more than speed.",
+    "",
+    "## Every answer is the whole list",
+    "Each answer replaces your last one for that company. List everyone who should be in it every time — the people from your earlier answer included, with the same names. Anyone you leave out is removed from my CRM. When I say some people have no email or don't fit, replace only them and send the whole new list again.",
     "",
     "## Who goes where",
     "- \"top\": the decision makers who own or directly control the influencer / creator / sponsorship budget and can sign a deal — never someone who would only forward me. Best fit first: Head / Director / VP / Lead of Influencer Marketing or Creator Partnerships, Influencer Marketing lead, Head of Partnerships (marketing side), Head of Social or Head of Digital Marketing, Head of Marketing, Marketing Director, Brand Director, then the CMO only when nobody closer exists. At a small company (under ~50 people) the founder / CEO or the head of marketing usually decides — include them. At a big company the CEO / founder never handles this — leave them out. Usually 1–3 people, never more than 5. Every top person must clearly be right for influencer marketing.",
@@ -219,20 +227,4 @@ export function linkedinFor(p: { first: string; last: string; linkedin?: string 
   const last = MASKED.test(p.last.trim()) ? "" : p.last.trim();
   const words = [p.first.trim(), last, company.trim()].filter(Boolean).join(" ");
   return { href: `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(words)}`, exact: false };
-}
-
-type Saved = { id: string; first_name: string; last_name: string; email: string; linkedin_url: string };
-/**
- * The person already saved at the brand that this answer's person is (or undefined): same email, same LinkedIn
- * profile, same full name — or a hidden last name ("Mario L.") on either side with the same first name and initial.
- */
-export function matchSaved<T extends Saved>(p: Pick<AiPerson, "first" | "last" | "email" | "linkedin">, saved: T[]): T | undefined {
-  const email = p.email.trim().toLowerCase();
-  const li = linkedinFor({ first: "", last: "", linkedin: p.linkedin }, "");
-  const full = fold(`${p.first} ${p.last}`);
-  const first = fold(p.first), initial = fold(p.last).charAt(0);
-  const hidden = (last: string) => MASKED.test(last.trim());
-  return saved.find((c) => (email && c.email.trim().toLowerCase() === email) || (li.exact && linkedinFor({ first: "", last: "", linkedin: c.linkedin_url }, "").href === li.href))
-    || saved.find((c) => !!full && fold(`${c.first_name} ${c.last_name}`) === full)
-    || saved.find((c) => (hidden(p.last) || hidden(c.last_name)) && !!first && fold(c.first_name) === first && !!initial && fold(c.last_name).charAt(0) === initial);
 }

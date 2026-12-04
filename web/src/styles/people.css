@@ -444,6 +444,16 @@ button.rp-tier-head:focus-visible { outline: 2px solid var(--accent); outline-of
 .aix-tag.saved { color: color-mix(in srgb, var(--success) 75%, var(--text)); border-color: color-mix(in srgb, var(--success) 35%, var(--line)); }
 .aix-tag.src { border-style: dashed; color: var(--muted); }
 .aix-tag.mail { color: var(--text); font-weight: 600; }
+.aix-tag.new { color: color-mix(in srgb, var(--accent) 75%, var(--text)); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--surface-solid)); }
+.aix-tag.mine, .aix-tag.stay { color: var(--text-soft); border-style: dashed; }
+.aix-tag.out { color: color-mix(in srgb, var(--danger) 80%, var(--text)); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); background: color-mix(in srgb, var(--danger) 7%, var(--surface-solid)); }
+.aix-row.mine { opacity: .8; }
+/* The AI's people the answer leaves out: red edge and a struck name when they'll go, plain when they stay. */
+.aix-dot.g-leave { background: var(--danger); }
+.g-leave .aix-row { --edge: var(--danger); }
+.g-leave .aix-pick input { accent-color: var(--danger); }
+.aix-row.leave.on .aix-who b { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 70%, transparent); text-decoration-thickness: 1.5px; }
+.aix-foot .bpl-btn.primary.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 .aix-li { display: grid; place-items: center; flex: none; width: 26px; height: 22px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-solid); color: #0a66c2; transition: border-color .15s ease-out; }
 [data-theme="dark"] .aix-li { color: #70b5f9; }
 .aix-li:hover { border-color: currentColor; }

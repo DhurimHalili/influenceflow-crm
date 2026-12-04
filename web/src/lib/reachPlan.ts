@@ -26,7 +26,22 @@ export type Between = "top" | "drop";
  * What's stored on a contact (`brand_contacts.plan`). `title` = the title it was decided on. `between` = which two an
  * Undecided person sits between. `locked` / `by` are kept from older plans (a place you set is yours).
  */
-export type StoredPlan = { role: Role; by: "auto" | "you"; why: string; team: string; order: number | null; at: string; title: string; ai: boolean; locked: boolean; between?: Between };
+export type StoredPlan = { role: Role; by: "auto" | "you"; why: string; team: string; order: number | null; at: string; title: string; ai: boolean; locked: boolean; between?: Between; got?: AiGot };
+/**
+ * What the AI prompt last wrote for a person it brought in (lib/aiSync.ts). Its presence marks them as the AI's: the
+ * next pasted answer may update or remove them. A field whose value still equals what's here is the AI's to change;
+ * one you edited since is yours and stays. role / order / why / between = the AI's own place ("back to the AI's place").
+ */
+export type AiGot = { first: string; last: string; title: string; country: string; scope: string; linkedin: string; role: Role; order: number | null; why: string; between?: Between };
+
+function readGot(v: unknown): AiGot | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const role = ROLES.find((r) => r === o.role) || "backup";
+  const order = typeof o.order === "number" && Number.isFinite(o.order) ? Math.max(0, Math.min(10_000, Math.round(o.order))) : null;
+  const between = role === "skip" ? (o.between === "top" ? "top" : "drop") : undefined;
+  return { first: str(o.first, 80), last: str(o.last, 80), title: str(o.title, 200), country: str(o.country, 60), scope: str(o.scope, 80), linkedin: str(o.linkedin, 200), role, order, why: str(o.why, 160), ...(between ? { between } : {}) };
+}
 
 const str = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n) : "");
 /** Validate a stored plan (on load and before save). Anything odd = no plan (the rules decide). */
@@ -38,7 +53,7 @@ export function readPlan(v: unknown): StoredPlan | null {
   const order = typeof o.order === "number" && Number.isFinite(o.order) ? Math.max(0, Math.min(10_000, Math.round(o.order))) : null;
   const at = typeof o.at === "string" && !Number.isNaN(Date.parse(o.at)) ? new Date(o.at).toISOString() : "";
   const between = role === "skip" ? (o.between === "top" ? "top" : "drop") : undefined;
-  return { role, by: o.by === "you" ? "you" : "auto", why: str(o.why, 160), team: str(o.team, 60), order, at, title: str(o.title, 300), ai: o.ai === true, locked: o.locked === true, ...(between ? { between } : {}) };
+  return { role, by: o.by === "you" ? "you" : "auto", why: str(o.why, 160), team: str(o.team, 60), order, at, title: str(o.title, 300), ai: o.ai === true, locked: o.locked === true, ...(between ? { between } : {}), ...(o.got ? { got: readGot(o.got) } : {}) };
 }
 
 // ---- how close a title is to buying creator videos -----------------------------------------------------------
@@ -203,7 +218,7 @@ export function mergePlan(rule: PlanOut, title: string, company: string, ai?: Ai
 export const sameTitle = (t: string) => str(t, 300);
 
 // ---- what the app shows ----------------------------------------------------------------------------------------
-export type Arranged = { id: string; role: Role; why: string; team: string; by: "rules" | "auto" | "you"; ai: boolean; order: number; rule: PlanOut; locked: boolean; between: Between };
+export type Arranged = { id: string; role: Role; why: string; team: string; by: "rules" | "auto" | "you"; ai: boolean; order: number; rule: PlanOut; locked: boolean; between: Between; got?: AiGot };
 /**
  * Everyone at the brand in email order: your own choices first, then the last ranking (if the title hasn't changed
  * since), else the rules. Inside a role: your order, else the ranking's, else the rules'.
@@ -221,7 +236,7 @@ export function arrange<T extends PlanIn & { plan?: StoredPlan | null }>(people:
     const by = fresh ? s!.by : "rules" as const;
     const why = fresh ? (s!.why || (s!.by === "you" ? "Set by you" : rule.why)) : rule.why;
     const order = fresh && s!.order != null ? s!.order : 1000 + (ruleAt.get(p.id) ?? 0);
-    return { id: p.id, role, why, team: fresh && s!.team ? s!.team : rule.team, by, ai: fresh && s!.ai, order, rule, locked: !!s?.locked, between: fresh && s!.between === "top" ? "top" as const : "drop" as const };
+    return { id: p.id, role, why, team: fresh && s!.team ? s!.team : rule.team, by, ai: fresh && s!.ai, order, rule, locked: !!s?.locked, between: fresh && s!.between === "top" ? "top" as const : "drop" as const, ...(s?.got ? { got: s.got } : {}) };
   });
   // Inside each role: everyone without a stored place in the rules' order, then each stored place put back at its
   // index ("#4 in Plan B" stays 4th, not first, when the others were never placed).
