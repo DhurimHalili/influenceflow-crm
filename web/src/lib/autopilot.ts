@@ -6,10 +6,12 @@
 //   • an influencer whose follow-up is due today, follow-up 1–4 of the thread
 //     reminders follow, and the last word was your own email from a mailbox
 //     that's connected and may send;
-//   • who NEVER replied — not by email, not logged by hand, not their team, not
-//     even an emoji. Anyone who ever answered is "by hand": that conversation
-//     is special and a template would read wrong. Only an out-of-office doesn't
-//     count as an answer.
+//   • who never replied IN THIS THREAD — not by email, not logged by hand, not
+//     their team, not even an emoji. Anyone who answered here is "by hand": that
+//     conversation is special and a template would read wrong. Only an
+//     out-of-office doesn't count. An answer from before you started this thread
+//     (a "no" two months ago) belongs to the old one: a new thread you start after
+//     it is Autopilot's until they answer it (`answeredInThread`).
 // Which words (`assignTemplates`): your templates for that follow-up number,
 // spread as evenly as possible (10 emails, 5 templates → each twice; 7 → two
 // of them twice), each one the best fit for the email it follows:
@@ -148,6 +150,30 @@ export function everReplied(id: string, events: EmailEvent[], followups: Followu
     || followups.some((f) => f.creator_id === id && f.kind === "reply");
 }
 
+/** One answer from their side: when, and in which Gmail thread ("" = logged by hand). */
+export type Answer = { at: string; thread: string };
+
+/**
+ * Does an answer still stop Autopilot in this thread? (owner, Dec 4 2026: "When a new thread is there unless he replied
+ * to this new thread its a new thread so it should be included in autopilot".) An answer counts when it came in the
+ * thread the reminders follow, or at / after that thread began (in any thread, or logged by hand). An answer from
+ * before you started this thread — a "no" two months ago, a chat that went quiet — belongs to the old conversation.
+ * Without a known start (one thread only, or no date), every answer counts, as before.
+ */
+export function answeredInThread(answers: Answer[], thread: string, started: string): boolean {
+  if (!answers.length) return false;
+  const t0 = started ? new Date(started).getTime() : NaN;
+  if (!thread || Number.isNaN(t0)) return true;
+  return answers.some((a) => (!!a.thread && a.thread === thread) || !(new Date(a.at).getTime() < t0));
+}
+
+/** Your first email in this Gmail thread ("" = none on file). */
+export const firstOut = (events: Pick<EmailEvent, "direction" | "thread_id" | "at">[], thread: string) =>
+  events.reduce((m, e) => (e.direction === "out" && !!thread && e.thread_id === thread && (!m || e.at < m) ? e.at : m), "");
+
+/** When the thread the reminders follow began: the engine's start (two+ threads), else your first email in it. */
+export const threadStart = (s: Pick<FollowupState, "thread">, mail: Pick<EmailEvent, "at">[]) => s.thread?.activeStarted || mail[0]?.at || "";
+
 type PoolInput = {
   creators: Pick<Creator, "id" | "name" | "country" | "pipeline_status" | "archived_at" | "contact_channel" | "email_followups" | "youtube">[];
   followups: Followup[];
@@ -168,9 +194,10 @@ type PoolInput = {
 export function autopilotPool(input: PoolInput): Pool {
   const byId = new Map<string, EmailEvent[]>();
   for (const e of input.events) if (e.entity_type === "creator") byId.set(e.entity_id, [...(byId.get(e.entity_id) || []), e]);
-  const answered = new Set<string>();
-  for (const e of input.events) if (e.entity_type === "creator" && e.direction === "in" && (e.reply_kind || "") !== "auto") answered.add(e.entity_id);
-  for (const f of input.followups) if (f.creator_id && f.kind === "reply") answered.add(f.creator_id);
+  const answers = new Map<string, Answer[]>();
+  const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
+  for (const e of input.events) if (e.entity_type === "creator" && e.direction === "in" && (e.reply_kind || "") !== "auto") add(e.entity_id, { at: e.at, thread: e.thread_id || "" });
+  for (const f of input.followups) if (f.creator_id && f.kind === "reply") add(f.creator_id, { at: f.at, thread: "" });
   const boxes = new Set(input.mailboxes.map((m) => m.toLowerCase()));
   const out: Pool = { ready: [], byHand: [], held: [], queued: [] };
   for (const c of input.creators) {
@@ -181,19 +208,22 @@ export function autopilotPool(input: PoolInput): Pool {
     // Past the thread's follow-ups, the next step is a new thread — for everyone, also people you write by hand
     // (they answered once, then you sent 4 follow-ups with no answer): never "follow up by hand" again in that thread.
     if (s.next === "new-thread") { out.held.push({ id: c.id, name: c.name, round, why: "new-thread" }); continue; }
-    // Anyone who ever answered — or whose conversation went past outreach — is yours to write.
-    if (answered.has(c.id)) { out.byHand.push({ id: c.id, name: c.name, round, why: "replied" }); continue; }
+    // Anyone who answered in this thread (or since it began) — or whose conversation went past outreach — is yours to
+    // write. An answer from before you started this thread (an old "no") doesn't count: the new thread is Autopilot's.
+    const mine = answers.get(c.id) || [];
+    const thread = s.thread?.active || s.last.threadId || "";
+    const yours = (byId.get(c.id) || []).filter((e) => e.direction === "out" && !!thread && e.thread_id === thread).sort((a, b) => a.at.localeCompare(b.at));
+    if (answeredInThread(mine, thread, threadStart(s, yours))) { out.byHand.push({ id: c.id, name: c.name, round, why: "replied" }); continue; }
     // Status "Replied" with no reply anywhere (no email from their side, nothing logged): probably a click by mistake.
     // Still yours (never guess), but the app says why and offers one tap back to Contacted.
-    if (!LIVE.has(c.pipeline_status)) { out.byHand.push({ id: c.id, name: c.name, round, why: c.pipeline_status === "replied" ? "marked" : "conversation" }); continue; }
+    if (!LIVE.has(c.pipeline_status)) { out.byHand.push({ id: c.id, name: c.name, round, why: c.pipeline_status !== "replied" ? "conversation" : mine.length ? "replied" : "marked" }); continue; }
     if (input.queued?.has(c.id)) { out.queued.push(c.id); continue; }
     const hold = (why: HoldWhy, mailbox?: string) => out.held.push({ id: c.id, name: c.name, round, why, ...(mailbox ? { mailbox } : {}) });
     if (input.paused) { hold("paused"); continue; }
     if (round < 1 || round > 4) { hold("past-4"); continue; }
     if (c.contact_channel && c.contact_channel !== "email") { hold("other-channel"); continue; }
     if (c.email_followups === false || s.last.source !== "gmail" || s.last.channel !== "email" || s.last.dir !== "out") { hold("other-channel"); continue; }
-    const thread = s.thread?.active || s.last.threadId || "";
-    const mail = (byId.get(c.id) || []).filter((e) => e.direction === "out" && e.thread_id === thread && !e.scheduled && e.mailbox).sort((a, b) => a.at.localeCompare(b.at));
+    const mail = yours.filter((e) => !e.scheduled && e.mailbox);
     if (!thread || !mail.length) { hold("no-thread"); continue; }
     if (input.bounced?.has(c.id)) { hold("bounced"); continue; }
     const last = mail[mail.length - 1];
@@ -440,7 +470,8 @@ export const roomMap = (days: BoxDay[]) => new Map(days.map((d) => [d.mailbox.to
 //
 // Brand follow-ups (Autopilot → Brands, off until you turn it on): each person at a brand is a lane
 // (followupEngine `brandLanes`). The CRM may send a lane's 1st–4th follow-up only when NOBODY at the brand
-// ever answered (any email from their side but an out-of-office, or a reply you logged), the brand is still
+// answered since that person's thread began (any email from their side but an out-of-office, or a reply you
+// logged; an answer before it belongs to an older conversation — `answeredInThread`), the brand is still
 // Contacted / No reply, the lane's last word is your own Gmail email in that person's thread from a mailbox
 // that can send, and you saved who it is (an unsaved address waits for you). Your BRAND templates, never the
 // influencer ones. Ids are `${brandId}|${laneKey}` so a brand's people never collide with each other.
@@ -449,7 +480,7 @@ export const laneId = (brandId: string, lane: string) => `${brandId}|${lane}`;
 export const splitLane = (id: string) => { const i = id.indexOf("|"); return i < 0 ? null : { brandId: id.slice(0, i), lane: id.slice(i + 1) }; };
 
 export type BrandPoolIn = {
-  brands: { brand: { id: string; name: string; pipeline_status: string; archived_at: string | null; contact_channel?: string; email_followups?: boolean; domain?: string | null; company_check?: unknown }; lanes: Lane[]; answered: boolean }[];
+  brands: { brand: { id: string; name: string; pipeline_status: string; archived_at: string | null; contact_channel?: string; email_followups?: boolean; domain?: string | null; company_check?: unknown }; lanes: Lane[]; answered: Answer[] }[];
   /** Brand working hours (`preferences.autopilot.brand_hours`, `readHours`). */
   hours?: Hours;
   mailboxes: string[];
@@ -461,10 +492,12 @@ export type BrandPoolIn = {
   bounced?: Set<string>;
 };
 
-/** Did anyone at this brand ever answer — by email (anyone, any kind but an out-of-office) or logged by hand? */
-export function brandAnswered(brandId: string, events: EmailEvent[], followups: Followup[]): boolean {
-  return events.some((e) => e.entity_type === "brand" && e.entity_id === brandId && e.direction === "in" && (e.reply_kind || "") !== "auto")
-    || followups.some((f) => f.brand_id === brandId && f.kind === "reply");
+/** Every answer from anyone at this brand — by email (any kind but an out-of-office) or logged by hand. */
+export function brandAnswers(brandId: string, events: EmailEvent[], followups: Followup[]): Answer[] {
+  return [
+    ...events.filter((e) => e.entity_type === "brand" && e.entity_id === brandId && e.direction === "in" && (e.reply_kind || "") !== "auto").map((e) => ({ at: e.at, thread: e.thread_id || "" })),
+    ...followups.filter((f) => f.brand_id === brandId && f.kind === "reply").map((f) => ({ at: f.at, thread: "" })),
+  ];
 }
 
 /**
@@ -494,16 +527,17 @@ export function brandAutopilotPool(input: BrandPoolIn): Pool {
       const name = `${l.label} · ${b.name}`;
       const round = s.sent ?? s.round;
       if (s.next === "new-thread") { out.held.push({ id, name, round, why: "new-thread" }); continue; }
-      if (answered) { out.byHand.push({ id, name, round, why: "replied" }); continue; }
-      if (!LIVE.has(b.pipeline_status)) { out.byHand.push({ id, name, round, why: b.pipeline_status === "replied" ? "marked" : "conversation" }); continue; }
+      const thread = s.thread?.active || s.last.threadId || "";
+      const yours = l.events.filter((e) => e.direction === "out" && !!thread && e.thread_id === thread).sort((a, c) => a.at.localeCompare(c.at));
+      if (answeredInThread(answered, thread, threadStart(s, yours))) { out.byHand.push({ id, name, round, why: "replied" }); continue; }
+      if (!LIVE.has(b.pipeline_status)) { out.byHand.push({ id, name, round, why: b.pipeline_status !== "replied" ? "conversation" : answered.length ? "replied" : "marked" }); continue; }
       if (input.queued?.has(id)) { out.queued.push(id); continue; }
       const hold = (why: HoldWhy, mailbox?: string) => out.held.push({ id, name, round, why, ...(mailbox ? { mailbox } : {}) });
       if (input.paused) { hold("paused"); continue; }
       if (round < 1 || round > 4) { hold("past-4"); continue; }
       if (l.kind === "other" || !l.email) { hold("unsaved"); continue; }
       if ((b.contact_channel && b.contact_channel !== "email") || b.email_followups === false || s.last.source !== "gmail" || s.last.channel !== "email" || s.last.dir !== "out") { hold("other-channel"); continue; }
-      const thread = s.thread?.active || s.last.threadId || "";
-      const mail = l.events.filter((e) => e.direction === "out" && e.thread_id === thread && !e.scheduled && e.mailbox).sort((a, c) => a.at.localeCompare(c.at));
+      const mail = yours.filter((e) => !e.scheduled && e.mailbox);
       if (!thread || !mail.length) { hold("no-thread"); continue; }
       if (input.bounced?.has(l.email.toLowerCase())) { hold("bounced"); continue; }
       const last = mail[mail.length - 1];

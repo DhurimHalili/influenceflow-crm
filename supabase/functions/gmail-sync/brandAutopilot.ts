@@ -1,6 +1,7 @@
 // Autopilot for brands: the CRM sends a brand PERSON's 1st–4th follow-up — only when you switched it on
 // (Autopilot → Brands; preferences.autopilot.brands) and with your BRAND templates. Who may get one is the
-// shared rule `brandAutopilotPool` (web/src/lib/autopilot.ts): nobody at the brand ever answered, the brand is
+// shared rule `brandAutopilotPool` (web/src/lib/autopilot.ts): nobody at the brand answered since this person's thread
+// began (an older answer belongs to the old conversation — `answeredInThread`), the brand is
 // still Contacted / No reply, the person's last word is your own Gmail email in their thread, a saved person
 // (a shared inbox is saved as a person too), a mailbox that can send. Right before each send it is checked again here
 // (`brandReason`) and the Gmail thread is read fresh (autopilot.ts `sendOne`): anyone at the brand answering,
@@ -8,7 +9,7 @@
 // Reads only the live brands' rows (never whole tables). Nothing here logs addresses, names or email text.
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { brandAnswered, brandAutopilotPool, brandHoursOf, laneId, readAutopilot, readTemplates, shiftToZone, splitLane, type Pool, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
+import { answeredInThread, brandAnswers, brandAutopilotPool, firstOut, brandHoursOf, laneId, readAutopilot, readTemplates, shiftToZone, splitLane, type Answer, type Pool, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
 import { brandLanes, rulesFrom, type Lane } from "../../../web/src/lib/followupEngine.ts";
 import { followupsPaused, modeOn, normalizeWeekend } from "../../../web/src/lib/dayMode.ts";
 import { offsetMin } from "../../../web/src/lib/zones.ts";
@@ -98,7 +99,7 @@ const pausedToday = (w: World, now: number) => {
 export function brandPoolOf(w: World, bw: BrandWorld, rows: Row[], queued: Set<string>, now: number): Pool {
   const lanes = lanesOf(w, bw, now);
   return brandAutopilotPool({
-    brands: bw.brands.map((b) => ({ brand: b, lanes: lanes.get(b.id) || [], answered: brandAnswered(b.id, bw.events, bw.followups) })),
+    brands: bw.brands.map((b) => ({ brand: b, lanes: lanes.get(b.id) || [], answered: brandAnswers(b.id, bw.events, bw.followups) })),
     mailboxes: rows.filter(canSend).map(mailboxOf), templates: bw.templates, queued, paused: pausedToday(w, now), bounced: bw.bounced, hours: bw.hours,
   });
 }
@@ -112,14 +113,28 @@ export async function brandQueued(admin: Admin, userId: string, day: string): Pr
     .map((r) => laneId(r.brand_id, r.lane_key)));
 }
 
-type Q = { id: string; brand_id: string | null; lane_key: string; to_email: string; created_at: string; send_at: string };
+type Q = { id: string; brand_id: string | null; lane_key: string; to_email: string; thread_id: string; created_at: string; send_at: string };
+
+/**
+ * When each of these Gmail threads began (your first email in it) — one small query per 150 threads, only for the
+ * threads asked (callers ask only when an answer sits outside the queued thread). Uses (user_id, thread_id).
+ */
+export async function threadStarts(admin: Admin, userId: string, threads: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const part of chunk(Array.from(new Set(threads.filter(Boolean))), 150)) {
+    const { data } = await admin.from("email_events").select("thread_id, at").eq("user_id", userId).eq("direction", "out").in("thread_id", part).order("at").limit(2000);
+    for (const e of (data || []) as { thread_id: string; at: string }[]) if (!out.has(e.thread_id)) out.set(e.thread_id, e.at);
+  }
+  return out;
+}
 
 /** Why this brand follow-up must not go now — or "" when it may (checked right before Gmail gets it). */
 export function brandReason(q: Q, w: World, bw: BrandWorld, ours: Set<string>, now: number): string {
   if (!bw.on) return "brands_off";
   const b = bw.brands.find((x) => x.id === q.brand_id);
   if (!b) return "status"; // archived, or no longer Contacted / No reply
-  if (brandAnswered(b.id, bw.events, bw.followups)) return "replied";
+  // Anyone at the brand answered in this thread, or since it began (an older "no" belongs to the old conversation).
+  if (answeredInThread(brandAnswers(b.id, bw.events, bw.followups), q.thread_id, firstOut(bw.events.filter((e) => e.entity_id === b.id), q.thread_id))) return "replied";
   const lane = (lanesOf(w, { ...bw, brands: [b] }, now).get(b.id) || []).find((l) => l.key === q.lane_key);
   if (!lane || lane.email.toLowerCase() !== q.to_email.toLowerCase()) return "gone";
   if (bw.bounced.has(q.to_email.toLowerCase())) return "gone";
@@ -139,29 +154,32 @@ export async function cancelBrandOnReply(admin: Admin, userId: string, log: (q: 
   const waiting = (data || []) as { id: string; brand_id: string; lane_key: string; to_email: string; thread_id: string; created_at: string; round: number }[];
   if (!waiting.length) return 0;
   const ids = Array.from(new Set(waiting.map((x) => x.brand_id)));
-  const answered = new Set<string>(), live = new Set<string>();
+  const answers = new Map<string, Answer[]>(), live = new Set<string>();
+  const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
   const outs: { entity_id: string; gmail_id: string; counterpart: string; thread_id: string; scheduled: boolean; at: string; created_at: string }[] = [];
   const manual: { brand_id: string; contact_id: string | null; at: string }[] = [];
   const since = waiting.map((x) => x.created_at).sort()[0];
   for (const part of chunk(ids, 150)) {
     const [{ data: ins }, { data: fu }, { data: bs }, { data: os }] = await Promise.all([
-      admin.from("email_events").select("entity_id, reply_kind").eq("user_id", userId).eq("entity_type", "brand").eq("direction", "in").in("entity_id", part).limit(2000),
+      admin.from("email_events").select("entity_id, reply_kind, thread_id, at").eq("user_id", userId).eq("entity_type", "brand").eq("direction", "in").in("entity_id", part).limit(2000),
       admin.from("followups").select("brand_id, contact_id, kind, at").eq("user_id", userId).in("brand_id", part).limit(2000),
       admin.from("brands").select("id, pipeline_status, archived_at").eq("user_id", userId).in("id", part),
       admin.from("email_events").select("entity_id, gmail_id, counterpart, thread_id, scheduled, at, created_at").eq("user_id", userId).eq("entity_type", "brand").eq("direction", "out").in("entity_id", part).or(`at.gt."${since}",created_at.gt."${since}"`).limit(2000),
     ]);
-    for (const e of (ins || []) as { entity_id: string; reply_kind: string | null }[]) if ((e.reply_kind || "") !== "auto") answered.add(e.entity_id);
-    for (const f of (fu || []) as { brand_id: string; contact_id: string | null; kind: string; at: string }[]) { if (f.kind === "reply") answered.add(f.brand_id); else manual.push(f); }
+    for (const e of (ins || []) as { entity_id: string; reply_kind: string | null; thread_id: string | null; at: string }[]) if ((e.reply_kind || "") !== "auto") add(e.entity_id, { at: e.at, thread: e.thread_id || "" });
+    for (const f of (fu || []) as { brand_id: string; contact_id: string | null; kind: string; at: string }[]) { if (f.kind === "reply") add(f.brand_id, { at: f.at, thread: "" }); else manual.push(f); }
     for (const b of (bs || []) as { id: string; pipeline_status: string; archived_at: string | null }[]) if (!b.archived_at && LIVE.includes(b.pipeline_status)) live.add(b.id);
     outs.push(...((os || []) as typeof outs));
   }
   const { data: sentRows } = await admin.from("autosend_queue").select("gmail_id").eq("user_id", userId).not("brand_id", "is", null).eq("status", "sent").in("brand_id", ids).limit(2000);
   const ours = new Set(((sentRows || []) as { gmail_id: string }[]).map((r) => r.gmail_id).filter(Boolean));
+  // An answer outside the queued thread counts only from that thread's start: read the starts just for those rows.
+  const starts = await threadStarts(admin, userId, waiting.filter((q) => (answers.get(q.brand_id) || []).some((a) => a.thread !== q.thread_id)).map((q) => q.thread_id));
   let n = 0;
   for (const q of waiting) {
     const after = (t: string) => new Date(t).getTime() > new Date(q.created_at).getTime();
     const person = q.lane_key.startsWith("p:") ? q.lane_key.slice(2) : "";
-    let reason = answered.has(q.brand_id) ? "replied" : !live.has(q.brand_id) ? "status" : "";
+    let reason = answeredInThread(answers.get(q.brand_id) || [], q.thread_id, starts.get(q.thread_id) || "") ? "replied" : !live.has(q.brand_id) ? "status" : "";
     if (!reason && manual.some((f) => f.brand_id === q.brand_id && (!f.contact_id || f.contact_id === person) && after(f.at))) reason = "you_followed_up";
     if (!reason) {
       const yours = outs.filter((e) => e.entity_id === q.brand_id && (e.counterpart?.toLowerCase() === q.to_email.toLowerCase() || e.thread_id === q.thread_id) && (after(e.at) || after(e.created_at)) && !ours.has(e.gmail_id));

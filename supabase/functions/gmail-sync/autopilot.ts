@@ -5,9 +5,11 @@
 // Safety, in order, right before every single send:
 //   1. still the same day for you (never tomorrow), and still their day if the
 //      send is late;
-//   2. they never answered — by email (anyone on their side, any reply but an
-//      out-of-office), by hand, or in Gmail right now (the thread is read
-//      fresh: a reply the sync hasn't seen yet still cancels it);
+//   2. they never answered in this thread or since it began — by email (anyone
+//      on their side, any reply but an out-of-office), by hand, or in Gmail
+//      right now (the thread is read fresh: a reply the sync hasn't seen yet
+//      still cancels it). An answer from before you started this thread (an
+//      old "no") belongs to the old conversation (`answeredInThread`);
 //   3. you didn't follow up yourself meanwhile, nothing of yours waits in
 //      Gmail's Scheduled folder for them, they're still Contacted / No reply;
 //   4. a night-fill follow-up only goes while your goal still needs it.
@@ -16,7 +18,7 @@
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { answerKind, lastQuestion, pairFit, questionKind, type QuestionKind } from "../../../web/src/lib/followupPairing.ts";
-import { assignTemplates, autopilotPool, dayCap, fillNeed, fillTemplate, minutesOf, pickWithin, readAutopilot, readTemplates, roomMap, ruleFit, shiftToZone, type BoxDay, type Fit, type Ready, type Round, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
+import { answeredInThread, assignTemplates, autopilotPool, dayCap, firstOut, fillNeed, fillTemplate, minutesOf, pickWithin, readAutopilot, readTemplates, roomMap, ruleFit, shiftToZone, type Answer, type BoxDay, type Fit, type Ready, type Round, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
 import { rampPlan, readRamp } from "../../../web/src/lib/goalRamp.ts";
 import { readGuard } from "../../../web/src/lib/mailboxGuard.ts";
 import { followupState, rulesFrom, type FollowupState } from "../../../web/src/lib/followupEngine.ts";
@@ -28,7 +30,7 @@ import { rankFollowups, QuotaExhausted } from "../_shared/ai.ts";
 import { asMember } from "../_shared/keyring.ts";
 import { bodyOf, headerOf, htmlToText, isMine, pickSendAs, pickTarget, quoteAttr, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import type { Creator, EmailEvent, Followup, FollowupRules } from "../../../web/src/lib/autopilot.ts";
-import { brandReason, cancelBrandOnReply, loadBrandWorld, type BrandWorld } from "./brandAutopilot.ts";
+import { brandReason, cancelBrandOnReply, loadBrandWorld, threadStarts, type BrandWorld } from "./brandAutopilot.ts";
 
 type Admin = SupabaseClient;
 export type Row = { id: string; user_id: string; email: string | null; scopes: string; send_day?: string | null; send_count?: number };
@@ -394,7 +396,13 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
   const c = w.creators.find((x) => x.id === q.creator_id);
   if (!c) return "status";
   const mine = w.events.filter((e) => e.entity_id === q.creator_id);
-  if (mine.some((e) => e.direction === "in" && (e.reply_kind || "") !== "auto") || w.followups.some((f) => f.creator_id === q.creator_id && f.kind === "reply")) return "replied";
+  // They answered in this thread, or since it began (an older "no" belongs to the old conversation — a thread you
+  // started after it is Autopilot's until they answer it).
+  const answers: Answer[] = [
+    ...mine.filter((e) => e.direction === "in" && (e.reply_kind || "") !== "auto").map((e) => ({ at: e.at, thread: e.thread_id || "" })),
+    ...w.followups.filter((f) => f.creator_id === q.creator_id && f.kind === "reply").map((f) => ({ at: f.at, thread: "" })),
+  ];
+  if (answeredInThread(answers, q.thread_id, firstOut(mine, q.thread_id))) return "replied";
   if (c.contact_channel && c.contact_channel !== "email") return "status";
   const ours = await ourSends(admin, w.userId, q);
   const queuedAt = new Date(q.created_at).getTime() - 60_000;
@@ -645,24 +653,28 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
   const waiting = (data || []) as { id: string; creator_id: string; thread_id: string; created_at: string; round: number }[];
   if (!waiting.length) return brandsDone;
   const ids = Array.from(new Set(waiting.map((w) => w.creator_id)));
-  const answered = new Set<string>(), manual = new Map<string, string>();
+  const notLive = new Set<string>(), manual = new Map<string, string>();
+  const answers = new Map<string, Answer[]>();
+  const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
   type Out = { entity_id: string; gmail_id: string; scheduled: boolean; at: string; created_at: string };
   const sentSince = new Map<string, Out[]>();
   for (const part of chunk(ids, 150)) {
-    const { data: ins } = await admin.from("email_events").select("entity_id, reply_kind").eq("user_id", userId).eq("direction", "in").in("entity_id", part).limit(2000);
-    for (const e of (ins || []) as { entity_id: string; reply_kind: string | null }[]) if ((e.reply_kind || "") !== "auto") answered.add(e.entity_id);
+    const { data: ins } = await admin.from("email_events").select("entity_id, reply_kind, thread_id, at").eq("user_id", userId).eq("direction", "in").in("entity_id", part).limit(2000);
+    for (const e of (ins || []) as { entity_id: string; reply_kind: string | null; thread_id: string | null; at: string }[]) if ((e.reply_kind || "") !== "auto") add(e.entity_id, { at: e.at, thread: e.thread_id || "" });
     const { data: fu } = await admin.from("followups").select("creator_id, kind, at").eq("user_id", userId).in("creator_id", part).limit(2000);
-    for (const f of (fu || []) as { creator_id: string; kind: string; at: string }[]) if (f.kind === "reply") answered.add(f.creator_id); else manual.set(f.creator_id, f.at > (manual.get(f.creator_id) || "") ? f.at : manual.get(f.creator_id) || "");
+    for (const f of (fu || []) as { creator_id: string; kind: string; at: string }[]) if (f.kind === "reply") add(f.creator_id, { at: f.at, thread: "" }); else manual.set(f.creator_id, f.at > (manual.get(f.creator_id) || "") ? f.at : manual.get(f.creator_id) || "");
     const { data: cs } = await admin.from("creators").select("id, pipeline_status, archived_at").eq("user_id", userId).in("id", part);
-    for (const c of (cs || []) as { id: string; pipeline_status: string; archived_at: string | null }[]) if (c.archived_at || !["contacted", "no_reply"].includes(c.pipeline_status)) answered.add(c.id);
+    for (const c of (cs || []) as { id: string; pipeline_status: string; archived_at: string | null }[]) if (c.archived_at || !["contacted", "no_reply"].includes(c.pipeline_status)) notLive.add(c.id);
     // Your own emails to them since the oldest waiting row was queued: ONE query per batch (it was one per row, every sync).
     const since = waiting.filter((w) => part.includes(w.creator_id)).map((w) => w.created_at).sort()[0];
     const { data: outs } = await admin.from("email_events").select("entity_id, gmail_id, scheduled, at, created_at").eq("user_id", userId).eq("direction", "out").in("entity_id", part).or(`at.gt."${since}",created_at.gt."${since}"`).limit(2000);
     for (const e of (outs || []) as Out[]) sentSince.set(e.entity_id, [...(sentSince.get(e.entity_id) || []), e]);
   }
+  // An answer outside the queued thread counts only from that thread's start: read the starts just for those rows.
+  const starts = await threadStarts(admin, userId, waiting.filter((q) => (answers.get(q.creator_id) || []).some((a) => a.thread !== q.thread_id)).map((q) => q.thread_id));
   let n = 0;
   for (const q of waiting) {
-    let reason = answered.has(q.creator_id) ? "replied" : "";
+    let reason = notLive.has(q.creator_id) ? "status" : answeredInThread(answers.get(q.creator_id) || [], q.thread_id, starts.get(q.thread_id) || "") ? "replied" : "";
     if (!reason && (manual.get(q.creator_id) || "") > q.created_at) reason = "you_followed_up";
     if (!reason) {
       // An email you wrote them yourself — sent, or waiting in Gmail's Scheduled folder — since this was queued.

@@ -4,6 +4,9 @@
 //   "maybe" — reads like a no but a person could still mean "later"
 //             ("Probably not", "Maybe next year", "Too busy right now").
 //             Nothing moves: the record is flagged until you decide.
+// A no belongs to its conversation: once you start a NEW thread with them after it (sent, not just scheduled) and
+// they haven't answered since, it's a fresh try — no "Said no" tag, and Autopilot follows that thread up
+// (owner, Dec 4 2026). A new answer (in any thread) is read again on its own.
 // Pure — no React, no DOM.
 
 import type { EmailEvent, EntityStatus } from "../types";
@@ -30,8 +33,27 @@ export function latestReplies(events: EmailEvent[]) {
   return map;
 }
 
-export function noVerdict(record: Rec, last: EmailEvent | undefined): NoVerdict | null {
+/** When you started each Gmail thread with them (your first sent email in it), per record id → thread id → time. */
+export function threadsStarted(events: EmailEvent[]) {
+  const map = new Map<string, Map<string, string>>();
+  for (const e of events) {
+    if (e.direction !== "out" || e.scheduled || !e.thread_id) continue;
+    const m = map.get(e.entity_id) || new Map<string, string>();
+    const prev = m.get(e.thread_id);
+    if (!prev || e.at < prev) m.set(e.thread_id, e.at);
+    map.set(e.entity_id, m);
+  }
+  return map;
+}
+
+/** You started a new thread with them after this reply (they haven't answered since — it's their latest reply). */
+export const newThreadAfter = (last: Pick<EmailEvent, "at" | "thread_id">, started: Map<string, string> | undefined) =>
+  !!started && [...started].some(([thread, at]) => thread !== (last.thread_id || "") && at > last.at);
+
+export function noVerdict(record: Rec, last: EmailEvent | undefined, started?: Map<string, string>): NoVerdict | null {
   if (!last || (last.reply_kind !== "no" && last.reply_kind !== "maybe_no")) return null;
+  // A fresh thread you started after their no, unanswered so far: a new try, not a no (their status decides if Denied).
+  if (newThreadAfter(last, started)) return null;
   // A brand's reply read person by person: "talk to Jane" / interest is no no at all, and one person's no
   // only closes the brand once the brand is Denied (until then the brand page asks you).
   if (last.entity_type === "brand" && (last.intent === "redirect" || last.intent === "interested" || (last.intent === "no_person" && record.pipeline_status !== "denied"))) return null;

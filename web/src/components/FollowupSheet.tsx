@@ -16,7 +16,7 @@ import { Button, Modal } from "./ui";
 
 type When = "now" | "smart" | "pick";
 const WHY: Record<string, string> = {
-  replied: "They've answered before — write this one yourself (Reply opens it in Gmail).",
+  replied: "They answered in this thread — write this one yourself (Reply opens it in Gmail).",
   conversation: "This conversation has moved past outreach — write it yourself.",
   "new-thread": "That was the 4th follow-up in this thread — it's time for a new email, not another follow-up.",
   "past-4": "The CRM sends follow-ups 1–4 only.",

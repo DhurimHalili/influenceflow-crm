@@ -101,6 +101,13 @@ const firstAt = NOW - 7 * 86400_000;
   const res = await sendOne(db(), kitWith([mine("g1", firstAt)], sent), q, rows, world([out("g1", firstAt), { ...out("x9", NOW - 86400_000), direction: "in", thread_id: "t0" }]), NOW);
   eq("a reply on file (old thread) → cancelled", [res.status, res.reason, sent.length], ["cancelled", "replied", 0]);
 }
+// 4b. PC Rehab (owner, Dec 4 2026): a "no" in an OLD thread, before you started this one → this thread still goes.
+{
+  const sent: string[] = [];
+  const oldNo = { ...out("x8", firstAt - 30 * 86400_000), direction: "in" as const, thread_id: "t0", reply_kind: "no" as const };
+  const res = await sendOne(db(), kitWith([mine("g1", firstAt)], sent), q, rows, world([out("x7", firstAt - 32 * 86400_000, { thread_id: "t0" }), oldNo, out("g1", firstAt)]), NOW);
+  eq("an old no from before this thread began → still sent", [res.status, sent.length], ["sent", 1]);
+}
 // 5. You followed up yourself in Gmail after it was queued: cancelled.
 {
   const sent: string[] = [];

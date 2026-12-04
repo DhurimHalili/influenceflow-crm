@@ -6,7 +6,7 @@ import { chaseList, type Chase } from "../lib/followupEngine";
 import { dayShort, dayWord, followupsPaused, followupsResume, modeOn, normalizeWeekend, sendingPaused, sendingResumes, type DayMode } from "../lib/dayMode";
 import { mailboxesByRecord } from "../lib/mailboxOf";
 import { brandRulesOf, DEFAULT_FOLLOWUP_RULES } from "../lib/prefs";
-import { latestReplies, noVerdict, notInterested, type NoLevel, type NoVerdict } from "../lib/saidNo";
+import { latestReplies, noVerdict, notInterested, threadsStarted, type NoLevel, type NoVerdict } from "../lib/saidNo";
 
 export type NoEntry = { verdict: NoVerdict | null; group: NoLevel | "denied"; type: "creator" | "brand"; denied: boolean };
 
@@ -95,11 +95,12 @@ const chaseOf = shared((creators: Creator[], brands: Brand[], followups: Followu
     const reach = list.filter((c) => c.state.kind === "reach-back");
     /** Said no by email (clear or maybe), or marked Denied: the "Not interested" list. */
     const last = latestReplies(events);
+    const started = threadsStarted(events);
     const no = new Map<string, NoEntry>();
     for (const [type, records] of [["creator", creators], ["brand", brands]] as const) {
       for (const r of records) {
         if (r.archived_at) continue;
-        const verdict = noVerdict(r, last.get(r.id));
+        const verdict = noVerdict(r, last.get(r.id), started.get(r.id));
         const group = notInterested(r, verdict);
         if (group) no.set(r.id, { verdict, group, type, denied: r.pipeline_status === "denied" });
       }
