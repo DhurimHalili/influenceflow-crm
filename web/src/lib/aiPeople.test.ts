@@ -1,20 +1,21 @@
 // Run: cd web && node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/aiPeople.test.ts
-import { aiPrompt, linkedinFor, looksAi, matchSaved, readAiPeople, sameBrand, trimWords } from "./aiPeople.ts";
+import { aiPrompt, linkedinFor, looksAi, readAiPeople, sameBrand, trimWords } from "./aiPeople.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fail++; console.log(ok ? "ok  " : "FAIL", name, ok ? "" : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`); };
 const brand = { name: "Logitech", domain: "logitech.com" };
 
 // ---- the prompt
-const prompt = aiPrompt({ company: "Logitech", domain: "logitech.com", employees: 7000, saved: [{ name: "Mary Peppi", title: "Global Head of Community & Influencers" }] });
-eq("prompt: company, size, saved", [/- Name: Logitech\n- Website: logitech\.com/.test(prompt), /big, about 7,000 people/.test(prompt), /Mary Peppi — Global Head/.test(prompt)], [true, true, true]);
+const prompt = aiPrompt({ company: "Logitech", domain: "logitech.com", employees: 7000, saved: [{ name: "Mary Peppi", title: "Global Head of Community & Influencers", email: false }, { name: "Ken Ito", title: "Brand Manager", email: true }, { name: "Sam Hand", title: "Partner", mine: true }] });
+eq("prompt: company, size, saved", [/- Name: Logitech\n- Website: logitech\.com/.test(prompt), /big, about 7,000 people/.test(prompt), /Mary Peppi — Global Head of Community & Influencers \(no work email found yet\)/.test(prompt), /Ken Ito — Brand Manager \(has a work email\)/.test(prompt)], [true, true, true, true]);
+eq("prompt: every answer is the whole list; hand-added people kept out", [/Each answer replaces your last one/.test(prompt), /Anyone you leave out is removed/.test(prompt), /Added by me, not part of your list — don't list them:\n  - Sam Hand — Partner\n/.test(prompt)], [true, true, true]);
 eq("prompt: reusable in the chat, waits when empty", [/for this whole chat/.test(prompt), /reply only with: Ready/.test(prompt)], [true, true]);
 eq("prompt: Apollo over LinkedIn, masked names, undecided rare, output only", [/Apollo's title wins over LinkedIn's/.test(prompt), /Mario L-----/.test(prompt), /RARE/.test(prompt), /ONLY this code block/.test(prompt), /"kind": "influenceflow-people"/.test(prompt)], [true, true, true, true, true]);
 eq("prompt: single-platform titles and assistants left out", [/single platform/.test(prompt), /assistants/.test(prompt), /No decision maker found/.test(prompt)], [true, true, true]);
 eq("prompt: data goes right after it", prompt.trimEnd().endsWith("People data for Logitech (if any) starts below this line:"), true);
 eq("prompt: no empty optional lines", [/\n\n\n/.test(prompt), /Industry/.test(prompt)], [false, false]);
 const bare = aiPrompt({ company: "Acme", domain: "", saved: [] });
-eq("prompt without website / people", [/Website/.test(bare), /Already in my CRM/.test(bare), /size|Size: unknown/.test(bare)], [false, false, true]);
+eq("prompt without website / people", [/Website/.test(bare), /in my CRM now/.test(bare), /size|Size: unknown/.test(bare)], [false, false, true]);
 
 // ---- reading an answer: a code block as copied, smart quotes, a trailing comma
 const answer = `\`\`\`json
@@ -67,19 +68,6 @@ eq("linkedin: masked search", linkedinFor({ first: "Mario", last: "L." }, "Logit
 eq("linkedin: a search link stored before is not 'exact'", linkedinFor({ first: "Jo", last: "Li", linkedin: "https://www.linkedin.com/search/results/people/?keywords=Jo" }, "X").exact, false);
 
 eq("linkedin: a saved link without https still counts", linkedinFor({ first: "Jo", last: "Li", linkedin: "linkedin.com/in/jo-li" }, "X"), { href: "https://www.linkedin.com/in/jo-li", exact: true });
-
-// Who is already saved: same email / profile / full name, or a hidden last name on either side.
-const saved = [
-  { id: "1", first_name: "Jane", last_name: "Doe", email: "", linkedin_url: "" },
-  { id: "2", first_name: "Mario", last_name: "L.", email: "", linkedin_url: "" },
-  { id: "3", first_name: "Ken", last_name: "Ito", email: "ken@logitech.com", linkedin_url: "linkedin.com/in/kenito" },
-];
-const P = (first: string, last: string, email = "", linkedin = "") => ({ first, last, email, linkedin });
-eq("saved: by name (accents, case)", matchSaved(P("JANE", "Dóe"), saved)?.id, "1");
-eq("saved: hidden name on our side", matchSaved(P("Mario", "Lessie"), saved)?.id, "2");
-eq("saved: hidden name in the answer", matchSaved(P("Jane", "D."), saved)?.id, "1");
-eq("saved: by email / by profile", [matchSaved(P("K", "I", "KEN@logitech.com"), saved)?.id, matchSaved(P("Kenneth", "Ito", "", "https://www.linkedin.com/in/kenito/"), saved)?.id], ["3", "3"]);
-eq("saved: a different person", [matchSaved(P("Mario", "Rossi"), saved), matchSaved(P("Jane", "Smith"), saved)], [undefined, undefined]);
 
 eq("a long reason is cut at a word", trimWords("Runs the creator and community programme for Logitech G and has spoken about YouTube integrations at two events", 60), "Runs the creator and community programme for Logitech G…");
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
