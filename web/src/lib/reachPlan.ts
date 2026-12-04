@@ -9,6 +9,7 @@
 // Shared by the app and brand-match (explicit `.ts` imports only).
 
 import { isExec, powerOf, regionOf, seniorityOf, sizeClass, type Power } from "./peopleFinder.ts";
+import { ownKind, ownWhy, type Own } from "./ownAddress.ts";
 
 export type Role = "lead" | "backup" | "skip";
 export const ROLES: Role[] = ["lead", "backup", "skip"];
@@ -93,8 +94,9 @@ export function teamOf(title: string, company: string): string {
 }
 
 // ---- the plan ----------------------------------------------------------------------------------------------
-export type PlanIn = { id: string; name: string; title: string; status?: string; scope?: string };
-export type PlanOut = { id: string; role: Role; why: string; team: string; score: number; power: Power; focus: number; level: number };
+export type PlanIn = { id: string; name: string; title: string; status?: string; scope?: string; email?: string };
+/** own = your own address or a teammate's (lib/ownAddress): always left out, whatever was stored. */
+export type PlanOut = { id: string; role: Role; why: string; team: string; score: number; power: Power; focus: number; level: number; own?: boolean };
 const POWER_W: Record<Power, number> = { budget: 40, decides: 30, hands_on: 14, routes: 4, other: 0 };
 const first = (name: string) => String(name || "").trim().split(/\s+/)[0] || "them";
 const list = (names: string[]) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
@@ -110,7 +112,8 @@ export const BACKUPS_PER_TEAM = 3;
  * and the rest are left out. A small company's founder / CEO is a budget owner. Someone with no title is Plan B
  * (unsure = backup). Returned best first.
  */
-export function planPeople(people: PlanIn[], company: string, opts: { employees?: number | null } = {}): PlanOut[] {
+export type PlanOpts = { employees?: number | null; own?: Own; domain?: string };
+export function planPeople(people: PlanIn[], company: string, opts: PlanOpts = {}): PlanOut[] {
   const size = sizeClass(opts.employees);
   const rows = people.map((p) => {
     const pw = powerOf(p.title, company);
@@ -124,10 +127,12 @@ export function planPeople(people: PlanIn[], company: string, opts: { employees?
     return { p, pw, focus, level, exec, strat, region, score, team: teamOf(p.title, company) };
   });
   const out = new Map<string, PlanOut>();
-  const put = (r: (typeof rows)[number], role: Role, why: string) => out.set(r.p.id, { id: r.p.id, role, why: why.slice(0, 160), team: r.team, score: r.score, power: r.pw.power, focus: r.focus, level: r.level });
+  const put = (r: (typeof rows)[number], role: Role, why: string, own = false) => out.set(r.p.id, { id: r.p.id, role, why: why.slice(0, 160), team: r.team, score: r.score, power: r.pw.power, focus: r.focus, level: r.level, ...(own ? { own } : {}) });
 
   for (const r of rows) {
-    if (!r.p.title.trim()) put(r, "backup", "No role on file — add their title so the CRM can place them");
+    const mine = opts.own ? ownKind(r.p.email, opts.own, opts.domain) : "";
+    if (mine) put(r, "skip", ownWhy(mine, company, r.p.email), true);
+    else if (!r.p.title.trim()) put(r, "backup", "No role on file — add their title so the CRM can place them");
     else if (r.pw.why.startsWith("Works at ")) put(r, "skip", r.pw.why);
     else if (r.pw.power === "routes") put(r, "skip", `${r.pw.why} — write their boss instead`);
     else if (r.pw.power === "other") put(r, "skip", r.pw.why);
@@ -223,7 +228,7 @@ export type Arranged = { id: string; role: Role; why: string; team: string; by: 
  * Everyone at the brand in email order: your own choices first, then the last ranking (if the title hasn't changed
  * since), else the rules. Inside a role: your order, else the ranking's, else the rules'.
  */
-export function arrange<T extends PlanIn & { plan?: StoredPlan | null }>(people: T[], company: string, opts: { employees?: number | null } = {}): Arranged[] {
+export function arrange<T extends PlanIn & { plan?: StoredPlan | null }>(people: T[], company: string, opts: PlanOpts = {}): Arranged[] {
   const rules = planPeople(people, company, opts);
   const ruleAt = new Map(rules.map((r, i) => [r.id, i]));
   const byId = new Map(rules.map((r) => [r.id, r]));
@@ -231,7 +236,8 @@ export function arrange<T extends PlanIn & { plan?: StoredPlan | null }>(people:
     const rule = byId.get(p.id)!;
     const s = p.plan;
     // A place you set, or one the AI prompt gave, stays; an older automatic ranking only while the title is the same.
-    const fresh = !!s && (s.by === "you" || s.locked || s.ai || s.title === sameTitle(p.title));
+    // Your own address never keeps a stored place (it can't be the brand's person).
+    const fresh = !rule.own && !!s && (s.by === "you" || s.locked || s.ai || s.title === sameTitle(p.title));
     const role = fresh ? s!.role : rule.role;
     const by = fresh ? s!.by : "rules" as const;
     const why = fresh ? (s!.why || (s!.by === "you" ? "Set by you" : rule.why)) : rule.why;

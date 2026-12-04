@@ -8,6 +8,7 @@ import { actOf, brandLanes, flagFor, leadLane, owedLanes, type Lane, type OwedAc
 import { linkedinFor } from "../lib/aiPeople";
 import { arrange, nextMove, overlap, planB, reorder, ROLE_LABEL, ROLES, type Arranged, type Phase, type Role } from "../lib/reachPlan";
 import { useEmailFinder } from "../hooks/useEmailFinder";
+import { useOwnAddresses } from "../hooks/useOwnAddresses";
 import { useCompanies } from "./CompanyLens";
 import { scopeOf } from "../lib/titleParts";
 import { nextOf, phaseOf, PlanBar, RoleChip, storedOf, Tier, type Step } from "./ReachPlan";
@@ -257,7 +258,8 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const view = companies.get(brand.id);
   const employees = view?.employees?.v ?? view?.estimate?.v ?? null;
   const live = useMemo(() => contacts.filter((c) => !(c as { archived_at?: string | null }).archived_at), [contacts]);
-  const arranged = useMemo(() => arrange(live.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, status: c.pipeline_status, plan: c.plan, scope: c.scope })), brand.name, { employees }), [live, brand.name, employees]);
+  const own = useOwnAddresses();
+  const arranged = useMemo(() => arrange(live.map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, status: c.pipeline_status, plan: c.plan, scope: c.scope, email: c.email })), brand.name, { employees, own, domain: brand.domain }), [live, brand.name, brand.domain, employees, own]);
   const planOf = useMemo(() => new Map(arranged.map((a) => [a.id, a])), [arranged]);
   const laneOf = useMemo(() => new Map(lanes.filter((l) => l.contact).map((l) => [l.contact!.id, l])), [lanes]);
   const phases = useMemo(() => new Map(arranged.map((a) => [a.id, laneOf.get(a.id) ? phaseOf(laneOf.get(a.id)!) : "unsent" as Phase])), [arranged, laneOf]);
@@ -355,7 +357,9 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
         onRole: (r) => setRole(a.id, r), onMove: (d) => nudge(a.id, d),
         drag: { start: () => setDragId(a.id), end: () => { setDragId(null); setOverId(null); }, over: () => { if (dragId && overId !== a.id) setOverId(a.id); }, drop: () => dropOn(a.role, a.id), dragging: dragId === a.id, target: !!dragId && overId === a.id && dragId !== a.id } }} />;
   };
-  const tier = (role: Role) => arranged.filter((a) => a.role === role);
+  // Your own address (or a teammate's) isn't one of the brand's people: its own row below, never in a tier.
+  const tier = (role: Role) => arranged.filter((a) => a.role === role && !a.rule.own);
+  const yours = arranged.filter((a) => a.rule.own).map((a) => laneOf.get(a.id)).filter((l): l is Lane => !!l?.contact);
   const next = lead ? flagFor(lead.state) : null;
   const known = useMemo(() => new Set(lanes.map((l) => l.email).filter(Boolean).map((e) => String(e).toLowerCase())), [lanes]);
   // One person said no for themselves, others are still open: the brand isn't closed — you decide.
@@ -366,7 +370,8 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const askClose = saidNo.length > 0 && stillOpen.length > 0 && brand.pipeline_status !== "denied" && brand.pipeline_status !== "signed" && !kept;
   const { toast } = useToast();
   // People with no country: Autopilot can't place them in their own working day (it falls back to yours).
-  const noCountry = contacts.filter((c) => !(c.country || "").trim() && c.pipeline_status !== "denied");
+  const ownIds = new Set(arranged.filter((a) => a.rule.own).map((a) => a.id));
+  const noCountry = contacts.filter((c) => !(c.country || "").trim() && c.pipeline_status !== "denied" && !ownIds.has(c.id));
   const hp = readAutopilot(prefs?.autopilot).brand_hours;
   const hoursLabel = `${hp.from}–${hp.to}${hp.workdays ? " Mon–Fri" : ""}`;
   const closeBrand = () => {
@@ -396,6 +401,11 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
       <span className="bpp-missing-ico" aria-hidden="true"><AlertTriangle size={16} /></span>
       <div><strong>{noCountry.length === 1 ? `${noCountry[0].first_name || "One person"} has no country` : `${noCountry.length} people have no country`}</strong><small>Autopilot only emails brand people inside their own working hours ({hoursLabel}). Without a country it goes by your clock — add where each person works (not where {brand.name} is based).</small></div>
       <span className="bpp-missing-list">{noCountry.slice(0, 4).map((c) => <button key={c.id} type="button" className="bpl-btn" onClick={() => onEdit(c)}><MapPin size={12} aria-hidden="true" /> {`${c.first_name} ${c.last_name}`.trim() || c.email}</button>)}{noCountry.length > 4 && <small>+{noCountry.length - 4}</small>}</span>
+    </div>}
+    {yours.length > 0 && <div className="bpp-missing" role="status">
+      <span className="bpp-missing-ico" aria-hidden="true"><AlertTriangle size={16} /></span>
+      <div><strong>{yours.length === 1 ? `${yours[0].label} is on your side, not ${brand.name}'s` : `${yours.length} saved people are on your side, not ${brand.name}'s`}</strong><small>{yours.map((l) => l.email).join(", ")} {yours.length === 1 ? "is your own address or a teammate's" : "are your own addresses or teammates'"} — left out of the email order. Usually a browser filling in your details; delete {yours.length === 1 ? "it" : "them"}.</small></div>
+      <span className="bpp-missing-list">{yours.map((l) => <button key={l.key} type="button" className="bpl-btn danger" onClick={() => remove(l)}><Trash2 size={12} aria-hidden="true" /> Delete {l.label}</button>)}</span>
     </div>}
     {arranged.length > 0 && <PlanBar brand={brand} steps={steps} undecided={tier("skip").length} move={move} onJump={jump} />}
     {twice.length > 0 && <div className="rp-twice" role="status"><AlertTriangle size={16} aria-hidden="true" /><span><strong>Same pitch twice{twice[0].team ? ` at ${twice[0].team}` : ""}</strong><small>{twice.map((t) => `${t.extra.join(" and ")} ${t.extra.length === 1 ? "is" : "are"} being chased while ${t.lead} is still in follow-ups`).join(" · ")}. They sit on the same team — let {twice[0].lead}'s run finish first.</small></span></div>}
