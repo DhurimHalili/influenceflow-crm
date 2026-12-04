@@ -1,5 +1,5 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/autopilot.test.ts
-import { assignTemplates, autopilotPool, brandAnswered, brandAutopilotPool, splitLane, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
+import { answeredInThread, assignTemplates, autopilotPool, brandAnswers, brandAutopilotPool, splitLane, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
 import { awakeAt, DEFAULT_WORK_HOURS, localWeekday, planTimes, readHours } from "./smartTime";
 import { laneCountry } from "./autopilot";
 import { countryCode, dayEndIn, dayKeyIn, dayStartIn, localMinute, offsetMin, zonesOf } from "./zones";
@@ -142,6 +142,27 @@ const stuck = autopilotPool({ creators, followups, events: asked, states, mailbo
 check("no template answers their last question → held 'no-answer' with the question, never ready", [stuck.ready.some((r) => r.id === "A"), stuck.held.find((h) => h.id === "A")?.why, stuck.held.find((h) => h.id === "A")?.asked], [false, "no-answer", "Are you still there?"]);
 check("…a template that can follow it makes them ready again", autopilotPool({ creators, followups, events: asked, states, mailboxes: ["me@agency.com"], templates: book({ 1: ["I guess you're not around. I'll come back another time."] }) }).ready.some((r) => r.id === "A"), true);
 check("weekend light day: everyone held, nobody sent", autopilotPool({ creators, followups, events, states, mailboxes: ["me@agency.com"], templates: book({ 1: ["x"] }), paused: true }).ready.length, 0);
+// PC Rehab (owner, Dec 4 2026): said no in thread A, you started thread B a month later → B is Autopilot's until they
+// answer it. A reply in B — or in A after B began, or logged since — makes it yours again.
+{
+  const at = new Date("2026-12-08T10:00:00");
+  const pc = c("P");
+  const base = [ev("P", "out", "2026-10-28T10:00:00", { thread_id: "A" }), ev("P", "in", "2026-11-02T10:00:00", { thread_id: "A", reply_kind: "no" }), ev("P", "out", "2026-12-02T09:00:00", { thread_id: "B" })];
+  // The engine's state from your emails alone (a reply would make it "reply needed"; the pool must refuse by itself).
+  const run = (list: EmailEvent[], fu: Followup[] = []) => {
+    const st = new Map([["P", followupState({ type: "creator", record: pc }, [], list.filter((e) => e.direction === "out" || e.reply_kind === "no"), rules, at)]]);
+    return autopilotPool({ creators: [pc], followups: fu, events: list, states: st, mailboxes: ["me@agency.com"], templates: book({ 1: ["Did this reach you?"] }) });
+  };
+  const p0 = run(base);
+  check("new thread after an old no → ready, in the new thread", [p0.ready.map((r) => r.threadId), p0.byHand.length], [["B"], 0]);
+  check("they answer the new thread → by hand", run([...base, ev("P", "in", "2026-12-03T10:00:00", { thread_id: "B" })]).byHand.map((b) => b.why), ["replied"]);
+  check("they answer the OLD thread after you started B → by hand", run([...base, ev("P", "in", "2026-12-03T10:00:00", { thread_id: "A" })]).byHand.map((b) => b.why), ["replied"]);
+  const logged = { id: "f1", user_id: "u", creator_id: "P", brand_id: null, kind: "reply", channel: "dm", note: "", at: "2026-12-03T10:00:00Z" } as Followup;
+  check("a reply you logged since B began → by hand", run(base, [logged]).byHand.map((b) => b.why), ["replied"]);
+  check("a reply you logged before B began → still Autopilot's", run(base, [{ ...logged, at: "2026-11-02T11:00:00Z" }]).ready.length, 1);
+  check("only one thread: an answer in it always counts", run(base.filter((e) => e.thread_id === "A").concat(ev("P", "out", "2026-12-02T09:00:00", { thread_id: "A" }))).byHand.map((b) => b.why), ["replied"]);
+  check("answeredInThread: unknown start = every answer counts", [answeredInThread([{ at: "2026-01-01T00:00:00Z", thread: "x" }], "B", ""), answeredInThread([], "B", "")], [true, false]);
+}
 check("everReplied: logged by hand counts", everReplied("A", [], [{ id: "f", user_id: "u", creator_id: "A", brand_id: null, kind: "reply", channel: "dm", note: "", at: "2026-11-10T10:00:00Z" } as Followup]), true);
 
 // ----- fill + cap ------------------------------------------------------------------------------------------
@@ -170,7 +191,7 @@ check("shift: 23:30Z on the 16th reads as 00:30 on the 17th (Kosovo wall clock)"
   const mail = [e("out", "2026-11-02T10:00:00", "anna@acme.com", "ta"), e("out", "2026-11-02T10:05:00", "press@acme.com", "tp")];
   const now = new Date("2026-11-04T12:00:00");
   const book = { 1: [{ id: "b-1", name: "B", text: "Hi {first_name}, did this reach {company}?" }], 2: [], 3: [], 4: [] } as TemplateBook;
-  const run = (events: typeof mail, extra: Partial<Parameters<typeof brandAutopilotPool>[0]> = {}) => brandAutopilotPool({ brands: [{ brand: brand as never, lanes: brandLanes(brand, [anna] as never, events as never, [], R, now), answered: brandAnswered("b1", events as never, []) }], mailboxes: ["me@agency.com"], templates: book, ...extra });
+  const run = (events: typeof mail, extra: Partial<Parameters<typeof brandAutopilotPool>[0]> = {}) => brandAutopilotPool({ brands: [{ brand: brand as never, lanes: brandLanes(brand, [anna] as never, events as never, [], R, now), answered: brandAnswers("b1", events as never, []) }], mailboxes: ["me@agency.com"], templates: book, ...extra });
   const p = run(mail);
   check("brand pool: Anna's 1st follow-up can go, to her address, in her thread", p.ready.map((r) => [r.brand?.to, r.threadId, r.round]), [["anna@acme.com", "ta", 1]]);
   check("brand pool: an address you never saved waits for you", p.held.map((h) => h.why), ["unsaved"]);
@@ -179,6 +200,8 @@ check("shift: 23:30Z on the 16th reads as 00:30 on the 17th (Kosovo wall clock)"
   check("brand pool: anyone at the brand answered → nobody there is written by Autopilot", [replied.ready.length, replied.byHand.length >= 0], [0, true]);
   const ooo = run([...mail, e("in", "2026-11-02T10:01:00", "anna@acme.com", "ta", { reply_kind: "auto" })]);
   check("brand pool: an out-of-office doesn't stop it", ooo.ready.length, 1);
+  const oldNo = run([e("out", "2026-10-01T10:00:00", "press@acme.com", "old"), e("in", "2026-10-02T09:00:00", "press@acme.com", "old", { reply_kind: "no" }), ...mail]);
+  check("brand pool: a no from before Anna's thread began doesn't stop her new thread", oldNo.ready.map((r) => r.brand?.to), ["anna@acme.com"]);
   check("brand pool: no brand template → held", run(mail, { templates: { 1: [], 2: [], 3: [], 4: [] } as TemplateBook }).held.map((h) => h.why).includes("no-template"), true);
   check("brand pool: queued lane isn't planned twice", run(mail, { queued: new Set(["b1|p:p1"]) }).ready.length, 0);
   check("brand pool: a bounced address is held", run(mail, { bounced: new Set(["anna@acme.com"]) }).held.map((h) => h.why).includes("bounced"), true);

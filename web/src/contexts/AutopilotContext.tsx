@@ -3,7 +3,7 @@ import { useAuth } from "./AuthContext";
 import { useData } from "./DataContext";
 import { invoke, useGmail } from "./GmailContext";
 import { hasSupabase, supabase } from "../lib/supabase";
-import { autopilotPool, brandAnswered, brandAutopilotPool, brandHoursOf, laneId, readAutopilot, readTemplates, type Pool, type Round } from "../lib/autopilot";
+import { autopilotPool, brandAnswers, brandAutopilotPool, brandHoursOf, laneId, readAutopilot, readTemplates, type Pool, type Round } from "../lib/autopilot";
 import { brandLanes } from "../lib/followupEngine";
 import { brandRulesOf } from "../lib/prefs";
 import type { BrandContact, EmailEvent, Followup } from "../types";
@@ -153,7 +153,7 @@ export function AutopilotProvider({ children }: { children: ReactNode }) {
     for (const e of data.emailEvents || []) if (e.entity_type === "brand" && ids.has(e.entity_id)) { const l = ev.get(e.entity_id); if (l) l.push(e); else ev.set(e.entity_id, [e]); }
     for (const f of data.followups) if (f.brand_id && ids.has(f.brand_id)) { const l = fu.get(f.brand_id); if (l) l.push(f); else fu.set(f.brand_id, [f]); }
     for (const c of data.contacts) if (ids.has(c.brand_id)) { const l = people.get(c.brand_id); if (l) l.push(c); else people.set(c.brand_id, [c]); }
-    const brands = live.filter((b) => ev.has(b.id)).map((b) => ({ brand: b, lanes: brandLanes(b, people.get(b.id) || [], ev.get(b.id) || [], fu.get(b.id) || [], brandRules), answered: brandAnswered(b.id, ev.get(b.id) || [], fu.get(b.id) || []) }));
+    const brands = live.filter((b) => ev.has(b.id)).map((b) => ({ brand: b, lanes: brandLanes(b, people.get(b.id) || [], ev.get(b.id) || [], fu.get(b.id) || [], brandRules), answered: brandAnswers(b.id, ev.get(b.id) || [], fu.get(b.id) || []) }));
     const addr = new Set<string>();
     for (const w of wrong.values()) if (w.kind === "brand" && w.address) addr.add(w.address.toLowerCase());
     return brandAutopilotPool({ brands, mailboxes: sendBoxes, templates: brandTemplates, queued: brandSkip, paused: chase.today.followupsPaused, bounced: addr, hours: brandHours });

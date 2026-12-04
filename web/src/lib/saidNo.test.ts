@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/saidNo.test.ts
-import { latestReplies, notInterested, noVerdict, replyQuote } from "./saidNo.ts";
+import { latestReplies, notInterested, noVerdict, replyQuote, threadsStarted } from "./saidNo.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -34,5 +34,22 @@ eq("a later normal reply wins over an older no", noVerdict({ id: "c3", pipeline_
 eq("hand-set Denied with no email no = denied", notInterested({ id: "c4", pipeline_status: "denied" }, null), "denied");
 eq("nothing to say", notInterested({ id: "c5", pipeline_status: "contacted" }, null), null);
 eq("quote keeps only their words", replyQuote(han), "Hi, Not at the moment. Thanks, Han");
+
+// ---- PC Rehab (Dec 4 2026): no in thread A on Nov 2, you start thread B on Dec 2 → a fresh try, no "Said no" tag
+const pcNo = ev("pc", "in", "2026-11-02T10:00:00.000Z", { reply_kind: "no", thread_id: "A" });
+const pc = [ev("pc", "out", "2026-10-28T10:00:00.000Z", { thread_id: "A" }), pcNo, ev("pc", "out", "2026-12-02T09:00:00.000Z", { thread_id: "B" })];
+const reopened = { id: "pc", pipeline_status: "contacted" as const, status_source: "gmail" as const, status_updated_at: "2026-12-02T09:00:00.000Z" };
+eq("new thread after the no: no tag", notInterested(reopened, noVerdict(reopened, latestReplies(pc).get("pc"), threadsStarted(pc).get("pc"))), null);
+eq("…without the thread starts (old callers): still the no", noVerdict(reopened, latestReplies(pc).get("pc"))?.level, "no");
+const pcNo2 = ev("pc", "in", "2026-12-03T10:00:00.000Z", { reply_kind: "no", thread_id: "B" });
+eq("they say no in the new thread too: tagged again", noVerdict(reopened, latestReplies([...pc, pcNo2]).get("pc"), threadsStarted([...pc, pcNo2]).get("pc"))?.level, "no");
+const oldAgain = ev("pc", "in", "2026-12-03T10:00:00.000Z", { reply_kind: "no", thread_id: "A" });
+eq("a new no in the OLD thread after you started B: tagged", noVerdict(reopened, latestReplies([...pc, oldAgain]).get("pc"), threadsStarted([...pc, oldAgain]).get("pc"))?.level, "no");
+const sameThread = [pcNo, ev("pc", "out", "2026-12-02T09:00:00.000Z", { thread_id: "A" })];
+eq("a reply in the same thread after the no is no new thread", noVerdict(reopened, pcNo, threadsStarted(sameThread).get("pc"))?.level, "no");
+const scheduledOnly = [pcNo, ev("pc", "out", "2026-12-09T09:00:00.000Z", { thread_id: "B", scheduled: true })];
+eq("a new thread only scheduled in Gmail: still the no", noVerdict(reopened, pcNo, threadsStarted(scheduledOnly).get("pc"))?.level, "no");
+const deniedStill = { id: "pc", pipeline_status: "denied" as const, status_source: "manual" as const, status_updated_at: "2026-11-03T09:00:00.000Z" };
+eq("still Denied by you: the status decides", notInterested(deniedStill, noVerdict(deniedStill, pcNo, threadsStarted(pc).get("pc"))), "denied");
 
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all said-no tests pass");
