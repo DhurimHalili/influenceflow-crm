@@ -1,15 +1,16 @@
 // Which words get answers (owner, Dec 5 2026 — "subject scores, and which follow-ups are the best, for influencers
-// and brands — precise"). The numbers come from the database (`outreach_scores()`, migration 20261217000000): every
-// conversation you started with its subject and whether they answered, and every follow-up with whether it was the
-// email they answered. Here: which of your subject lines each sent subject is (tokens like {first_name} match the
+// and brands — precise"). The numbers come from the database (`outreach_scores()`, migration 20261218000000), cold
+// mail only (people who had never answered you): every conversation you started with its subject and whether they
+// answered, and per follow-up template how many went out with its words (by Autopilot or by you) and how many of
+// those got the answer. Here: which of your subject lines each sent subject is (tokens like {first_name} match the
 // name that was filled in), the totals per line / template, and which one is best so far.
 // Pure; Settings → First email, Follow-up templates and Email templates show it (hooks/useOutreachScores.ts).
 
 export type Kind = "creator" | "brand";
 /** A conversation you started: who, the subject it went with, whether they answered, whether every answer was a no. */
 export type First = { kind: Kind; subject: string; answered: boolean; no: boolean; at: string };
-/** Follow-ups grouped: one Autopilot template (`template` = its id), or everything written yourself (`template` ""). */
-export type FollowRow = { kind: Kind; round: number; template: string; name: string; sent: number; answered: number; no: number };
+/** One follow-up template's numbers (`template` = its id); `removed` = Autopilot sent it, and it has since been deleted. */
+export type FollowRow = { kind: Kind; round: number; template: string; name: string; sent: number; answered: number; no: number; removed: boolean };
 export type Scores = { firsts: First[]; follow: FollowRow[] };
 export type Tally = { sent: number; answered: number; no: number };
 
@@ -35,8 +36,9 @@ export function readScores(raw: unknown): Scores {
     const kind = kindOf(x[0]);
     if (!kind) continue;
     const sent = int(x[4]), answered = Math.min(int(x[5]), sent), no = Math.min(int(x[6]), answered);
-    if (!sent) continue;
-    follow.push({ kind, round: int(x[1]), template: typeof x[2] === "string" ? x[2] : "", name: typeof x[3] === "string" ? x[3] : "", sent, answered, no });
+    const template = typeof x[2] === "string" ? x[2] : "";
+    if (!sent || !template) continue;
+    follow.push({ kind, round: int(x[1]), template, name: typeof x[3] === "string" ? x[3] : "", sent, answered, no, removed: x[7] === true });
   }
   return { firsts, follow };
 }
@@ -93,15 +95,38 @@ export function subjectTallies(lines: string[], firsts: First[], kinds: Kind[]):
   return out;
 }
 
-/** A follow-up template's numbers (every follow-up it went out as), or zeros. */
+/** A follow-up template's numbers (every follow-up that went out with it), or zeros. */
 export function templateTally(follow: FollowRow[], kind: Kind, template: string): Tally {
   return sum(follow.filter((f) => f.kind === kind && f.template === template && template !== ""));
 }
 
-/** What you wrote yourself at this follow-up (round 6 = 6th or later), for comparison. */
-export function handTally(follow: FollowRow[], kind: Kind, round: number): Tally {
-  return sum(follow.filter((f) => f.kind === kind && f.template === "" && f.round === round));
+/**
+ * A follow-up template's words as the server compares them (migration 20261218000000): lower case, curly quotes
+ * straightened, everything but letters, digits, ' and {tokens} gone, single spaces. Two templates with the same words
+ * can't be told apart in mail you sent by hand.
+ */
+export function templateWords(text: string): string {
+  return String(text || "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').toLowerCase().replace(/[^\p{L}\p{N}{}_' ]+/gu, " ").replace(/\s+/g, " ").trim();
 }
+
+/** Gmail keeps ~200 characters of each email (its snippet); past this many characters of words a template isn't looked for. */
+export const HAND_MATCH_MAX = 150;
+
+/**
+ * Why copies of this template you sent by hand can't be found (the server skips the same ones), or "" when they can:
+ * too long for Gmail's preview, more than 6 {tokens}, or under 8 letters of its own (it would fit too much mail).
+ */
+export function handMatchIssue(text: string): "" | "long" | "tokens" | "short" {
+  const w = templateWords(text);
+  if (!w) return "";
+  if (w.length > HAND_MATCH_MAX) return "long";
+  if ((w.match(/\{/g) || []).length > 6) return "tokens";
+  if (w.replace(/\{[a-z_]+\}|\s/g, "").length < 8) return "short";
+  return "";
+}
+
+/** Several tallies added up (e.g. all of one follow-up's templates). */
+export const sumTallies = (rows: Tally[]): Tally => sum(rows);
 
 const sum = (rows: Tally[]): Tally => rows.reduce((a, r) => ({ sent: a.sent + r.sent, answered: a.answered + r.answered, no: a.no + r.no }), { sent: 0, answered: 0, no: 0 });
 
