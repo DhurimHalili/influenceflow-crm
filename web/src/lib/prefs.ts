@@ -3,6 +3,7 @@ import { readGuard } from "./mailboxGuard";
 import { normalizeCriteria } from "./criteria";
 import { normalizeWeekend } from "./dayMode";
 import { readTemplate } from "./replyTemplate";
+import { readFirstEmail } from "./firstEmail";
 import { readAutopilot, readTemplates } from "./autopilot";
 import { isDayKey, readRamp } from "./goalRamp";
 import { rulesFrom } from "./followupEngine";
@@ -117,6 +118,7 @@ export const normalizePreferences =(value: unknown): WorkspacePreferences => {
     email_signature: typeof v.email_signature === "string" ? v.email_signature : "",
     // Kept through every load and save (it used to be dropped as an unknown key).
     ...(v.reply_template !== undefined ? { reply_template: readTemplate(v.reply_template) } : {}),
+    ...(v.brand_first_email !== undefined ? { brand_first_email: readFirstEmail(v.brand_first_email) } : {}),
     ...(v.followup_templates !== undefined ? { followup_templates: readTemplates(v.followup_templates) } : {}),
     ...(v.brand_followup_templates !== undefined ? { brand_followup_templates: readTemplates(v.brand_followup_templates) } : {}),
     ...(v.autopilot !== undefined ? { autopilot: readAutopilot(v.autopilot) } : {}),

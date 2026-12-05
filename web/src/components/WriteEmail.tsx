@@ -7,6 +7,7 @@ import { useToast } from "../contexts/ToastContext";
 import { useChase } from "../hooks/useChase";
 import { emailPlan, when, type Upcoming } from "../lib/emailAction";
 import { readTemplate, templateFor } from "../lib/replyTemplate";
+import { fillFirst, firstEmailCompose, readFirstEmail, type FirstVars } from "../lib/firstEmail";
 import { useAutopilot } from "../contexts/AutopilotContext";
 import { ordinal, type FollowupState } from "../lib/followupEngine";
 import type { EmailEvent } from "../types";
@@ -61,6 +62,12 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
     if (c) return `${c.first_name} ${c.last_name}`.trim();
     return data.creators.find((x) => x.id === recordId)?.name || data.brands.find((x) => x.id === recordId)?.name || "";
   }, [data.contacts, data.creators, data.brands, recordId, to]);
+  // First email to a brand person (lib/firstEmail.ts): their name from the CRM person, never from the address.
+  const firstVars = useMemo<FirstVars>(() => {
+    const low = to.toLowerCase();
+    const c = data.contacts.find((x) => x.brand_id === recordId && (x.email || "").toLowerCase() === low);
+    return { first_name: c?.first_name, last_name: c?.last_name, company: data.brands.find((b) => b.id === recordId)?.name, my_name: data.profile.display_name, agency: prefs?.agency_name };
+  }, [data.contacts, data.brands, data.profile.display_name, prefs?.agency_name, recordId, to]);
   const plan = useMemo(() => emailPlan({ events: lane ? lane.events : (events || []).filter((e) => e.entity_id === recordId), state, mailboxes: boxes.map((m) => m.email) }), [events, recordId, state, boxes, lane]);
 
   useEffect(() => {
@@ -73,7 +80,15 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
   }, [open]);
 
-  if (!gmail.connected) return <a className="write-plain" href={`mailto:${to}`} onClick={(e) => { e.preventDefault(); mail.compose({ to }); }}>Send email <ExternalLink size={13} /></a>;
+  // Nothing sent or scheduled to this brand person yet → Write email opens with your first email, when it's on.
+  const firstSaved = type === "brand" ? readFirstEmail(prefs?.brand_first_email) : undefined;
+  const isFirst = type === "brand" && plan.mode === "write" && !plan.thread && !plan.upcoming.length;
+  const first = isFirst ? firstEmailCompose(prefs?.brand_first_email, firstVars) : null;
+  const write = (mailbox?: string) => {
+    mail.compose({ to, mailbox, name: whoName, ...(first ? { subject: first.subject || undefined, body: first.body } : {}) });
+    if (first?.cut) toast("Your first email is longer than a mail link carries — the end was left out. Shorten it in Settings → First email.", "error", { label: "Edit it", run: () => navigate("/app/settings#first-email") });
+  };
+  if (!gmail.connected) return <a className="write-plain" href={`mailto:${to}`} onClick={(e) => { e.preventDefault(); write(); }}>Send email <ExternalLink size={13} /></a>;
 
   const thread = plan.thread;
   const box = plan.mailbox;
@@ -131,7 +146,15 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
   const Icon = busy ? Loader2 : plan.mode === "reply" ? CornerUpLeft : plan.mode === "fresh" ? MailPlus : Mail;
   const label = busy ? "Opening reply…" : plan.mode === "reply" ? "Reply" : plan.mode === "fresh" ? "Write new email" : "Write email";
   const inApp = mail.choice === "ask" ? "the app you pick" : mail.choice === "web" ? "Gmail" : mail.nameOf(mail.choice);
-  const hint = plan.mode === "reply" ? `Opens “${thread?.subject || "the conversation"}” in ${inApp} (${box}) with a reply to the newest message ${usesTpl ? "that starts with your reply template" : "ready to type"}` : plan.mode === "fresh" ? `A new email in ${inApp} from ${box} — starts a fresh thread` : `Opens a new email in ${inApp}${mail.choice === "web" ? ` as ${box}` : ""}. Sync picks up what you send.`;
+  const hint = plan.mode === "reply" ? `Opens “${thread?.subject || "the conversation"}” in ${inApp} (${box}) with a reply to the newest message ${usesTpl ? "that starts with your reply template" : "ready to type"}` : plan.mode === "fresh" ? `A new email in ${inApp} from ${box} — starts a fresh thread` : `Opens a new email in ${inApp}${mail.choice === "web" ? ` as ${box}` : ""}${first ? `, starting with your first email to ${firstVars.first_name?.trim() || "them"}` : ""}. Sync picks up what you send.`;
+  const flipFirst = () => {
+    if (!firstSaved) return;
+    const next = { ...firstSaved, on: !firstSaved.on };
+    data.updateProfile({ preferences: { ...prefs, brand_first_email: next } });
+    toast(next.on ? "Write email to someone new at a brand starts with your first email" : "Write email opens blank", "success", { label: "Undo", run: () => data.updateProfile({ preferences: { ...prefs, brand_first_email: firstSaved } }) });
+  };
+  // The first two lines it opens with, for this person — so the menu shows what you'll get.
+  const firstPeek = (() => { const ls = firstSaved?.text.trim() ? fillFirst(firstSaved.text, firstVars).split("\n").filter((l) => l.trim()) : []; return ls.length > 2 ? `${ls[0]} … ${ls[ls.length - 1]}` : ls.join(" "); })();
   const strong = plan.status.tone === "theirs" || plan.status.tone === "due" || plan.status.tone === "fresh";
   // The reply template switch for this kind of record (influencers: on/off · brands: the "brands too" tick).
   const flipTemplate = () => {
@@ -147,7 +170,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
     <div className="write-line"><div className="write-row">
       {plan.mode === "reply"
         ? <button type="button" className="write-go" onClick={reply} disabled={busy} title={hint} aria-busy={busy}>{main}</button>
-        : <a className="write-go" href={gmailComposeUrl(to, box)} target="_blank" rel="noopener noreferrer" title={hint} onClick={(e) => { e.preventDefault(); mail.compose({ to, mailbox: box, name: whoName }); }}>{main}</a>}
+        : <a className="write-go" href={gmailComposeUrl(to, box, first?.subject, first?.body)} target="_blank" rel="noopener noreferrer" title={hint} onClick={(e) => { e.preventDefault(); write(box); }}>{main}</a>}
       <button type="button" className="write-more" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} aria-label="More ways to email"><ChevronDown size={14} /></button>
       {open && <div className="write-menu" role="menu">
         {plan.mode === "fresh" && thread && <button type="button" role="menuitem" onClick={reply}><CornerUpLeft size={14} aria-hidden="true" /><span>Reply in the old thread<small>“{thread.subject || "No subject"}”</small></span></button>}
@@ -159,8 +182,15 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
             : null}
           <button type="button" role="menuitem" onClick={() => { setOpen(false); navigate("/app/settings#reply"); }}><PenLine size={14} aria-hidden="true" /><span>{tpl.text.trim() ? "Edit the template" : "Write a reply template"}<small>{!tpl.text.trim() ? "Replies start with your words — off until you turn it on" : type === "brand" && !tpl.on ? "It's off — turn it on in Settings first" : "Settings → Reply template"}</small></span></button>
         </>}
+        {isFirst && firstSaved && <>
+          <span className="write-menu-head">First email</span>
+          {firstSaved.text.trim()
+            ? <button type="button" role="menuitemcheckbox" aria-checked={firstSaved.on} className={`write-tpl${firstSaved.on ? " on" : ""}`} onClick={flipFirst}><span className="write-tick" aria-hidden="true">{firstSaved.on && <Check size={12} />}</span><span>Start with my first email<small className="write-tpl-text">{firstPeek}</small></span></button>
+            : null}
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); navigate("/app/settings#first-email"); }}><PenLine size={14} aria-hidden="true" /><span>{firstSaved.text.trim() ? "Edit my first email" : "Write my first email"}<small>{firstSaved.text.trim() ? "Settings → First email to brands" : "Hi {first_name}, your sign-off, a P.S. — Write email opens with it"}</small></span></button>
+        </>}
         <span className="write-menu-head">{thread ? "New email from" : "Write from"}</span>
-        {boxes.map((m) => <a role="menuitem" key={m.id} href={gmailComposeUrl(to, m.email)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); setOpen(false); mail.compose({ to, mailbox: m.email, name: whoName }); }}><MailPlus size={14} aria-hidden="true" /><span>{m.email}{m.email === box && <small>{thread ? "where the conversation is" : "last used"}</small>}</span></a>)}
+        {boxes.map((m) => <a role="menuitem" key={m.id} href={gmailComposeUrl(to, m.email, first?.subject, first?.body)} target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); setOpen(false); write(m.email); }}><MailPlus size={14} aria-hidden="true" /><span>{m.email}{m.email === box && <small>{thread ? "where the conversation is" : "last used"}</small>}</span></a>)}
         <button type="button" role="menuitem" className="write-app" onClick={() => { setOpen(false); mail.pick(); }}><Smartphone size={14} aria-hidden="true" /><span>{mail.choice === "ask" ? "Ask which app every time" : `Opens in ${mail.nameOf(mail.choice)}`}<small>{mail.choice !== "web" && mail.choice !== "ask" && many ? "Pick the account in the app · " : ""}Change the app for this device</small></span></button>
         {autoByHand && <p className="write-menu-note"><PlaneTakeoff size={13} aria-hidden="true" />{autoByHand.why === "marked" ? "Autopilot skips them — you marked them Replied (no reply is on file). This follow-up is yours, or set them back to Contacted on the profile." : autoByHand.why === "conversation" ? "Autopilot skips them — the deal moved past outreach, so this follow-up is yours to write." : "Autopilot skips them — they answered in this thread, so this follow-up is yours to write."}</p>}
       </div>}
@@ -173,7 +203,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
       {autoWaiting.status === "pending" && <button type="button" onClick={() => void auto.cancel({ id: autoWaiting.id }).then((r) => toast(r.ok ? "Cancelled — it won't be sent" : r.message, r.ok ? "success" : "error"))} aria-label="Cancel this follow-up"><X size={14} /> Cancel</button>}
     </p>}
     {sheet && <FollowupSheet creatorId={recordId} name={data.creators.find((c) => c.id === recordId)?.name || "them"} open={sheet} onClose={() => setSheet(false)} />}
-    {(!plan.upcoming.length || strong) && <p className={`write-status tone-${plan.status.tone}`}><i aria-hidden="true" /><span>{plan.status.text}{plan.mode !== "write" && thread?.subject && <small title={thread.subject}>in “{thread.subject}”</small>}</span></p>}
+    {(!plan.upcoming.length || strong) && <p className={`write-status tone-${plan.status.tone}`}><i aria-hidden="true" /><span>{plan.status.text}{plan.mode !== "write" && thread?.subject && <small title={thread.subject}>in “{thread.subject}”</small>}{first && <small>Opens with your first email</small>}</span></p>}
     {plan.upcoming.map((u) => <p key={u.gmailId} className={`write-sched${u.crossed ? " crossed" : ""}`}>
       <CalendarClock size={14} aria-hidden="true" />
       <span><b>{KIND[u.kind]} scheduled</b> · {when(u.at, new Date())}{many && u.mailbox ? ` · ${short(u.mailbox)}` : ""}{u.crossed && <em>Goes out after their reply — cancel it under Follow-ups & replies</em>}</span>

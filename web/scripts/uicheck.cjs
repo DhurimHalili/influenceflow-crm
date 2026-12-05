@@ -91,6 +91,10 @@ if (process.env.FIX) {
   events.push(ev('out', 2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 0.2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 1, 'b11', 'emma@logitech.com', 'le'), ev('out', 1, 'b11', 'magdalena@logitech.com', 'lk'));
   profile.preferences.followup_templates = { 1: [{ id: 'tpl-001', name: '1st · A', text: 'Just checking this reached you, {first_name}.' }], 2: [], 3: [], 4: [] };
   profile.preferences.ai_spend = { paid: !process.env.FREEPLAN, monthly: 10 };
+  // First email to brands (Dec 5 2026): two people at Vortex never emailed — "maya" (lowercase in the CRM, an address that
+  // doesn't say Maya) and someone with no first name. FIRST=1 switches the template on (FIRST=off: saved but off).
+  contacts.push(contact('v1', 'b4', 'maya', 'chen', 'Influencer Marketing Manager', 'mc.partnerships@vortexgear.com', { pipeline_status: 'new', date_contacted: null, created_at: iso(now - day) }), contact('v2', 'b4', '', 'Lindqvist', 'Creator Partnerships', 'creators.team@vortexgear.com', { pipeline_status: 'new', date_contacted: null }));
+  if (process.env.FIRST) profile.preferences.brand_first_email = { on: process.env.FIRST !== 'off', subject: 'Creators for {company}', text: 'Hi {first_name},\n\n\n\nKind regards,\n{my_first_name}\n\nP.S. If someone else handles sponsorships, could you point me their way?' };
   profile.preferences.autopilot = { brands: true, brand_hours: { from: '08:00', to: '17:00', workdays: true } };
   profile.preferences.daily_email_goal = 30; profile.preferences.goal_skip = { week: new Date(now - ((new Date(now).getDay() + 6) % 7) * day).toISOString().slice(0, 10), total: 30 };
   const cr = (id, name, st, extra = {}) => ({ id, user_id: U, name, contact_email: `${id}@mail.com`, channel_link: `https://youtube.com/@${id}`, niche: 'Tech', avg_views: 42000, platform: 'YouTube', pipeline_status: st, on_roster: false, date_contacted: iso(now - 12 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 30 * day), updated_at: iso(now - day), status_updated_at: iso(now - 12 * day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'United States', ...extra });
