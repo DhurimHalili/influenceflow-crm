@@ -6,6 +6,8 @@
 // (a shared inbox is saved as a person too), a mailbox that can send. Right before each send it is checked again here
 // (`brandReason`) and the Gmail thread is read fresh (autopilot.ts `sendOne`): anyone at the brand answering,
 // an email you wrote them yourself, a scheduled one in Gmail, the switch turned off — and it doesn't go.
+// The night fill sends brand follow-ups FIRST (owner, Dec 5 2026 — "brand follow-ups, then influencer follow-ups"),
+// when brand sending is on and a brand template exists for that follow-up (`fillFor` in autopilot.ts).
 // Reads only the live brands' rows (never whole tables). Nothing here logs addresses, names or email text.
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
@@ -105,9 +107,10 @@ export function brandPoolOf(w: World, bw: BrandWorld, rows: Row[], queued: Set<s
 }
 
 /** Brand people with a follow-up waiting — or that Autopilot is done with today (same rule as influencers). */
-export async function brandQueued(admin: Admin, userId: string, day: string): Promise<Set<string>> {
+export async function brandQueued(admin: Admin, userId: string, day: string, opts: { fill?: boolean } = {}): Promise<Set<string>> {
   const { data } = await admin.from("autosend_queue").select("brand_id, lane_key, status, reason, day").eq("user_id", userId).not("brand_id", "is", null).or(`status.in.(pending,sending),day.eq.${day}`).limit(3000);
-  const back = new Set(["goal_met", "fill_off", "day_over", "by_you", "brands_off"]);
+  // One YOU cancelled stays out of the night fill (you meant "not tonight"), but "Send for me" can plan it again.
+  const back = new Set(["goal_met", "fill_off", "day_over", "brands_off", ...(opts.fill ? [] : ["by_you"])]);
   return new Set(((data || []) as { brand_id: string; lane_key: string; status: string; reason: string }[])
     .filter((r) => r.status === "pending" || r.status === "sending" || r.status !== "cancelled" || !back.has(r.reason))
     .map((r) => laneId(r.brand_id, r.lane_key)));

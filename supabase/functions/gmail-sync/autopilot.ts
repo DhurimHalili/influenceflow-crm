@@ -30,7 +30,7 @@ import { rankFollowups, QuotaExhausted } from "../_shared/ai.ts";
 import { asMember } from "../_shared/keyring.ts";
 import { bodyOf, headerOf, htmlToText, isMine, pickSendAs, pickTarget, quoteAttr, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import type { Creator, EmailEvent, Followup, FollowupRules } from "../../../web/src/lib/autopilot.ts";
-import { brandReason, cancelBrandOnReply, loadBrandWorld, threadStarts, type BrandWorld } from "./brandAutopilot.ts";
+import { brandPoolOf, brandQueued, brandReason, cancelBrandOnReply, loadBrandWorld, threadStarts, type BrandWorld } from "./brandAutopilot.ts";
 
 type Admin = SupabaseClient;
 export type Row = { id: string; user_id: string; email: string | null; scopes: string; send_day?: string | null; send_count?: number };
@@ -391,7 +391,7 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
     if (!w.brandWorld) return "status";
     // Brand people: only inside their working hours, whatever was planned (a late cron, a changed setting).
     if (!awakeAt(zones.length ? zones : [w.tz], now, w.brandWorld.hours)) return "their_off_hours";
-    return brandReason(q as never, w, w.brandWorld, await ourSends(admin, w.userId, q), now);
+    return brandReason(q as never, w, w.brandWorld, await ourSends(admin, w.userId, q), now) || await fillReason(admin, q, w, now);
   }
   const c = w.creators.find((x) => x.id === q.creator_id);
   if (!c) return "status";
@@ -409,13 +409,16 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
   if (mine.some((e) => e.direction === "out" && !ours.has(e.gmail_id) && new Date(e.at).getTime() > queuedAt && !e.scheduled)) return "you_followed_up";
   if (mine.some((e) => e.direction === "out" && e.scheduled && new Date(e.at).getTime() > now)) return "scheduled_in_gmail";
   if (w.followups.some((f) => f.creator_id === q.creator_id && f.kind === "followup" && new Date(f.at).getTime() > queuedAt)) return "you_followed_up";
-  if (q.origin === "fill") {
-    if (!w.auto.fill) return "fill_off";
-    const { done, later } = await doneToday(admin, w.userId, w.tz, now);
-    const { data: before } = await admin.from("autosend_queue").select("id").eq("user_id", w.userId).in("status", ["pending", "sending"]).lt("send_at", q.send_at).neq("id", q.id).limit(500);
-    if (done + later + (before || []).length >= w.goal) return "goal_met";
-  }
-  return "";
+  return fillReason(admin, q, w, now);
+}
+
+/** A night-fill follow-up (influencer or brand) only goes while the fill is on and your goal still needs it. */
+async function fillReason(admin: Admin, q: QueueRow, w: World, now: number): Promise<string> {
+  if (q.origin !== "fill") return "";
+  if (!w.auto.fill) return "fill_off";
+  const { done, later } = await doneToday(admin, w.userId, w.tz, now);
+  const { data: before } = await admin.from("autosend_queue").select("id").eq("user_id", w.userId).in("status", ["pending", "sending"]).lt("send_at", q.send_at).neq("id", q.id).limit(500);
+  return done + later + (before || []).length >= w.goal ? "goal_met" : "";
 }
 
 /**
@@ -626,16 +629,37 @@ export async function fillFor(admin: Admin, kit: Kit, userId: string, prefs: Pre
   const from = Math.max(now, startMs);
   // Who fits tonight AND inside each mailbox's room for today — so "short" never asks for more than the limits allow.
   const room = roomMap(await mailboxDays(admin, w, rows, now));
-  const placed = new Set(planTimes(pool.ready.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt })), { now, userZone: tz, from, taken }).placed.map((p) => p.id));
-  const can = pickWithin(pool.ready.filter((r) => placed.has(r.id)), DAY_MAX, room).length;
-  const n = fillNeed({ goal: w.goal, doneToday: done + later + unsynced, pendingToday: pending.length, autoToday, cap, available: can });
+  const fits = (ready: Ready[]) => { const ok = new Set(planTimes(ready.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, ...(r.hours ? { hours: r.hours } : {}) })), { now, userZone: tz, from, taken }).placed.map((p) => p.id)); return ready.filter((r) => ok.has(r.id)); };
+  const doneNow = done + later + unsynced;
+  // Brand follow-ups go first (owner, Dec 5 2026): only with brand sending on and a brand template for that follow-up,
+  // inside each person's working hours. Their rows are read only while the goal still needs someone tonight.
+  const brands = auto.brands && hasTemplates(readTemplates((prefs as { brand_followup_templates?: unknown }).brand_followup_templates)) && w.goal - doneNow - pending.length > 0
+    ? await brandFill(admin, w, rows, day, now) : null;
+  const brandFits = brands ? fits(brands.pool.ready) : [];
+  const can = pickWithin([...brandFits, ...fits(pool.ready)], DAY_MAX, room).length;
+  const n = fillNeed({ goal: w.goal, doneToday: doneNow, pendingToday: pending.length, autoToday, cap, available: can });
   let made = 0;
-  if (n.allowed > 0) {
-    const plan = await planFor(admin, kit, w, rows, pool.ready, { now, count: n.allowed, from, taken, room });
-    made = (await insertQueue(admin, userId, tz, plan.rows, "fill", null)).made;
+  if (n.allowed > 0 && brands && brandFits.length) {
+    const plan = await planFor(admin, kit, { ...w, templates: brands.world.templates, brandWorld: brands.world }, rows, brands.pool.ready, { now, count: n.allowed, from, taken, room });
+    made += (await insertQueue(admin, userId, tz, plan.rows, "fill", null)).made;
+    // What the brands took: their send times and each mailbox's room.
+    for (const r of plan.rows) { taken.push({ mailbox: r.mailbox, at: r.at }); const m = r.mailbox.toLowerCase(); room.set(m, Math.max(0, (room.get(m) ?? 0) - 1)); }
+  }
+  if (n.allowed - made > 0) {
+    const plan = await planFor(admin, kit, w, rows, pool.ready, { now, count: n.allowed - made, from, taken, room });
+    made += (await insertQueue(admin, userId, tz, plan.rows, "fill", null)).made;
   }
   await save({ need: n.need, short: n.short, available: can, note: "" });
   return made;
+}
+
+const hasTemplates = (t: TemplateBook) => ([1, 2, 3, 4] as Round[]).some((r) => t[r].length > 0);
+
+/** The brand people the night fill may follow up tonight (not waiting, not done with today, not cancelled by you). */
+async function brandFill(admin: Admin, w: World, rows: Row[], day: string, now: number) {
+  const world = await loadBrandWorld(admin, w);
+  if (!world.on) return null;
+  return { world, pool: brandPoolOf(w, world, rows, await brandQueued(admin, w.userId, day, { fill: true }), now) };
 }
 
 // ----- the moment they reply ---------------------------------------------------------------------------

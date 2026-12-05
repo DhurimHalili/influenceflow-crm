@@ -248,6 +248,18 @@ const firstAt = NOW - 7 * 86400_000;
     eq("brand person outside their working hours → cancelled, nothing sent", [res.status, res.reason, sent.length], ["cancelled", "their_off_hours", 0]);
   }
   }
+  // The night fill sends brand follow-ups first (owner, Dec 5 2026): a brand fill row obeys the fill's own rules too.
+  {
+    const fq = { ...bq, origin: "fill" as const };
+    const off = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], []), fq, rows, world([], { creators: [], brandWorld: bw() }), NOW);
+    eq("brand night-fill follow-up after the fill was switched off → cancelled", [off.status, off.reason], ["cancelled", "fill_off"]);
+    const sent: string[] = [];
+    const metDb = fakeDb({ autosend_queue: [{ status: "sending", gmail_id: "" }], email_events: [{ gmail_id: "d1", entity_id: "c9", at: new Date(NOW - 3600_000).toISOString(), scheduled: false, mailbox: "me@agency.com" }], gmail_tokens: [] });
+    const met = await sendOne(metDb, kitWith([mine("g1", firstAt)], sent), fq, rows, world([], { creators: [], goal: 1, auto: { fill: true, start: "21:00", cap: 0, brands: true } as World["auto"], brandWorld: bw() }), NOW);
+    eq("…and once your goal is met → cancelled, nothing sent", [met.status, met.reason, sent.length], ["cancelled", "goal_met", 0]);
+    const go = await sendOne(brandDb(), kitWith([mine("g1", firstAt)], sent), fq, rows, world([], { creators: [], auto: { fill: true, start: "21:00", cap: 0, brands: true } as World["auto"], brandWorld: bw() }), NOW);
+    eq("…while the goal still needs it → sent", [go.status, sent.length], ["sent", 1]);
+  }
 }
 
 if (failed) { console.error(`\n${failed} failed`); Deno.exit(1); }

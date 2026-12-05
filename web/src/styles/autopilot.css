@@ -159,6 +159,9 @@
 .ap-cap .day-stepper b { min-width: 52px; text-align: center; font-size: 13px; }
 .ap-cap .day-stepper button:disabled { opacity: .4; cursor: default; }
 .ap-fill-foot { color: var(--muted); font-size: 11px; }
+.ap-fill-order { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); color: var(--text-soft); font-size: 12px; line-height: 1.45; }
+.ap-fill-order svg { flex: none; margin-top: 2px; color: var(--accent); }
+.ap-fill-order a { color: var(--accent); font-weight: 700; white-space: nowrap; }
 .ap-held details { border-top: 1px solid var(--line); padding-top: 8px; }
 .ap-held details:first-of-type { border-top: 0; padding-top: 0; }
 .ap-held summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; font-size: 13px; color: var(--text-soft); }
