@@ -90,9 +90,22 @@ const snapshot = (v: unknown): AudienceSnapshot | undefined => {
     subject: text(a.subject) || undefined,
   };
 };
+const keys = (v: unknown) => (Array.isArray(v) ? v.filter((k): k is string => typeof k === "string" && k.length <= 80).slice(-40) : undefined);
 const normalizeAudience = (v: unknown): CreatorAudience => {
   const a = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
-  return { verified: snapshot(a.verified), claimed: snapshot(a.claimed) };
+  const basedOn = (x: unknown) => { const b = (x as { based_on?: unknown } | null)?.based_on; return b === "verified" || b === "claimed" || b === "youtube" ? b : ""; };
+  const manual = snapshot(a.manual);
+  const replaced = snapshot(a.replaced);
+  const replacedAt = text((a.replaced as { replaced_at?: unknown } | null)?.replaced_at);
+  return {
+    verified: snapshot(a.verified),
+    claimed: snapshot(a.claimed),
+    ...(manual ? { manual: { ...manual, based_on: basedOn(a.manual) } } : {}),
+    ...(replaced && replacedAt ? { replaced: { ...replaced, based_on: basedOn(a.replaced), replaced_at: replacedAt } } : {}),
+    ...(keys(a.seen) ? { seen: keys(a.seen) } : {}),
+    ...(keys(a.declined) ? { declined: keys(a.declined) } : {}),
+    ...(typeof a.apply_next === "string" ? { apply_next: a.apply_next } : {}),
+  };
 };
 
 const normalizeCreator = (row: Record<string, unknown>, userId: string): Creator => ({

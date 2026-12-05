@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { RATE_FIELDS } from "./prefs";
+import { currentAudience } from "./audience";
 import type { Creator, SocialPlatform } from "../types";
 
 // Media kits: a snapshot of a creator you choose to publish. The public page
@@ -34,7 +35,7 @@ export const newSlug = (length = 14) => Array.from(crypto.getRandomValues(new Ui
 const safeUrl = (url: string) => (/^https?:\/\//i.test(url) ? url : "");
 const validEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 
-export const snapshot = (creator: Creator, options: KitOptions, ctx: { currency: string; agency: string }): KitData => ({
+export const snapshot = (creator: Creator, options: KitOptions, ctx: { currency: string; agency: string }, aud = currentAudience(creator.audience)): KitData => ({
   v: 1,
   name: creator.name,
   niche: creator.niche || "",
@@ -47,8 +48,8 @@ export const snapshot = (creator: Creator, options: KitOptions, ctx: { currency:
   engagement_rate: creator.engagement_rate || 0,
   // Brands see the creator's list price — never what you negotiated.
   rates: options.showRates ? RATE_FIELDS.filter((f) => (creator.rates?.[f.key] || 0) > 0).map((f) => ({ label: f.label, value: creator.rate_meta?.[f.key]?.list || creator.rates[f.key], addon: f.group === "addon" })) : [],
-  audience: options.showAudience !== false && creator.audience?.verified && (creator.audience.verified.top_countries.length || creator.audience.verified.age_ranges.length || creator.audience.verified.gender_female_pct)
-    ? { top_countries: creator.audience.verified.top_countries.slice(0, 5), age_ranges: creator.audience.verified.age_ranges.slice(0, 6), gender_female_pct: creator.audience.verified.gender_female_pct, gender_male_pct: creator.audience.verified.gender_male_pct, source: creator.audience.verified.kind === "stats_screenshot" ? "platform analytics" : "the creator's media kit" }
+  audience: options.showAudience !== false && aud && (aud.snap.top_countries.length || aud.snap.age_ranges.length || aud.snap.gender_female_pct)
+    ? { top_countries: aud.snap.top_countries.slice(0, 5), age_ranges: aud.snap.age_ranges.slice(0, 6), gender_female_pct: aud.snap.gender_female_pct, gender_male_pct: aud.snap.gender_male_pct, source: aud.source === "manual" ? "the agency's records" : aud.snap.kind === "stats_screenshot" ? "platform analytics" : "the creator's media kit" }
     : undefined,
   currency: ctx.currency,
   agency: ctx.agency,

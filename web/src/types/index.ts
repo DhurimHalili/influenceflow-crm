@@ -227,11 +227,26 @@ export interface AudienceSnapshot {
   /** Their words: the email subject it came from. */
   subject?: string;
 }
+/** Numbers you entered (or edited) yourself — they win until you OK a newer kit (lib/audience.ts). */
+export interface ManualAudience extends AudienceSnapshot {
+  /** What you started from: their kit, their words, YouTube, or nothing. */
+  based_on?: "verified" | "claimed" | "youtube" | "";
+}
 export interface CreatorAudience {
   /** Read from a media kit or stats screenshot they sent. */
   verified?: AudienceSnapshot;
   /** Only stated in an email — not proven. */
   claimed?: AudienceSnapshot;
+  /** Yours: shown and used everywhere while set. */
+  manual?: ManualAudience;
+  /** Your numbers a kit replaced (you said yes): one tap brings them back. */
+  replaced?: ManualAudience & { replaced_at: string };
+  /** Readings you have seen or decided (kept, used or made yours) — never asked about again. */
+  seen?: string[];
+  /** Readings you said no to — "Check emails" / "Add file" can still bring them in. */
+  declined?: string[];
+  /** You asked for a fresh kit (Check emails / Add file) at this time: the next new one replaces yours without asking. */
+  apply_next?: string;
 }
 
 export interface CreatorFile {

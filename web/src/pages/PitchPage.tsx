@@ -1,4 +1,5 @@
 import { ArrowLeft, BadgeCheck, MapPin, Printer } from "lucide-react";
+import { currentAudience } from "../lib/audience";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router-dom";
@@ -17,7 +18,7 @@ import type { Creator, RateCard } from "../types";
 
 type Key = keyof RateCard;
 const roundUp = (v: number) => (v >= 1000 ? Math.ceil(v / 50) * 50 : Math.ceil(v / 5) * 5);
-const viewsOf = (c: Creator) => c.audience?.verified?.avg_views || c.avg_views || 0;
+const viewsOf = (c: Creator) => currentAudience(c.audience)?.snap.avg_views || c.avg_views || 0;
 
 export default function PitchPage() {
   const data = useData();
@@ -64,7 +65,8 @@ export default function PitchPage() {
         <div className="pitch-sum"><div><b>{creators.length}</b><span>creator{creators.length === 1 ? "" : "s"}</span></div>{views > 0 && <div><b>{compact(views)}</b><span>avg views combined</span></div>}{shown[0] && total(shown[0].key) > 0 && <div><b>{money(total(shown[0].key))}</b><span>{shown[0].short.toLowerCase()} total</span></div>}</div>
       </header>
       {!creators.length ? <p className="pitch-empty">No creators picked. Go to Influencers, tick the ones you want and press “Pitch PDF”.</p> : creators.map((c) => {
-        const v = c.audience?.verified;
+        const cur = currentAudience(c.audience);
+        const v = cur?.snap;
         const avg = viewsOf(c);
         return <section key={c.id} className="pitch-card">
           <div className="pitch-id"><span className="pitch-avatar" aria-hidden="true">{initials(c.name)}</span><div><h2>{c.name}</h2><p>{[c.niche, c.platform].filter(Boolean).join(" · ")}{c.country && <span><MapPin size={12} /> {c.country}</span>}</p>
@@ -75,7 +77,7 @@ export default function PitchPage() {
             {v?.top_countries?.[0] && <div><b>{pctText(v.top_countries[0].pct)}%</b><span>{v.top_countries[0].country}</span></div>}
             {v && v.gender_female_pct > 0 && <div><b>{pctText(malePct(v))}/{pctText(v.gender_female_pct)}</b><span>male / female</span></div>}
           </div>
-          {v && (v.top_countries.length > 0 || v.age_ranges.length > 0) && <div className="pitch-aud"><span className="pitch-verified"><BadgeCheck size={12} /> Verified audience</span>
+          {v && (v.top_countries.length > 0 || v.age_ranges.length > 0) && <div className="pitch-aud">{cur?.source === "verified" ? <span className="pitch-verified"><BadgeCheck size={12} /> Verified audience</span> : <span className="pitch-verified is-plain">Audience</span>}
             {v.top_countries.length > 0 && <p><em>Countries</em>{v.top_countries.slice(0, 3).map((x) => `${x.country} ${pctText(x.pct)}%`).join(" · ")}</p>}
             {v.age_ranges.length > 0 && <p><em>Ages</em>{[...v.age_ranges].sort((a, b) => b.pct - a.pct).slice(0, 3).map((x) => `${x.range} ${pctText(x.pct)}%`).join(" · ")}</p>}
           </div>}

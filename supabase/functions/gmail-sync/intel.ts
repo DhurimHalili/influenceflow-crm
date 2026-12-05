@@ -130,6 +130,8 @@ class Profile {
   audience: Record<string, unknown>;
   activities: string[] = [];
   touched = false;
+  /** Audience slots this run changed — only these are written (your own numbers, choices and asks are never touched). */
+  private audienceSlots = new Set<"verified" | "claimed">();
   /** The furthest stage this mail proves: Negotiating (prices on the table) or Roster (a price agreed). */
   stage: { status: "negotiating" | "roster"; at: string; why: string } | null = null;
   private manual: Set<RateKey>;
@@ -241,15 +243,28 @@ class Profile {
   setAudience(slot: "verified" | "claimed", block: Record<string, unknown>, at: string) {
     const prev = this.audience[slot] as { at?: string } | undefined;
     if (prev?.at && prev.at > at) return false; // a newer kit/claim already there
-    this.audience[slot] = block; this.touched = true;
+    this.audience[slot] = block; this.touched = true; this.audienceSlots.add(slot);
     return true;
   }
   async save() {
     if (this.stage) await this.moveStatus(this.stage);
-    if (this.touched) await this.admin.from("creators").update({ rates: this.rates, rate_meta: this.meta, rate_history: this.history.slice(0, 60), audience: this.audience }).eq("id", this.c.id).eq("user_id", this.userId);
+    if (this.touched) {
+      // The audience column also holds what the app keeps there (your own numbers, kits you said yes or no to):
+      // re-read it right before writing and change only the slots read from this mail, so an edit you made while
+      // this run was reading is never overwritten.
+      let audience: Record<string, unknown> | undefined;
+      if (this.audienceSlots.size) {
+        const { data: now } = await this.admin.from("creators").select("audience").eq("id", this.c.id).eq("user_id", this.userId).maybeSingle();
+        audience = { ...((now?.audience as Record<string, unknown> | null) || {}) };
+        for (const slot of this.audienceSlots) audience[slot] = this.audience[slot];
+      }
+      await this.admin.from("creators").update({ rates: this.rates, rate_meta: this.meta, rate_history: this.history.slice(0, 60), ...(audience ? { audience } : {}) }).eq("id", this.c.id).eq("user_id", this.userId);
+      if (audience) this.audience = audience;
+    }
     if (this.activities.length) await this.admin.from("activities").insert(this.activities.slice(0, 8).map((t) => ({ user_id: this.userId, text: t.slice(0, 500), at: new Date().toISOString(), entity_type: "creator", entity_id: this.c.id })));
     this.activities = [];
     this.touched = false;
+    this.audienceSlots.clear();
     this.stage = null;
   }
   private async moveStatus(stage: NonNullable<Profile["stage"]>) {
@@ -365,7 +380,9 @@ async function readFile(admin: Admin, p: Profile, file: FileRow, bytes: Uint8Arr
   if (!useful) return { verdict, useful };
   const at = file.received_at || new Date().toISOString();
   if (hasAudience(reading.audience) && p.setAudience("verified", audienceBlock(reading.audience, { at, file_id: file.id, filename: file.filename, kind: reading.kind }), at)) {
-    p.activities.push(`${p.c.name}'s audience updated from their ${reading.kind === "stats_screenshot" ? "stats screenshot" : "media kit"} (verified)`);
+    const what = reading.kind === "stats_screenshot" ? "stats screenshot" : "media kit";
+    // Your own numbers stay until you say yes (the app asks: profile, popup, Needs attention).
+    p.activities.push((p.audience as { manual?: unknown }).manual ? `${p.c.name} sent a new ${what} — your audience numbers stay until you OK theirs` : `${p.c.name}'s audience updated from their ${what} (verified)`);
   }
   const priced = p.listPrices(reading.rates, at, "media_kit", file.filename, historical, "prices from their kit — ");
   // A deal already agreed on a price this kit lists: now it has its asking price (and its real %).
@@ -607,7 +624,8 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
   const stage = p.c.pipeline_status || "contacted";
   const live = ["contacted", "no_reply", "replied", "negotiating", "inbound"].includes(stage) || (["roster", "signed"].includes(stage) && moneyMentions(text) > 0);
   const unread = moneyMentions(text) > rules.stated.length + rules.agreed.length;
-  const audienceWanted = statesAudience(text) && !(p.audience as { verified?: unknown }).verified;
+  // Nothing verified and none of your own numbers yet: only then is an email's audience talk worth an AI read.
+  const audienceWanted = statesAudience(text) && !(p.audience as { verified?: unknown }).verified && !(p.audience as { manual?: unknown }).manual;
   const worthAi = live && (unread || audienceWanted);
   if (text.length > 20 && worthAi && mentionsMoneyOrAudience(text) && (await tryAi(ctx))) {
     ctx.budget.ai--;

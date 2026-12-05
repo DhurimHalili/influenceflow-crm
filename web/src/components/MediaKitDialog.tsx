@@ -1,4 +1,5 @@
 import { Check, Copy, Download, ExternalLink, Eye, Link2, RefreshCcw, Trash2 } from "lucide-react";
+import { currentAudience } from "../lib/audience";
 import { useEffect, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useData } from "../contexts/DataContext";
@@ -22,7 +23,8 @@ export function MediaKitDialog({ creator, open, onClose }: { creator: Creator; o
   const [showRates, setShowRates] = useState(true);
   const [showContact, setShowContact] = useState(true);
   const [showAudience, setShowAudience] = useState(true);
-  const proven = !!creator.audience?.verified;
+  const aud = currentAudience(creator.audience);
+  const proven = !!aud;
   const [contactEmail, setContactEmail] = useState(user?.email || "");
 
   useEffect(() => {
@@ -70,7 +72,7 @@ export function MediaKitDialog({ creator, open, onClose }: { creator: Creator; o
       <Textarea label="About (shown on the page)" rows={4} value={about} onChange={(event) => setAbout(event.target.value)} placeholder={`A short intro brands will read — e.g. “${creator.name.split(" ")[0]} makes ${creator.niche || "honest"} videos for a highly engaged ${creator.country || "global"} audience…”`} maxLength={1200} />
       <div className="kit-options">
         <label className="switch-row"><input type="checkbox" checked={showRates} disabled={!hasRates} onChange={(event) => setShowRates(event.target.checked)} /><span className="switch" aria-hidden="true" /> Show rates {hasRates ? "" : "(add rates first)"}</label>
-        <label className="switch-row"><input type="checkbox" checked={showAudience && proven} disabled={!proven} onChange={(event) => setShowAudience(event.target.checked)} /><span className="switch" aria-hidden="true" /> Show verified audience {proven ? "(countries, ages, gender)" : "(needs a media kit or stats screenshot)"}</label>
+        <label className="switch-row"><input type="checkbox" checked={showAudience && proven} disabled={!proven} onChange={(event) => setShowAudience(event.target.checked)} /><span className="switch" aria-hidden="true" /> {aud?.source === "manual" ? "Show audience (your numbers: countries, ages, gender)" : proven ? "Show verified audience (countries, ages, gender)" : "Show audience (needs a media kit, a stats screenshot or your own numbers)"}</label>
         <label className="switch-row"><input type="checkbox" checked={showContact} onChange={(event) => setShowContact(event.target.checked)} /><span className="switch" aria-hidden="true" /> Show a contact button</label>
         {showContact && <input className="field" type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} placeholder="you@agency.com" aria-label="Contact email shown on the page" />}
       </div>
