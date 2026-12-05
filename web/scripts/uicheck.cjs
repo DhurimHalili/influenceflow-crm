@@ -63,8 +63,8 @@ function scoresFixture() {
   add('brand', 'Creators for Vortex Gear — a short list that fits your Q1 launch and your budget', 6, 1);
   add('creator', 'Paid partnership idea for Sam Rivera', 1888, 212, 40); add('brand', 'Creators for Lumen Audio’s next campaign', 11, 2);
   const follow = [
-    ['creator', 1, 'tpl-001', '1st · A', 2044, 101, 9], ['creator', 1, '', '', 108, 11, 6], ['creator', 1, 'tpl-gone', '1st · Old opener that asked two questions at once and ran long', 37, 2, 1],
-    ['brand', 1, 'bt-001', 'Nudge', 12, 3, 0], ['brand', 1, '', '', 9, 0, 0],
+    ['creator', 1, 'tpl-001', '1st · A', 2044, 101, 9, false], ['creator', 1, 'tpl-002', '1st · B', 7, 0, 0, false], ['creator', 1, 'tpl-gone', '1st · Old opener that asked two questions at once and ran long', 37, 2, 1, true],
+    ['brand', 1, 'bt-001', 'Nudge', 12, 3, 0, false],
   ];
   return { firsts, follow };
 }
@@ -105,7 +105,7 @@ if (process.env.FIX) {
   events.push(ev('out', 12, 'b13', 'jo@lg.com', 'tg1'), ev('in', 9, 'b13', 'jo@lg.com', 'tg1', { snippet: 'Thanks — can you send rates?' }), ev('out', 8, 'b13', 'kai@lg.com', 'tg2'));
   contacts.find((c) => c.id === 'l4').plan = { role: 'backup', by: 'you', locked: true, why: '', team: '', order: 3, at: iso(now - day), title: '', ai: false };
   events.push(ev('out', 2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 0.2, 'b11', 'mary@logitech.com', 'lm'), ev('out', 1, 'b11', 'emma@logitech.com', 'le'), ev('out', 1, 'b11', 'magdalena@logitech.com', 'lk'));
-  profile.preferences.followup_templates = { 1: [{ id: 'tpl-001', name: '1st · A', text: 'Just checking this reached you, {first_name}.' }], 2: [], 3: [], 4: [] };
+  profile.preferences.followup_templates = { 1: [{ id: 'tpl-001', name: '1st · A', text: 'Just checking this reached you, {first_name}.' }, ...(process.env.SCORES ? [{ id: 'tpl-002', name: '1st · B', text: 'In case it got buried: would this be a fit for your channel?' }, { id: 'tpl-003', name: '1st · C', text: 'Just checking this reached you {first_name}!' }, { id: 'tpl-004', name: '1st · D', text: 'Quick one, {first_name}: we are putting together the creator list for a spring campaign with a brand your audience already loves, and your channel came up first. Would you like the details?' }] : [])], 2: [], 3: [], 4: [] };
   profile.preferences.ai_spend = { paid: !process.env.FREEPLAN, monthly: 10 };
   // First email to brands (Dec 5 2026): two people at Vortex never emailed — "maya" (lowercase in the CRM, an address that
   // doesn't say Maya) and someone with no first name. FIRST=1 switches the template on (FIRST=off: saved but off).

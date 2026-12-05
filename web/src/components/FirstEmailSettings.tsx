@@ -73,7 +73,7 @@ export function FirstEmailSettings() {
   const dupes = rows.map((x, i) => (x.trim() && rows.findIndex((y) => y.trim() === x.trim()) < i ? i : -1)).filter((i) => i >= 0);
   // How each line did: conversations with brand people you started with that subject, and how many answered
   // (tokens match the name that was filled in — lib/outreachScores.ts). Live as you type.
-  const sc = useOutreachScores(data.profile.id);
+  const sc = useOutreachScores(data.profile.id, data.profile.preferences);
   const firsts = sc.scores?.firsts;
   const tallies = useMemo(() => (firsts ? subjectTallies(subjects.length ? subjects : [""], firsts, ["brand"]) : []), [firsts, subjects]);
   const best = bestOf(tallies);
@@ -178,7 +178,7 @@ export function FirstEmailSettings() {
             </li>)}
           </ol>
           {sc.status === "error" ? <p className="fe-hint sc-note">Answer scores didn't load. <button type="button" onClick={sc.retry}>Try again</button></p>
-            : anySent && <p className="fe-hint sc-note">Answered = someone at the brand wrote back in that conversation (out-of-office doesn't count). Counts first emails you sent with that subject, names filled in.</p>}
+            : anySent && <p className="fe-hint sc-note">Counts first emails you sent with that subject (names filled in) to people who had never answered you. Answered = someone at the brand wrote back in that conversation (out-of-office doesn't count).</p>}
           {dupes.length > 0 && <p className="fe-hint">Line {dupes.map((i) => i + 1).join(", ")} repeats an earlier line — it's kept once.</p>}
           {rows.length < FIRST_SUBJECTS_MAX ? <button type="button" className="fe-add" onClick={() => addRow()}><Plus size={14} aria-hidden="true" /> Add a subject line</button> : <p className="fe-hint">{FIRST_SUBJECTS_MAX} lines is the most.</p>}
         </div>

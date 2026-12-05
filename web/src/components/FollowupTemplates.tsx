@@ -13,7 +13,7 @@ import { invoke } from "../contexts/GmailContext";
 import { Button } from "./ui";
 import { ScoreChip } from "./ScoreChip";
 import { useOutreachScores } from "../hooks/useOutreachScores";
-import { bestOf, handTally, templateTally, type Tally } from "../lib/outreachScores";
+import { bestOf, handMatchIssue, sumTallies, templateTally, templateWords, type Tally } from "../lib/outreachScores";
 
 // Settings → Follow-up templates: your own words for the 1st–4th follow-up,
 // several of each. Autopilot (and "Send follow-up" on a profile) uses them only
@@ -126,20 +126,34 @@ export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRoun
   // Which of this round's templates can't follow ANY question of the round before (they'd never be sent).
   const orphan = (text: string) => round > 1 && book[(round - 1) as Round].length > 0 && text.trim() !== "" && !book[(round - 1) as Round].some((p) => pairFit(questionKind(p.text), answerKind(text)) > 0);
 
-  // How each template did (Autopilot knows which one went), what you wrote yourself at this follow-up, and templates
-  // you've since removed — exact counts from your mail (lib/outreachScores.ts).
-  const sc = useOutreachScores(data.profile.id);
+  // How each template did: every cold follow-up that went out with its words, by Autopilot or by you (lib/outreachScores.ts,
+  // matched on the server against the SAVED templates). An edited or new card shows its score once saved.
+  const sc = useOutreachScores(data.profile.id, data.profile.preferences);
   const follow = sc.scores?.follow;
-  const tallies = useMemo(() => (follow ? list.map((t) => templateTally(follow, who, t.id)) : []), [follow, list, who]);
-  const best = bestOf(tallies);
-  const hand = follow ? handTally(follow, who, round) : null;
+  const savedText = useMemo(() => new Map(ROUNDS.flatMap((r) => saved[r].map((t) => [t.id, t.text] as const))), [saved]);
+  const tallies = useMemo(() => (follow ? list.map((t) => (savedText.get(t.id) === t.text ? templateTally(follow, who, t.id) : null)) : []), [follow, list, who, savedText]);
+  const best = bestOf(tallies.map((t) => t || { sent: 0, answered: 0, no: 0 }));
+  const shown = tallies.filter((t): t is Tally => !!t);
+  const total = shown.length > 1 ? sumTallies(shown) : null;
   const gone = useMemo(() => {
     if (!follow) return [] as { id: string; name: string; tally: Tally }[];
-    const live = new Set(ROUNDS.flatMap((r) => saved[r].map((t) => t.id)));
-    const ids = Array.from(new Set(follow.filter((f) => f.kind === who && f.template && f.round === round && !live.has(f.template)).map((f) => f.template)));
-    return ids.map((id) => ({ id, name: follow.find((f) => f.template === id && f.name)?.name || "A removed template", tally: templateTally(follow, who, id) }));
-  }, [follow, saved, who, round]);
-  const anySent = tallies.some((t) => t.sent) || !!hand?.sent || gone.length > 0;
+    return follow.filter((f) => f.kind === who && f.round === round && (f.removed || !savedText.has(f.template)))
+      .map((f) => ({ id: f.template, name: f.name || "A removed template", tally: templateTally(follow, who, f.template) }));
+  }, [follow, savedText, who, round]);
+  const anySent = shown.some((t) => t.sent) || gone.length > 0;
+  // Copies you send by hand are recognised by their words: two templates with the same words can't be told apart, and
+  // a template longer than Gmail's preview can't be found at all (Autopilot's own sends always count).
+  const twinOf = useMemo(() => {
+    const seen = new Map<string, { id: string; name: string }>();
+    const out = new Map<string, string>();
+    for (const r of ROUNDS) for (const t of book[r]) {
+      const w = templateWords(t.text);
+      if (!w) continue;
+      const first = seen.get(w);
+      if (first) { out.set(t.id, first.name); if (!out.has(first.id)) out.set(first.id, t.name); } else seen.set(w, { id: t.id, name: t.name });
+    }
+    return out;
+  }, [book]);
 
   const due = readyByRound?.[round] || 0;
   const spread = list.filter((t) => t.text.trim()).length;
@@ -169,7 +183,7 @@ export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRoun
       </div>}
       <p className="ft-tip"><Wand2 size={14} aria-hidden="true" />{TIPS[round].lead}</p>
       {spread > 0 && <p className={`ft-spread${spread < 3 ? " low" : ""}`}>{due > 0 ? <>{due} {ordinal(round)} follow-up{due === 1 ? " is" : "s are"} due today → each template goes to about <b>{Math.ceil(due / spread)}</b> {Math.ceil(due / spread) === 1 ? "person" : "people"}.</> : <>{spread} template{spread === 1 ? "" : "s"} for the {ordinal(round)} follow-up.</>} {spread < 3 && "Three or more keep the same words from going to many people at once — that's what spam filters notice."}</p>}
-      {hand && hand.sent > 0 && <p className="ft-base"><span>Written yourself · {ordinal(round)} follow-up</span><ScoreChip tally={hand} /></p>}
+      {total && total.sent > 0 && <p className="ft-base"><span>{ordinal(round)} follow-up · all {shown.length} templates</span><ScoreChip tally={total} /></p>}
       <div className="ft-list">
         {list.map((t, i) => {
           const filled = fillTemplate(t.text, sample);
@@ -182,7 +196,9 @@ export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRoun
                 <button type="button" onClick={() => remove(t.id)} aria-label={`Remove ${t.name}`} title="Remove"><Trash2 size={14} /></button>
               </span>
             </header>
-            {tallies[i] && <div className="ft-score"><ScoreChip tally={tallies[i]} best={best === i} /></div>}
+            {follow && t.text.trim() && <div className="ft-score">{tallies[i] ? <ScoreChip tally={tallies[i]} best={best === i} /> : <span className="sc-chip none">Scored once you save — on every follow-up you ever sent with these words</span>}</div>}
+            {t.text.trim() && twinOf.has(t.id) ? <p className="ft-hand"><CircleAlert size={13} aria-hidden="true" />Same words as “{twinOf.get(t.id)}” — copies you send by hand can't be told apart, so only Autopilot's count here. Reword one.</p>
+              : t.text.trim() && handMatchIssue(t.text) && <p className="ft-hand"><CircleAlert size={13} aria-hidden="true" />{HAND_WHY[handMatchIssue(t.text) as "long" | "tokens" | "short"]} — copies you send by hand can't be found, so only Autopilot's count here.</p>}
             <textarea ref={(el) => { if (el) boxes.current.set(t.id, el); else boxes.current.delete(t.id); }} className="ft-text" rows={Math.min(9, Math.max(3, t.text.split("\n").length + 1))} value={t.text} maxLength={TEMPLATE_MAX} placeholder={TIPS[round].example} aria-label={`${t.name} text`} onChange={(e) => patch(t.id, { text: e.target.value })} />
             <footer>
               <span className="ft-tokens" role="group" aria-label="Insert a name">{tokens.map((k) => <button type="button" key={k} onClick={() => insert(t.id, k)} title={`Insert ${TOKEN_HELP[k]}`}>{k}</button>)}</span>
@@ -200,7 +216,7 @@ export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRoun
         {list.length > 0 && list.length < TEMPLATES_PER_ROUND && <button type="button" className="ft-add" onClick={() => add()}><Plus size={15} /> Add another way to say it<small>{list.length} of {TEMPLATES_PER_ROUND}</small></button>}
         {gone.length > 0 && <ul className="ft-gone" aria-label="Templates you removed">{gone.map((g) => <li key={g.id}><span>Removed · {g.name}</span><ScoreChip tally={g.tally} /></li>)}</ul>}
         {sc.status === "error" ? <p className="sc-note">Answer scores didn't load. <button type="button" onClick={sc.retry}>Try again</button></p>
-          : anySent && <p className="sc-note">Answered = they wrote back to that follow-up (out-of-office doesn't count). Templates count what Autopilot sent; “Best so far” = most answers that weren't a no, from 10 sent.</p>}
+          : anySent && <p className="sc-note">Counts every follow-up that went out with a template's exact words (names filled in) — sent by Autopilot or by you, even before the template existed — to people who had never answered you. Answered = they wrote back to that follow-up (out-of-office doesn't count). “Best so far” = most answers that weren't a no, from 10 sent.</p>}
         {list.length >= TEMPLATES_PER_ROUND && <p className="ft-full" role="status">{TEMPLATES_PER_ROUND} templates is the most for one follow-up. Remove or reword one to add a new one.</p>}
       </div>
       {list.length < TEMPLATES_PER_ROUND && (showIdeas ? <div className="ft-ideas">
@@ -227,6 +243,8 @@ export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRoun
 }
 
 const letter = (i: number) => String.fromCharCode(65 + (i % 26));
+const HAND_WHY = { long: "Longer than Gmail's preview", tokens: "More than 6 name tokens", short: "Too few words of its own" } as const;
+
 /** A draft keeps empty / half-written cards while you type (the saved version drops them). */
 function readTemplatesLoose(v: TemplateBook): TemplateBook {
   const out = { 1: [], 2: [], 3: [], 4: [] } as TemplateBook;
