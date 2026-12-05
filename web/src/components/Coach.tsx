@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useChase } from "../hooks/useChase";
-import { foundToday, normalizeWeekend } from "../lib/dayMode";
+import { foundWords, normalizeWeekend } from "../lib/dayMode";
+import { useScoutFound } from "../hooks/useScoutFound";
 import { useOutreach } from "../hooks/useOutreach";
 import { coachStats, pickNudge, type CoachStats, type Nudge } from "../lib/coach";
 
@@ -32,11 +33,12 @@ export function useCoach(): { stats: CoachStats; nudge: Nudge; enabled: boolean 
   const log = useOutreach();
   const mode = chase.today.mode;
   const scoutGoal = normalizeWeekend(prefs.weekend).scout_goal;
-  const found = useMemo(() => foundToday(data.creators), [data.creators]);
+  const scouted = useScoutFound();
+  const found = scouted.total;
   const stats = useMemo(() => {
     const overdueList = chase.due.map((c) => (c.state.kind === "due" ? c.state.overdueDays : 0));
-    return coachStats({ log, goal, overdue: chase.due.length, oldestOverdueDays: overdueList.length ? Math.max(...overdueList) : 0, replyNeeded: chase.reply.length, mode, found, scoutGoal });
-  }, [log, goal, chase.due, chase.reply, mode, found, scoutGoal]);
+    return coachStats({ log, goal, overdue: chase.due.length, oldestOverdueDays: overdueList.length ? Math.max(...overdueList) : 0, replyNeeded: chase.reply.length, mode, found, foundSplit: scouted, scoutGoal });
+  }, [log, goal, chase.due, chase.reply, mode, found, scouted, scoutGoal]);
   const nudge = useMemo(() => pickNudge(stats), [stats]);
   return { stats, nudge, enabled: prefs.coach !== false };
 }
@@ -91,7 +93,7 @@ export function CoachCard() {
   const Icon = stats.unit === "found" ? Radar : TONE_ICON[nudge.tone];
   const ch = nudge.challenge;
   return <section className={`coach-card tone-${nudge.tone}${stats.unit === "found" ? " is-scout" : ""}`} aria-live="polite">
-    <div className="coach-goal"><div className="coach-dial" role="img" aria-label={`${stats.value} of ${stats.target} ${stats.unit === "found" ? "influencers found" : "emails"} today`}><Ring value={stats.value} goal={stats.target} stats={stats} size={64} /><div><b>{stats.value}</b><small>of {stats.target}{stats.unit === "found" ? " found" : ""}</small></div></div><RingKey stats={stats} /></div>
+    <div className="coach-goal"><div className="coach-dial" role="img" aria-label={`${stats.value} of ${stats.target} ${stats.unit === "found" ? "influencers and brands found" : "emails"} today`}><Ring value={stats.value} goal={stats.target} stats={stats} size={64} /><div><b>{stats.value}</b><small>of {stats.target}{stats.unit === "found" ? " found" : ""}</small></div></div><RingKey stats={stats} /></div>
     <div className="coach-body"><span className="coach-kicker"><Icon size={13} /> {stats.unit === "found" ? "Scout day" : stats.mode === "light" ? "Today's challenge · no follow-ups" : "Today's challenge"}</span><h2>{nudge.title}</h2><p>{nudge.body}</p>
       {ch && <div className="coach-progress"><i><b style={{ width: `${Math.min(100, (ch.current / Math.max(1, ch.target)) * 100)}%` }} /></i><small>{ch.label}: {ch.current}/{ch.target}</small></div>}
     </div>
@@ -108,11 +110,11 @@ export function CoachRing() {
   const navigate = useNavigate();
   if (!enabled) return null;
   return <div className="coach-top">
-    <button type="button" className={`coach-top-btn${stats.value >= stats.target ? " done" : ""}${stats.unit === "found" ? " is-scout" : ""}`} onClick={() => setOpen((v) => !v)} aria-expanded={open} title={stats.unit === "found" ? `Scout day: ${stats.value} of ${stats.target} new influencers found` : `${stats.sentToday} of ${stats.goal} emails today${madeOf(stats) ? ` — ${madeOf(stats)}` : ""}`}><Ring value={stats.value} goal={stats.target} stats={stats} size={28} /><span>{stats.unit === "found" && <Radar size={12} className="coach-top-unit" aria-hidden="true" />}{stats.value}<small>/{stats.target}</small></span></button>
+    <button type="button" className={`coach-top-btn${stats.value >= stats.target ? " done" : ""}${stats.unit === "found" ? " is-scout" : ""}`} onClick={() => setOpen((v) => !v)} aria-expanded={open} title={stats.unit === "found" ? `Scout day: ${stats.value} of ${stats.target} found — ${foundWords(stats.foundSplit)}` : `${stats.sentToday} of ${stats.goal} emails today${madeOf(stats) ? ` — ${madeOf(stats)}` : ""}`}><Ring value={stats.value} goal={stats.target} stats={stats} size={28} /><span>{stats.unit === "found" && <Radar size={12} className="coach-top-unit" aria-hidden="true" />}{stats.value}<small>/{stats.target}</small></span></button>
     <AnimatePresence>{open && <motion.div className="coach-pop" role="dialog" aria-label="Today's goal" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.15 }}>
       <div className="coach-pop-head">
         <Ring value={stats.value} goal={stats.target} stats={stats} size={46} />
-        <span><b>{stats.value}<small> / {stats.target}</small></b><em>{stats.unit === "found" ? "new influencers found today" : stats.scheduled ? "today, counting what still waits" : "emails sent today"}</em></span>
+        <span><b>{stats.value}<small> / {stats.target}</small></b><em>{stats.unit === "found" ? `found today · ${foundWords(stats.foundSplit)}` : stats.scheduled ? "today, counting what still waits" : "emails sent today"}</em></span>
         <button type="button" className="coach-pop-x" onClick={() => setOpen(false)} aria-label="Close"><X size={15} /></button>
       </div>
       <RingKey stats={stats} />
@@ -183,7 +185,7 @@ export function CoachLayer() {
     if (prevSent.current !== null && prevSent.current < stats.target && stats.value >= stats.target && store.get("if.coach.goal") !== day) {
       store.set("if.coach.goal", day);
       setParty(stats.unit === "found"
-        ? { title: `Scouting done: ${stats.value} new influencers!`, body: "Monday's list is loaded. Rate them while they're fresh — then enjoy the rest of the day." }
+        ? { title: `Scouting done: ${stats.value} found!`, body: `${foundWords(stats.foundSplit)}. Monday's list is loaded. Rate them while they're fresh — then enjoy the rest of the day.` }
         : { title: `Goal hit: ${stats.sentToday} emails today!`, body: stats.streak ? `That's ${stats.streak + 1} days in a row. Unstoppable.` : "That's how rosters get built. Take a breath — you earned it." });
     }
     prevSent.current = stats.value;

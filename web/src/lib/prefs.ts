@@ -119,6 +119,7 @@ export const normalizePreferences =(value: unknown): WorkspacePreferences => {
     // Kept through every load and save (it used to be dropped as an unknown key).
     ...(v.reply_template !== undefined ? { reply_template: readTemplate(v.reply_template) } : {}),
     ...(v.brand_first_email !== undefined ? { brand_first_email: readFirstEmail(v.brand_first_email) } : {}),
+    ...(typeof v.brand_first_subject_last === "string" ? { brand_first_subject_last: v.brand_first_subject_last.slice(0, 150) } : {}),
     ...(v.followup_templates !== undefined ? { followup_templates: readTemplates(v.followup_templates) } : {}),
     ...(v.brand_followup_templates !== undefined ? { brand_followup_templates: readTemplates(v.brand_followup_templates) } : {}),
     ...(v.autopilot !== undefined ? { autopilot: readAutopilot(v.autopilot) } : {}),

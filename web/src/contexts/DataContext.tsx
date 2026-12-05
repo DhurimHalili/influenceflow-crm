@@ -879,6 +879,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       ...value, id: uid(), user_id: userId, brand_id: brand.id,
       first_name: sanitize(value.first_name), last_name: sanitize(value.last_name), notes: sanitize(value.notes),
       date_contacted: contactDateFor(value.pipeline_status, value.date_contacted), created_at: stamp, lost_reason: "", lost_at: null,
+      email_added_at: value.email?.trim() ? stamp : null,
     })));
     setData((current) => addActivity({ ...current, brands: [...additions, ...current.brands], contacts: [...folks, ...current.contacts] }, `${additions.length} brands imported${folks.length ? ` with ${folks.length} people` : ""}`, "system"));
     return additions.length;
@@ -961,6 +962,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       lost_reason: "",
       lost_at: null,
     };
+    // Same rule as the database's stamp (it has the last word): an email now = found now.
+    contact.email_added_at = contact.email?.trim() ? contact.created_at : null;
     setData((current) =>
       addActivity({ ...current, contacts: [contact, ...current.contacts] }, `${contact.first_name} ${contact.last_name} added as brand contact`, "brand", contact.brand_id),
     );
@@ -976,6 +979,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const label = contact ? `${contact.first_name} ${contact.last_name}`.trim() || "Brand contact" : "Brand contact";
     setData((current) => {
       const existing = current.contacts.find((item) => item.id === id);
+      // A new or different address = an email found now (the database stamps the same; it has the last word).
+      const newEmail = value.email !== undefined && value.email.trim().toLowerCase() !== (existing?.email || "").trim().toLowerCase();
       const statusChanged = !!value.pipeline_status && existing?.pipeline_status !== value.pipeline_status;
       const stampContact =
         statusChanged && !!value.pipeline_status && OUTREACH_STAGES.includes(value.pipeline_status) && !(value.date_contacted ?? existing?.date_contacted);
@@ -991,6 +996,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
                   ...(stampContact ? { date_contacted: today() } : {}),
                   ...(resetContact ? { date_contacted: null } : {}),
                   ...(clearLoss ? { lost_reason: "", lost_at: null } : {}),
+                  ...(newEmail ? { email_added_at: value.email?.trim() ? new Date().toISOString() : null } : {}),
                 }
               : item,
           ),
