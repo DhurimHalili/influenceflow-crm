@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, Building, CalendarDays, ChevronRight, CornerUpLeft, Database, EyeOff, FileText, Gauge, KeyRound, Layers, LockKeyhole, Mail, Search, Sparkles, Target, UserRound, Users, UsersRound, Wallet, X, Youtube, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Bell, Building, CalendarDays, ChevronRight, CornerUpLeft, Database, EyeOff, FileText, Gauge, KeyRound, Layers, LockKeyhole, Mail, Search, Send, Sparkles, Target, UserRound, Users, UsersRound, Wallet, X, Youtube, type LucideIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -23,6 +23,7 @@ export const SETTINGS_SECTIONS: Section[] = [
   { id: "followups", label: "Follow-up rules", icon: CalendarDays, words: "follow up rules days business calendar new thread cap reach back denied brands influencers gap" },
   { id: "weekend", label: "Weekends", icon: CalendarDays, words: "weekend saturday sunday light scout day off briefing" },
   { id: "follow-templates", label: "Follow-up templates", icon: Layers, words: "templates follow-up autopilot words 1st 2nd 3rd 4th answers brands" },
+  { id: "first-email", label: "First email to brands", icon: Send, words: "first email template brands write hi there kind regards p.s. sponsorships greeting sign off name on off" },
   { id: "reply", label: "Reply template", icon: CornerUpLeft, words: "reply template draft hi there gmail reply" },
   { id: "templates", label: "Email templates", icon: FileText, words: "email templates outreach first email starter tokens" },
   { id: "youtube", label: "YouTube stats", icon: Youtube, words: "youtube stats refresh views engagement criteria min views subscribers auto" },
@@ -42,7 +43,7 @@ export type GroupId = "you" | "email" | "find" | "keys" | "team" | "data";
 type Group = { id: GroupId; label: string; icon: LucideIcon; blurb: string; sections: string[] };
 export const SETTINGS_GROUPS: Group[] = [
   { id: "you", label: "You", icon: UserRound, blurb: "Name, agency, password, look", sections: ["profile", "security", "workspace"] },
-  { id: "email", label: "Email & follow-ups", icon: Mail, blurb: "Gmail, daily goal, follow-up rules and words", sections: ["gmail", "coach", "followups", "weekend", "follow-templates", "reply", "templates"] },
+  { id: "email", label: "Email & follow-ups", icon: Mail, blurb: "Gmail, daily goal, follow-up rules and words", sections: ["gmail", "coach", "followups", "weekend", "follow-templates", "first-email", "reply", "templates"] },
   { id: "find", label: "Finding creators", icon: UsersRound, blurb: "YouTube stats and scoring", sections: ["youtube", "scoring"] },
   { id: "keys", label: "Keys & AI", icon: KeyRound, blurb: "Your API keys and what the AI may spend", sections: ["keys", "ai-spend", "ai-privacy"] },
   { id: "team", label: "Team & alerts", icon: Bell, blurb: "Teammates and the weekly report", sections: ["team", "reminders"] },

@@ -25,6 +25,7 @@ import { Sheet, Youtube } from "lucide-react";
 import { FollowupTemplates } from "../components/FollowupTemplates";
 import { useAutopilot } from "../contexts/AutopilotContext";
 import { ReplyTemplateSettings } from "../components/ReplyTemplateSettings";
+import { FirstEmailSettings } from "../components/FirstEmailSettings";
 import { APP_BUILT_AT, APP_VERSION, liveVersion, reloadInto } from "../lib/appUpdate";
 import { pwnedCount, pwnedMessage } from "../lib/pwned";
 
@@ -330,6 +331,7 @@ export function SettingsPage() {
       <Slot id="security"><SecuritySettings /></Slot>
       <Slot id="workspace"><WorkspaceSettings /></Slot>
       <Slot id="gmail"><GmailSettings /></Slot>
+      <Slot id="first-email"><FirstEmailSettings /></Slot>
       <Slot id="reply"><ReplyTemplateSettings /></Slot>
       <Slot id="follow-templates"><FollowupTemplatesSection /></Slot>
       <Slot id="youtube"><YouTubeSettings /></Slot>
