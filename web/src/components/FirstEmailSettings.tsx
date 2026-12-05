@@ -6,6 +6,9 @@ import { useToast } from "../contexts/ToastContext";
 import { useSessionState } from "../hooks/useSessionState";
 import { cleanName, fillParts, FIRST_EMAIL_MAX, FIRST_STARTER, FIRST_SUBJECT_MAX, FIRST_SUBJECTS_MAX, firstValues, pickSubject, readFirstEmail, tokenKey, unknownTokens, writeSpot, type FirstEmail, type FirstToken, type FirstVars } from "../lib/firstEmail";
 import { Button } from "./ui";
+import { ScoreChip } from "./ScoreChip";
+import { useOutreachScores } from "../hooks/useOutreachScores";
+import { bestOf, subjectTallies } from "../lib/outreachScores";
 
 // Settings → First email (#first-email). The words Write email starts with when you write to someone at a brand for
 // the first time (rules in lib/firstEmail.ts). Left: the words, with the {tokens} lit up as you type. Right: the
@@ -68,6 +71,13 @@ export function FirstEmailSettings() {
   const lastUsed = prefs?.brand_first_subject_last;
   const filled = rows.map((x) => x.trim()).filter(Boolean);
   const dupes = rows.map((x, i) => (x.trim() && rows.findIndex((y) => y.trim() === x.trim()) < i ? i : -1)).filter((i) => i >= 0);
+  // How each line did: conversations with brand people you started with that subject, and how many answered
+  // (tokens match the name that was filled in — lib/outreachScores.ts). Live as you type.
+  const sc = useOutreachScores(data.profile.id);
+  const firsts = sc.scores?.firsts;
+  const tallies = useMemo(() => (firsts ? subjectTallies(subjects.length ? subjects : [""], firsts, ["brand"]) : []), [firsts, subjects]);
+  const best = bestOf(tallies);
+  const anySent = tallies.some((t) => t.sent);
   // The preview's subject: line 1, then "Try another" draws like Write email does (never the one shown).
   const [shown, setShown] = useState("");
   const subject = filled.includes(shown) ? shown : filled[0] || "";
@@ -154,6 +164,7 @@ export function FirstEmailSettings() {
           <ol className="fe-subjects" aria-labelledby="fe-subjects-label">
             {rows.map((line, i) => <li key={i} className={dupes.includes(i) ? "is-dupe" : undefined}>
               <span className="fe-sub-n" aria-hidden="true">{i + 1}</span>
+              <div className="fe-sub-main">
               <div className="fe-sub-field">
                 {/* One line that wraps (a long subject is read in full, never cut); Enter adds the next line. */}
                 <textarea ref={(el) => { subRefs.current[i] = el; grow(el); }} rows={1} className="fe-subject" value={line} maxLength={FIRST_SUBJECT_MAX} aria-label={`Subject line ${i + 1}`} placeholder={i === 0 ? "Hey {first_name}, thoughts?" : "Another subject line"}
@@ -162,8 +173,12 @@ export function FirstEmailSettings() {
                 {lastUsed && line.trim() === lastUsed && filled.length > 1 && <em className="fe-sub-last" title="Write email used this one last — the next one is any other">Used last</em>}
                 {(rows.length > 1 || line) && <button type="button" className="fe-sub-x" onClick={() => (rows.length > 1 ? dropRow(i) : setRow(0, ""))} aria-label={`Remove subject line ${i + 1}`}><X size={14} /></button>}
               </div>
+              {line.trim() && tallies[i] && !dupes.includes(i) && <ScoreChip className="fe-sub-score" tally={tallies[i]} best={best === i} />}
+              </div>
             </li>)}
           </ol>
+          {sc.status === "error" ? <p className="fe-hint sc-note">Answer scores didn't load. <button type="button" onClick={sc.retry}>Try again</button></p>
+            : anySent && <p className="fe-hint sc-note">Answered = someone at the brand wrote back in that conversation (out-of-office doesn't count). Counts first emails you sent with that subject, names filled in.</p>}
           {dupes.length > 0 && <p className="fe-hint">Line {dupes.map((i) => i + 1).join(", ")} repeats an earlier line — it's kept once.</p>}
           {rows.length < FIRST_SUBJECTS_MAX ? <button type="button" className="fe-add" onClick={() => addRow()}><Plus size={14} aria-hidden="true" /> Add a subject line</button> : <p className="fe-hint">{FIRST_SUBJECTS_MAX} lines is the most.</p>}
         </div>

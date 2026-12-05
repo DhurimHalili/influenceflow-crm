@@ -52,6 +52,22 @@ const events = [
 ];
 const profile = { id: U, display_name: 'Dhurim', access: 'approved', role: 'owner', theme: process.env.THEME || 'agency', preferences: { timezone: 'Europe/Belgrade', daily_email_goal: 40, followup_rules: {}, weekend: { saturday: 'normal', sunday: 'normal' }, notices: { 'sauce-drop': 9, 'keys-notice': 9 }, autopilot: { brands: !!process.env.APB }, brand_followup_templates: { 1: [{ id: 'bt-001', name: 'Nudge', text: 'Hi {first_name}, did this reach the right person at {company}?' }], 2: [], 3: [], 4: [] } }, onboarded: true, email_templates: [], rating_weights: null };
 if (process.env.BIG) { for (let i = 0; i < 530; i++) { brands.push(brand(`x${i}`, `Brand ${i}`, `brand${i}.com`, { contact_email: `hi@brand${i}.com` })); for (let k = 0; k < 2; k++) contacts.push(contact(`c${i}-${k}`, `x${i}`, 'P', `${i}-${k}`, 'Marketing', `p${k}@brand${i}.com`)); events.push(ev('out', 5, `x${i}`, `hi@brand${i}.com`, `t${i}`)); } }
+// SCORES=1: answer scores (outreach_scores) — edge data: a best line, a 4-digit count, a line with only noes, too few
+// to score, a removed template, your own follow-ups, 5+ answers in a 2,000-send template, and a subject typed with
+// typographic quotes. Every follow-up template in the fixtures gets numbers; email templates (SCORES adds 3) too.
+function scoresFixture() {
+  const firsts = [];
+  const add = (kind, subject, n, answered, no = 0) => { for (let i = 0; i < n; i++) firsts.push([kind, subject, i < answered, i < no, '2026-11-20T10:00:00Z']); };
+  add('brand', 'Hey Maya, thoughts?', 14, 5, 1); add('brand', 'hey there, thoughts?', 2, 0);
+  add('brand', 'Take a look', 1240, 61, 61);
+  add('brand', 'Creators for Vortex Gear — a short list that fits your Q1 launch and your budget', 6, 1);
+  add('creator', 'Paid partnership idea for Sam Rivera', 1888, 212, 40); add('brand', 'Creators for Lumen Audio’s next campaign', 11, 2);
+  const follow = [
+    ['creator', 1, 'tpl-001', '1st · A', 2044, 101, 9], ['creator', 1, '', '', 108, 11, 6], ['creator', 1, 'tpl-gone', '1st · Old opener that asked two questions at once and ran long', 37, 2, 1],
+    ['brand', 1, 'bt-001', 'Nudge', 12, 3, 0], ['brand', 1, '', '', 9, 0, 0],
+  ];
+  return { firsts, follow };
+}
 // FIX=1: fixtures for the people finder, Autopilot "no template", AI spending, same-company and the rate card.
 const creators = [];
 const people = [];
@@ -96,6 +112,7 @@ if (process.env.FIX) {
   contacts.push(contact('v1', 'b4', 'maya', 'chen', 'Influencer Marketing Manager', 'mc.partnerships@vortexgear.com', { pipeline_status: 'new', date_contacted: null, created_at: iso(now - day) }), contact('v2', 'b4', '', 'Lindqvist', 'Creator Partnerships', 'creators.team@vortexgear.com', { pipeline_status: 'new', date_contacted: null }));
   // SCOUT=1: both weekend days are scout days; three emails found today at Vortex (counts once) + one at Fernbrook = 2 brands.
   if (process.env.SCOUT) { profile.preferences.weekend = { saturday: 'scout', sunday: 'scout', scout_goal: 10, reminders: true }; for (const id of ['v1', 'v2', 'f1']) contacts.find((c) => c.id === id).email_added_at = iso(now - 60000); contacts.push(contact('v3', 'b4', 'Ola', 'Berg', 'Brand manager', 'ola@vortexgear.com', { email_added_at: iso(now - 30000), created_at: iso(now - 30000) })); }
+  if (process.env.SCORES) profile.email_templates = [{ id: 'et1', name: 'First outreach — creator', subject: 'Paid partnership idea for {name}', body: 'Hi {first_name}' }, { id: 'et2', name: 'Follow-up (no reply)', subject: 'Re: Paid partnership idea for {name}', body: 'Hi' }, { id: 'et3', name: 'Brand pitch', subject: "Creators for {company}'s next campaign", body: 'Hi' }];
   if (process.env.FIRST) profile.preferences.brand_first_subject_last = 'Take a look'; profile.preferences.brand_first_email = { on: process.env.FIRST !== 'off', subjects: ['Hey {Firstname}, thoughts?', 'Take a look', 'Creators for {company} — a short list that fits your Q1 launch and your budget'], text: 'Hi {first_name},\n\n\n\nKind regards,\n{my_first_name}\n\nP.S. If someone else handles sponsorships, could you point me their way?' };
   profile.preferences.autopilot = { brands: process.env.APB !== 'off', brand_hours: { from: '08:00', to: '17:00', workdays: true } };
   profile.preferences.daily_email_goal = 30; profile.preferences.goal_skip = { week: new Date(now - ((new Date(now).getDay() + 6) % 7) * day).toISOString().slice(0, 10), total: 30 };
@@ -215,6 +232,7 @@ const tables = { inbound_leads: inbound, creator_brands: creatorBrands, creator_
       if (route.request().method() === 'OPTIONS') return json({});
       if (p.startsWith('/auth/v1/user')) return json(user);
       if (p.startsWith('/auth/v1/')) return json({});
+      if (p.endsWith('/rpc/outreach_scores') && process.env.SCORES) return json(scoresFixture());
       if (p.startsWith('/rest/v1/rpc/')) return json(p.endsWith('workspace_stamps') ? null : []);
       if (p.startsWith('/rest/v1/')) {
         const t = p.slice(9);
