@@ -1,4 +1,5 @@
 import type { Creator, EmailEvent, RateCard } from "../types";
+import { currentAudience } from "./audience.ts";
 
 // Insights from data you already have — nothing is sent anywhere.
 //   • Reply speed: for each email you sent, how long until they answered.
@@ -114,7 +115,7 @@ export type PriceKey = keyof Pick<RateCard, "video" | "dedicated" | "short">;
 export const PRICE_LABEL: Record<PriceKey, string> = { video: "Integrated", dedicated: "Dedicated", short: "Short" };
 export type PriceIntel = { key: PriceKey; cpm: number; peerCpm: number; diffPct: number; peers: number; group: string };
 
-const viewsOf = (c: Creator) => (c.audience?.verified?.avg_views && c.audience.verified.avg_views > 0 ? c.audience.verified.avg_views : c.avg_views) || 0;
+const viewsOf = (c: Creator) => currentAudience(c.audience)?.snap.avg_views || c.avg_views || 0;
 export const cpmOf = (c: Creator, key: PriceKey) => {
   const views = viewsOf(c);
   const rate = Number(c.rates?.[key]) || 0;

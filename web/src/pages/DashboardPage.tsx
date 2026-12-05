@@ -7,6 +7,7 @@ import { useData } from "../contexts/DataContext";
 import { KeysStrip } from "../components/KeysStrip";
 import { Button, EmptyState, Metric, PageHeader } from "../components/ui";
 import { DuplicateAlert } from "../components/Duplicates";
+import { useAudienceAsks } from "../hooks/useAudienceAsks";
 import { DayStrip } from "../components/DayBrief";
 import { useChase } from "../hooks/useChase";
 import { useGmail } from "../contexts/GmailContext";
@@ -128,6 +129,7 @@ export default function DashboardPage() {
   })();
   // One entry per record, most urgent reason first: overdue > due today >
   // stale lead (no movement in 7+ days with a next action set).
+  const audienceAsks = useAudienceAsks();
   const attention = (() => {
     const out: { id: string; type: string; title: string; detail: string; to: string; urgent: boolean; rank: number }[] = [];
     const seen = new Set<string>();
@@ -142,6 +144,8 @@ export default function DashboardPage() {
       .filter((item) => item.pipeline_status === "inbound")
       .sort((a, b) => (a.date_contacted || a.status_updated_at || "").localeCompare(b.date_contacted || b.status_updated_at || ""))
       .forEach((item) => { const waited = daysSince(item.date_contacted || item.status_updated_at) || 0; push({ id: `in-${item.id}`, type: `Inbound ${item.kind.toLowerCase()} · ${waited ? `waiting ${daysAgoLabel(item.date_contacted || item.status_updated_at).replace(" ago", "")}` : "came in today"}`, title: item.name, detail: item.next_action || "Reached out to you — reply while they're warm", to: item.to, urgent: waited >= 1, rank: 0 }); });
+    // A newer media kit while your own audience numbers are on file: yes or no, on their profile.
+    audienceAsks.forEach(({ creator, review }) => push({ id: `aud-${creator.id}`, type: `Influencer · New ${review.snap.kind === "stats_screenshot" ? "stats screenshot" : "media kit"} to OK`, title: creator.name, detail: `Their numbers from ${dateLabel(review.snap.at)} differ from yours — use theirs or keep yours`, to: `/app/influencers/${creator.id}#audience`, urgent: false, rank: 1.5 }));
     campaigns.filter((item) => item.status === "active" && isOverdue(item.due_date)).forEach((item) => push({ id: item.id, type: "Campaign overdue", title: item.name, detail: `Was due ${dateLabel(item.due_date)}`, to: `/app/campaigns?id=${item.id}`, urgent: true, rank: 0 }));
     const actionables = [
       ...creators.map((c) => ({ ...c, kind: "Influencer", to: `/app/influencers/${c.id}` })),

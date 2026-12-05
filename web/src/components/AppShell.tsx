@@ -30,6 +30,7 @@ import { SauceDropLayer } from "./SauceDrop";
 import { FillWarnLayer } from "./FillWarn";
 import { GoalRampLayer } from "./GoalRamp";
 import { BounceLayer } from "./Bounces";
+import { AudienceLayer } from "./AudienceAsk";
 import { SauceTicker } from "./SauceTicker";
 import { YouTubeProgress } from "./YouTubeStats";
 import { isPastDay, isTodayDay, LOSS_REASONS } from "../lib/utils";
@@ -462,6 +463,7 @@ function Shell() {
     <SauceDropLayer />
     <GoalRampLayer />
     <BounceLayer />
+    <AudienceLayer />
     <FillWarnLayer />
     <YouTubeProgress />
     </div>

@@ -111,10 +111,13 @@ export function brandMarkets(b: BrandLike, intel?: IntelLike, sponsored: string[
 }
 
 // ---- the creator -------------------------------------------------------------------------------
-type CreatorLike = { country?: string; youtube?: { country?: string } | null; audience?: { verified?: { top_countries?: { country: string; pct: number }[] } | null } | null };
+type Shares = { top_countries?: { country: string; pct: number }[] } | null;
+type CreatorLike = { country?: string; youtube?: { country?: string } | null; audience?: { manual?: Shares; verified?: Shares } | null };
 
 export function audienceOf(c: CreatorLike): Audience {
-  const kit = (c.audience?.verified?.top_countries || []).map((x) => ({ code: codeOf(x.country), pct: Number(x.pct) || 0 })).filter((x) => x.code && x.pct > 0);
+  // Your own numbers (Audience & proof → Enter numbers) win over their kit.
+  const own = c.audience?.manual?.top_countries || [];
+  const kit = (own.length ? own : c.audience?.verified?.top_countries || []).map((x) => ({ code: codeOf(x.country), pct: Number(x.pct) || 0 })).filter((x) => x.code && x.pct > 0);
   if (kit.length) {
     // The kit's own percentages (61 = 61 % of their audience) — never stretched to 100.
     const scale = kit.some((x) => x.pct > 1) ? 100 : 1;
