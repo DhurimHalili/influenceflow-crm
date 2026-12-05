@@ -2,11 +2,12 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, CalendarClock, CirclePause, MailX, Radar, Reply, Send, Shuffle, X } from "lucide-react";
 import { isKeysNoticeOpen, KEYS_NOTICE_CLOSED } from "../lib/keysNotice";
 import { stageBusy, STAGE_FREE } from "../lib/popupStage";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useChase } from "../hooks/useChase";
-import { foundToday, normalizeWeekend, pickLine } from "../lib/dayMode";
+import { foundWords, normalizeWeekend, pickLine } from "../lib/dayMode";
+import { useScoutFound } from "../hooks/useScoutFound";
 
 // The weekend briefing. On a no-follow-up day (Saturday) and a scout day
 // (Sunday) the CRM says so once, the first time you open it that day: what's
@@ -59,7 +60,8 @@ export function DayBriefLayer() {
     return () => document.removeEventListener("keydown", esc);
   }, [open]);
 
-  const found = useMemo(() => foundToday(data.creators), [data.creators]);
+  const scouted = useScoutFound();
+  const found = scouted.total;
   if (!special) return null;
   const mode = today.mode as "light" | "scout";
   const line = pickLine(mode, seed, mode === "scout" ? today.replyResume : today.resume);
@@ -74,7 +76,7 @@ export function DayBriefLayer() {
         { icon: CalendarClock, label: "Schedule for later", note: `Write now, send ${today.resume} — it counts that day`, state: "on", value: "Fine" },
       ]
     : [
-        { icon: Radar, label: "Find new influencers", note: found >= weekend.scout_goal ? "Goal reached — anything more is a bonus" : `${weekend.scout_goal - found} to go · add them to the CRM`, state: "goal", value: `${found}/${weekend.scout_goal}` },
+        { icon: Radar, label: "Find influencers and brands", note: `${found ? `${foundWords(scouted)} · ` : ""}${found >= weekend.scout_goal ? "goal reached — anything more is a bonus" : `${weekend.scout_goal - found} to go · a brand counts once, however many emails`}`, state: "goal", value: `${found}/${weekend.scout_goal}` },
         { icon: MailX, label: "Emails & replies", note: `Nothing goes out today — back ${today.replyResume === "tomorrow" ? "tomorrow" : `on ${today.replyResume}`}`, state: "wait", value: today.replyResumeShort },
         { icon: CalendarClock, label: "Schedule for later", note: `Write now, send ${today.replyResume} — it counts that day`, state: "on", value: "Fine" },
       ];
@@ -116,13 +118,13 @@ export function DayStrip() {
   const data = useData();
   const today = chase.today;
   const weekend = normalizeWeekend(data.profile.preferences?.weekend);
-  const found = useMemo(() => foundToday(data.creators), [data.creators]);
+  const scouted = useScoutFound();
   if (today.mode === "normal") return null;
   const parked = chase.parked.due.length + chase.parked.reply.length;
   const scout = today.mode === "scout";
   return <div className={`day-strip mode-${today.mode}`}>
     <span className="ds-ico" aria-hidden="true">{scout ? <Radar size={16} /> : <CirclePause size={16} />}</span>
-    <span className="ds-text"><b>{scout ? "Scout day — no emails today" : "No follow-ups today"}</b><small>{scout ? `Find ${weekend.scout_goal} new influencers (${found} so far). Replies and follow-ups go out ${today.replyResume}.` : `New outreach and replies only.${parked ? ` ${parked} follow-up${parked === 1 ? "" : "s"} wait for ${today.resume}.` : ""} Scheduling for later is fine.`}</small></span>
+    <span className="ds-text"><b>{scout ? "Scout day — no emails today" : "No follow-ups today"}</b><small>{scout ? `Find ${weekend.scout_goal} influencers or brands (${scouted.total ? `${foundWords(scouted)} so far` : "none yet"}). Replies and follow-ups go out ${today.replyResume}.` : `New outreach and replies only.${parked ? ` ${parked} follow-up${parked === 1 ? "" : "s"} wait for ${today.resume}.` : ""} Scheduling for later is fine.`}</small></span>
     <button type="button" onClick={openDayBrief}>Show the rules</button>
   </div>;
 }

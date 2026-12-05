@@ -83,9 +83,14 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
   // Nothing sent or scheduled to this brand person yet → Write email opens with your first email, when it's on.
   const firstSaved = type === "brand" ? readFirstEmail(prefs?.brand_first_email) : undefined;
   const isFirst = type === "brand" && plan.mode === "write" && !plan.thread && !plan.upcoming.length;
-  const first = isFirst ? firstEmailCompose(prefs?.brand_first_email, firstVars) : null;
+  // The subject line is drawn once per "last used" (so the link you see is the one you get), never the last one again.
+  const lastLine = prefs?.brand_first_subject_last;
+  const draw = useMemo(() => Math.random(), [lastLine]); // eslint-disable-line react-hooks/exhaustive-deps
+  const first = isFirst ? firstEmailCompose(prefs?.brand_first_email, firstVars, lastLine, draw) : null;
   const write = (mailbox?: string) => {
     mail.compose({ to, mailbox, name: whoName, ...(first ? { subject: first.subject || undefined, body: first.body } : {}) });
+    // Remember the line (one tiny key, never the template) when there's a list to rotate through.
+    if (first?.line && (firstSaved?.subjects.length || 0) > 1 && first.line !== lastLine) data.updateProfile({ preferences: { ...prefs, brand_first_subject_last: first.line } });
     if (first?.cut) toast("Your first email is longer than a mail link carries — the end was left out. Shorten it in Settings → First email.", "error", { label: "Edit it", run: () => navigate("/app/settings#first-email") });
   };
   if (!gmail.connected) return <a className="write-plain" href={`mailto:${to}`} onClick={(e) => { e.preventDefault(); write(); }}>Send email <ExternalLink size={13} /></a>;
@@ -154,7 +159,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
     toast(next.on ? "Write email to someone new at a brand starts with your first email" : "Write email opens blank", "success", { label: "Undo", run: () => data.updateProfile({ preferences: { ...prefs, brand_first_email: firstSaved } }) });
   };
   // The first two lines it opens with, for this person — so the menu shows what you'll get.
-  const firstPeek = (() => { const ls = firstSaved?.text.trim() ? fillFirst(firstSaved.text, firstVars).split("\n").filter((l) => l.trim()) : []; return ls.length > 2 ? `${ls[0]} … ${ls[ls.length - 1]}` : ls.join(" "); })();
+  const firstPeek = (() => { const ls = firstSaved?.text.trim() ? fillFirst(firstSaved.text, firstVars).split("\n").filter((l) => l.trim()) : []; const words = ls.length > 2 ? `${ls[0]} … ${ls[ls.length - 1]}` : ls.join(" "); return first?.subject ? `“${first.subject}” · ${words}` : words; })();
   const strong = plan.status.tone === "theirs" || plan.status.tone === "due" || plan.status.tone === "fresh";
   // The reply template switch for this kind of record (influencers: on/off · brands: the "brands too" tick).
   const flipTemplate = () => {

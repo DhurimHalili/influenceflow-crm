@@ -727,6 +727,27 @@ body:has(.kit-page) { background: #fbfaf7; }
 .fe-label em { margin-left: 4px; color: var(--muted); font-style: normal; font-weight: 500; }
 .fe-subject { width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid var(--line-strong, var(--line)); border-radius: 10px; background: var(--surface-solid); color: var(--text); font: inherit; font-size: 13.5px; }
 .fe-subject:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .14); }
+.fe-subjects { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: none; }
+.fe-subjects li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.fe-sub-n { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 9px; border-radius: 50%; background: var(--surface-alt); border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.fe-sub-field { flex: 1; display: flex; align-items: flex-start; gap: 6px; min-width: 0; padding-right: 4px; border: 1px solid var(--line-strong, var(--line)); border-radius: 10px; background: var(--surface-solid); }
+.fe-sub-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .14); }
+.fe-sub-field .fe-subject { flex: 1; min-width: 0; padding: 9px 4px 9px 12px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; resize: none; overflow: hidden; line-height: 1.4; field-sizing: content; min-height: 0; }
+.fe-sub-field .fe-subject:focus { box-shadow: none; }
+.fe-subjects li.is-dupe .fe-sub-field { border-style: dashed; }
+.fe-subjects li.is-dupe .fe-subject { color: var(--muted); }
+.fe-sub-last { flex: none; margin-top: 9px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-style: normal; font-weight: 750; line-height: 1.6; white-space: nowrap; }
+.fe-sub-x { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-top: 5px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; transition: background .15s ease-out, color .15s ease-out; }
+.fe-sub-x:hover { background: var(--surface-alt); color: var(--danger); }
+.fe-sub-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fe-add { justify-self: start; display: inline-flex; align-items: center; gap: 6px; margin-left: 30px; padding: 5px 10px; border: 1px dashed var(--line-strong, var(--line)); border-radius: 8px; background: transparent; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: border-color .15s ease-out, background .15s ease-out; }
+.fe-add:hover { border-color: var(--accent); background: var(--accent-soft); }
+.fe-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fe-hint { margin: 0 0 0 30px; color: var(--muted); font-size: 12px; }
+.fe-mail-subj-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fe-shuffle { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-alt); color: var(--text-soft, var(--text)); font: inherit; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; transition: border-color .15s ease-out; }
+.fe-shuffle:hover { border-color: var(--accent); color: var(--accent); }
+.fe-shuffle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The email field: an invisible copy of the words sits behind the textarea and lights up each {token}. The copy sets the
    height (the field grows with the words — no inner scroll, so both always line up). */
 .fe-field { display: grid; min-width: 0; border: 1px solid var(--line-strong, var(--line)); border-radius: 10px; background: var(--surface-solid); }
@@ -788,7 +809,7 @@ body:has(.kit-page) { background: #fbfaf7; }
 .fe-mail-sig { padding: 6px 12px 12px; color: var(--muted); font-size: 12px; font-style: italic; }
 .fe-source { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .fe-source b { color: var(--text); font-weight: 700; }
-@media (prefers-reduced-motion: reduce) { .fe-power, .fe-power > i, .fe-starter, .fe-token-set button, .fe-people button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .fe-power, .fe-power > i, .fe-starter, .fe-token-set button, .fe-people button, .fe-sub-x, .fe-add, .fe-shuffle { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .rt-caret { animation: none; } .write-email .write-tick { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .write-menu { animation: none; } .write-go, .write-more { transition: none; } }
 

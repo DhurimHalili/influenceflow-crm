@@ -2,7 +2,7 @@
 //   normal — everything goes: new outreach, replies, follow-ups.
 //   light  — new outreach and replies only; follow-ups wait for the next
 //            normal day (default Saturday).
-//   scout  — nothing is sent; the goal is finding new influencers (default
+//   scout  — nothing is sent; the goal is finding new influencers and brands (default
 //            Sunday). Scheduling an email in Gmail for a later day is fine on
 //            any day: it counts on the day it goes out.
 // Pure (no React, no DOM) so the server can import it too.
@@ -68,12 +68,37 @@ export const dayShort = (day: Date) => SHORT_DAY.format(day);
 
 export const MODE_LABEL: Record<DayMode, string> = { normal: "Normal day", light: "No follow-ups", scout: "Scout day" };
 
-/** Influencers added on the local day of `now` (scouting progress). */
+const dayBounds = (now: Date) => { const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(); return [start, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()] as const; };
+const within = (at: string | null | undefined, [start, end]: readonly [number, number]) => { const t = at ? new Date(at).getTime() : NaN; return t >= start && t < end; };
+
+/** Influencers added on the local day of `now`. */
 export const foundToday = (creators: { created_at: string; archived_at?: string | null }[], now = new Date()) => {
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const end = start + 86400000;
-  return creators.filter((c) => !c.archived_at && (() => { const t = new Date(c.created_at).getTime(); return t >= start && t < end; })()).length;
+  const day = dayBounds(now);
+  return creators.filter((c) => !c.archived_at && within(c.created_at, day)).length;
 };
+
+/**
+ * Scouting progress (owner, Dec 5 2026 — "count new brand emails too, not only influencers; one brand counts as one
+ * whether I find 10 emails"): influencers added today + brands that got at least one new email today
+ * (`brand_contacts.email_added_at`, stamped by the database when an address arrives or changes). Archived records and
+ * people of brands you no longer have don't count.
+ */
+export function scoutFound(
+  creators: { created_at: string; archived_at?: string | null }[],
+  brands: { id: string; archived_at?: string | null }[],
+  contacts: { brand_id: string; email?: string | null; email_added_at?: string | null }[],
+  now = new Date(),
+): { influencers: number; brands: number; total: number } {
+  const day = dayBounds(now);
+  const live = new Set(brands.filter((b) => !b.archived_at).map((b) => b.id));
+  const found = new Set(contacts.filter((c) => live.has(c.brand_id) && (c.email || "").trim() && within(c.email_added_at, day)).map((c) => c.brand_id));
+  const influencers = foundToday(creators, now);
+  return { influencers, brands: found.size, total: influencers + found.size };
+}
+
+/** "7 influencers · 3 brands", "1 brand", "Nothing yet". */
+export const foundWords = (f: { influencers: number; brands: number }) =>
+  [f.influencers ? `${f.influencers} influencer${f.influencers === 1 ? "" : "s"}` : "", f.brands ? `${f.brands} brand${f.brands === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") || "Nothing yet";
 
 // The weekend briefing: a different line each time. Plain words, light humour —
 // nothing about faces, animals or anyone's holy days. Every line is literally

@@ -261,6 +261,7 @@ const normalizeContact = (row: Record<string, unknown>, userId: string): BrandCo
   created_at: typeof row.created_at === "string" && row.created_at ? row.created_at : new Date().toISOString(),
   scope: text(row.scope).replace(/[<>]/g, "").slice(0, 80),
   plan: readPlan(row.plan),
+  email_added_at: typeof row.email_added_at === "string" && row.email_added_at ? row.email_added_at : null,
 });
 
 const normalizeCampaign = (row: Record<string, unknown>, userId: string, links: JoinRow[]): Campaign => {

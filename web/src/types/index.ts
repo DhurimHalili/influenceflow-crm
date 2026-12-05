@@ -59,7 +59,9 @@ export interface WorkspacePreferences {
   /** Words a Reply draft starts with (Settings → Reply template). Off and empty by default; brands only when ticked. */
   reply_template?: { on: boolean; text: string; brands: boolean };
   /** Words Write email starts with for a brand person you never emailed (Settings → First email, lib/firstEmail). Off and empty by default. */
-  brand_first_email?: { on: boolean; subject: string; text: string };
+  brand_first_email?: { on: boolean; subjects: string[]; text: string };
+  /** The first-email subject line used last, as written — the next one is any other (lib/firstEmail pickSubject). */
+  brand_first_subject_last?: string;
   /** Your follow-ups by number (1st–4th), several each — what Autopilot sends to influencers who never answered (lib/autopilot). */
   followup_templates?: import("../lib/autopilot").TemplateBook;
   /** Autopilot: the night fill (on/off, start time) and the most follow-ups the CRM sends a day (0 = what the goal needs). */
@@ -486,6 +488,8 @@ export interface BrandContact {
   scope?: string;
   /** Their place in the brand's email order — Budget owner / Plan B / Leave out (lib/reachPlan.ts). null = the rules decide. */
   plan?: StoredPlan | null;
+  /** When their email was added (the database stamps it; migration 20261216000000) — the weekend scouting goal counts it. */
+  email_added_at?: string | null;
 }
 
 export interface Deliverable {

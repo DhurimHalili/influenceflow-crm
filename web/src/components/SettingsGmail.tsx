@@ -301,7 +301,7 @@ function AiStatus() {
 const WEEKEND_OPTIONS: { mode: DayMode; icon: typeof Send; label: string; note: string }[] = [
   { mode: "normal", icon: Send, label: "Normal day", note: "Everything goes out, follow-ups too" },
   { mode: "light", icon: CirclePause, label: "No follow-ups", note: "New outreach and replies only" },
-  { mode: "scout", icon: Radar, label: "Scout day", note: "No emails — find new influencers" },
+  { mode: "scout", icon: Radar, label: "Scout day", note: "No emails — find influencers and brands" },
 ];
 
 /** Saturday and Sunday: normal, no-follow-up or scout days, the scouting goal and the briefing. */
@@ -323,7 +323,7 @@ export function WeekendSettings() {
       </button>)}
     </div>)}</div>
     <div className={`wk-extra${anyScout ? "" : " is-off"}`}>
-      <div className="rule-step then"><span className="rule-label">Scouting goal <small>· replaces the email goal on a scout day</small></span><span className="day-stepper" role="group" aria-label="Influencers to find on a scout day"><button type="button" onClick={() => save({ scout_goal: Math.max(1, w.scout_goal - 1) }, `Scouting goal: ${Math.max(1, w.scout_goal - 1)}`)} aria-label="Lower the scouting goal" disabled={!anyScout}>−</button><b>{w.scout_goal}</b><button type="button" onClick={() => save({ scout_goal: Math.min(200, w.scout_goal + 1) }, `Scouting goal: ${Math.min(200, w.scout_goal + 1)}`)} aria-label="Raise the scouting goal" disabled={!anyScout}>+</button></span><small>new influencers added that day</small></div>
+      <div className="rule-step then"><span className="rule-label">Scouting goal <small>· replaces the email goal on a scout day · influencers + brands with a new email (each brand once)</small></span><span className="day-stepper" role="group" aria-label="Influencers and brands to find on a scout day"><button type="button" onClick={() => save({ scout_goal: Math.max(1, w.scout_goal - 1) }, `Scouting goal: ${Math.max(1, w.scout_goal - 1)}`)} aria-label="Lower the scouting goal" disabled={!anyScout}>−</button><b>{w.scout_goal}</b><button type="button" onClick={() => save({ scout_goal: Math.min(200, w.scout_goal + 1) }, `Scouting goal: ${Math.min(200, w.scout_goal + 1)}`)} aria-label="Raise the scouting goal" disabled={!anyScout}>+</button></span><small>new influencers added that day</small></div>
       <label className="switch-row rule-switch"><input type="checkbox" checked={w.reminders} onChange={(e) => save({ reminders: e.target.checked }, e.target.checked ? "Weekend briefing on" : "Weekend briefing off")} /><span className="switch" aria-hidden="true" /><span>Show the weekend briefing<small>Once a day, the first time you open the CRM on a no-follow-up or scout day — what's on, what waits, and a fresh line to start with.</small></span></label>
       <button type="button" className="wk-preview" onClick={openDayBrief}>Preview the briefing</button>
     </div>

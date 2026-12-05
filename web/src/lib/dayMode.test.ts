@@ -1,5 +1,5 @@
 // Run: cd web && node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/dayMode.test.ts
-import { BRIEF_LINES, dayWord, DEFAULT_WEEKEND, followupsResume, foundToday, modeOn, normalizeWeekend, pickLine, sendingResumes } from "./dayMode.ts";
+import { BRIEF_LINES, dayWord, DEFAULT_WEEKEND, followupsResume, foundToday, foundWords, modeOn, normalizeWeekend, pickLine, scoutFound, sendingResumes } from "./dayMode.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -17,6 +17,24 @@ eq("both normal = no special days", [modeOn(sat, allNormal), modeOn(sun, allNorm
 eq("Saturday as scout day works too", modeOn(sat, normalizeWeekend({ saturday: "scout" })), "scout");
 eq("bad values fall back, goal bounded", normalizeWeekend({ saturday: "party", scout_goal: 0, reminders: false }), { saturday: "light", sunday: "scout", scout_goal: 10, reminders: false });
 eq("scouting counts today's adds, not archived ones", foundToday([{ created_at: new Date(2026, 10, 8, 9).toISOString() }, { created_at: new Date(2026, 10, 8, 23).toISOString(), archived_at: "x" }, { created_at: new Date(2026, 10, 7, 23).toISOString() }], sun), 1);
+// Brands count too: one per brand that got a new email today, however many people/emails (owner, Dec 5 2026).
+{
+  const at = (d: number, h: number) => new Date(2026, 10, d, h).toISOString();
+  const creators = [{ created_at: at(8, 9) }, { created_at: at(8, 11) }, { created_at: at(7, 20) }];
+  const brands = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "gone", archived_at: "x" }];
+  const contacts = [
+    { brand_id: "a", email: "x@a.com", email_added_at: at(8, 10) }, { brand_id: "a", email: "y@a.com", email_added_at: at(8, 12) }, { brand_id: "a", email: "z@a.com", email_added_at: at(8, 13) },
+    { brand_id: "b", email: "x@b.com", email_added_at: at(8, 1) }, // found today, early morning
+    { brand_id: "c", email: "x@c.com", email_added_at: at(7, 23) }, // yesterday
+    { brand_id: "c", email: "", email_added_at: at(8, 9) }, // no email: never counts
+    { brand_id: "gone", email: "x@gone.com", email_added_at: at(8, 9) }, // archived brand
+    { brand_id: "deleted", email: "x@d.com", email_added_at: at(8, 9) }, // brand not in the workspace
+    { brand_id: "c", email: "y@c.com" }, // no stamp yet
+  ];
+  eq("scouting: 10 emails at one brand = 1, influencers + brands", scoutFound(creators, brands, contacts, sun), { influencers: 2, brands: 2, total: 4 });
+  eq("scouting: nothing found", scoutFound([], [], [], sun), { influencers: 0, brands: 0, total: 0 });
+  eq("found words", [foundWords({ influencers: 7, brands: 3 }), foundWords({ influencers: 1, brands: 0 }), foundWords({ influencers: 0, brands: 1 }), foundWords({ influencers: 0, brands: 0 })], ["7 influencers · 3 brands", "1 influencer", "1 brand", "Nothing yet"]);
+}
 eq("every line is picked", new Set(Array.from({ length: 70 }, (_, i) => pickLine("scout", i / 70).title)).size, BRIEF_LINES.scout.length);
 const banned = /\b(bless|holy|pray|church|god|sabbath|amen|face|smile|cat|dog|bird|lion|bear|damn|hell)\b/i;
 eq("no faces, animals, religious words or rough slang", [...BRIEF_LINES.light, ...BRIEF_LINES.scout].filter((l) => banned.test(`${l.title} ${l.line}`)).map((l) => l.title), []);
