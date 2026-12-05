@@ -730,6 +730,8 @@ body:has(.kit-page) { background: #fbfaf7; }
 .fe-subjects { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: none; }
 .fe-subjects li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .fe-sub-n { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 9px; border-radius: 50%; background: var(--surface-alt); border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.fe-sub-main { flex: 1; display: grid; gap: 3px; min-width: 0; }
+.fe-sub-score { justify-self: start; margin-left: 13px; max-width: calc(100% - 13px); }
 .fe-sub-field { flex: 1; display: flex; align-items: flex-start; gap: 6px; min-width: 0; padding-right: 4px; border: 1px solid var(--line-strong, var(--line)); border-radius: 10px; background: var(--surface-solid); }
 .fe-sub-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .14); }
 .fe-sub-field .fe-subject { flex: 1; min-width: 0; padding: 9px 4px 9px 12px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; resize: none; overflow: hidden; line-height: 1.4; field-sizing: content; min-height: 0; }
