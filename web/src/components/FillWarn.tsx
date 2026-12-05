@@ -5,7 +5,7 @@ import { useAutopilot, useAutopilotPrefs } from "../contexts/AutopilotContext";
 import { useData } from "../contexts/DataContext";
 import { useChase } from "../hooks/useChase";
 import { useCoach } from "./Coach";
-import { minutesOf } from "../lib/autopilot";
+import { minutesOf, pickWithin, roomMap } from "../lib/autopilot";
 import { dateFmt } from "../lib/days";
 import { planTimes } from "../lib/smartTime";
 import { dayEndIn, dayStartIn } from "../lib/zones";
@@ -44,13 +44,17 @@ export function FillWarnLayer() {
   // stats.value already counts what Autopilot has waiting today (and Gmail's scheduled ones) — never subtract twice.
   const left = Math.max(0, stats.target - stats.value);
   const noTemplate = auto.pool.held.filter((h) => h.why === "no-template").length;
-  // Where {W.whens} follow-ups would land (the same planner the night fill uses, from the start time).
+  // Where {W.whens} follow-ups would land (the same planner the night fill uses, from the start time) — brand people
+  // first when brand sending is on (inside their working hours), then influencers; each mailbox only up to its room.
   const tonight = useMemo(() => {
-    if (!inWindow || !auto.pool.ready.length) return [] as number[];
+    const ready = [...(ap.brands ? auto.brandPool.ready : []), ...auto.pool.ready];
+    if (!inWindow || !ready.length) return [] as number[];
     const taken = auto.items.filter((i) => i.status === "pending" || i.status === "sending").map((i) => ({ mailbox: i.mailbox, at: new Date(i.send_at).getTime() }));
-    return planTimes(auto.pool.ready.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, weight: r.overdueDays })), { now, userZone: auto.zone, from: Math.max(now, startAt), taken, seed: 7 }).placed.map((p) => p.at).sort((a, b) => a - b);
-  }, [inWindow, auto.pool.ready, auto.items, auto.zone, now, startAt]);
-  const canFill = Math.min(left, tonight.length, auto.canWithin);
+    const placed = planTimes(ready.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, weight: r.overdueDays, ...(r.hours ? { hours: r.hours } : {}) })), { now, userZone: auto.zone, from: Math.max(now, startAt), taken, seed: 7 }).placed;
+    const fits = pickWithin(placed.map((p) => ({ ...p, mailbox: ready.find((r) => r.id === p.id)?.mailbox || "" })), placed.length, roomMap(auto.boxes));
+    return fits.map((p) => p.at).sort((a, b) => a - b);
+  }, [inWindow, ap.brands, auto.brandPool.ready, auto.pool.ready, auto.items, auto.zone, auto.boxes, now, startAt]);
+  const canFill = Math.min(left, tonight.length);
   const key = `if.fillwarn.${data.profile.id}.${auto.todayKey}`;
   const due = auto.enabled && auto.loaded && data.ready && !data.demoSeeded && !ap.fill && inWindow && stats.unit === "emails" && !chase.today.followupsPaused && left > 0 && (canFill > 0 || noTemplate > 0);
 

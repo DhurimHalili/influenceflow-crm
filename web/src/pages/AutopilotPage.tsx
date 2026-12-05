@@ -375,6 +375,8 @@ function NightFill() {
   const startAt = dayStartIn(auto.zone, now) + minutesOf(ap.start) * 60_000;
   const inWindow = now >= startAt;
   const filled = auto.today.filter((i) => i.origin === "fill" && i.status !== "cancelled").length;
+  const brandReady = auto.brandPool.ready.length;
+  const brandWords = templateCount(readTemplates((prefs as unknown as Record<string, unknown> | undefined)?.brand_followup_templates)) > 0;
   const toggle = (on: boolean) => {
     set({ fill: on });
     if (!on) void auto.cancel({ origin: "fill" });
@@ -387,6 +389,7 @@ function NightFill() {
       <input type="checkbox" role="switch" checked={ap.fill} onChange={(e) => toggle(e.target.checked)} aria-label="Fill my goal at night" />
     </label>
     <p>When today's emails are short of your goal ({stats.goal}), the CRM follows up for you from your start time to midnight — only people who never answered, and it stops once the goal is met.</p>
+    <p className="ap-fill-order"><Building2 size={13} aria-hidden="true" /><span>{!ap.brands ? "Influencers only. Switch on brand follow-ups on the Brands tab and they go first." : !brandWords ? <>Brand follow-ups go first once you write them. <Link to="/app/settings#follow-templates">Write brand templates</Link></> : `Brand follow-ups go first, inside each person's working hours${brandReady ? ` (${brandReady} ready now)` : ""}. Influencers fill the rest.`}</span></p>
     <div className="ap-fill-row">
       <label><span>Start at</span><input type="time" step={300} value={ap.start} onChange={(e) => /^\d{2}:\d{2}$/.test(e.target.value) && set({ start: e.target.value })} /></label>
       <div className="ap-cap"><span>At most a day</span>
