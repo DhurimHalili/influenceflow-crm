@@ -1,5 +1,5 @@
 // Run: cd web && node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/aiPeople.test.ts
-import { aiPrompt, linkedinFor, looksAi, readAiPeople, sameBrand, trimWords } from "./aiPeople.ts";
+import { factsOnly, provenCovers, aiPrompt, linkedinFor, looksAi, readAiPeople, sameBrand, trimWords } from "./aiPeople.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fail++; console.log(ok ? "ok  " : "FAIL", name, ok ? "" : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`); };
@@ -12,7 +12,7 @@ eq("prompt: every answer is the whole list; hand-added people kept out", [/Each 
 eq("prompt: reusable in the chat, waits when empty", [/for this whole chat/.test(prompt), /reply only with: Ready/.test(prompt)], [true, true]);
 eq("prompt: Apollo over LinkedIn, masked names, undecided rare, output only", [/Apollo's title wins over LinkedIn's/.test(prompt), /Mario L-----/.test(prompt), /RARE/.test(prompt), /ONLY this code block/.test(prompt), /"kind": "influenceflow-people"/.test(prompt)], [true, true, true, true, true]);
 eq("prompt: single-platform titles and assistants left out", [/single platform/.test(prompt), /assistants/.test(prompt), /No decision maker found/.test(prompt)], [true, true, true]);
-eq("prompt: judges evidence, not a title ladder (Whatnot, Dec 4 2026)", [/not from a title list/.test(prompt), /Influencer or Creator Marketing Managers ARE the owners/.test(prompt), /Head of Social \/ Social Media usually runs the brand's own accounts/.test(prompt), /One door per chain/.test(prompt), /which market each person covers/.test(prompt), /"Current:" line is their current job/.test(prompt), /job posts/.test(prompt)], [true, true, true, true, true, true, true]);
+eq("prompt: judges evidence, not a title ladder (Whatnot, Dec 4 2026)", [/not from a title list/.test(prompt), /Influencer or Creator Marketing Managers ARE the owners/.test(prompt), /Head of Social \/ Social Media usually runs the brand's own accounts/.test(prompt), /One door per chain/.test(prompt), /which market a person runs/.test(prompt), /"Current:" line is their current job/.test(prompt), /job posts/.test(prompt)], [true, true, true, true, true, true, true]);
 eq("prompt: no rigid ladder putting Head of Social above influencer managers", [/Head of Social or Head of Digital Marketing, Head of Marketing/.test(prompt), /Social Media Manager, Partnerships Manager, Influencer Marketing Manager\)/.test(prompt), /Whatnot/.test(prompt)], [false, false, false]);
 eq("prompt: data goes right after it", prompt.trimEnd().endsWith("People data for Logitech (if any) starts below this line:"), true);
 eq("prompt: no empty optional lines", [/\n\n\n/.test(prompt), /Industry/.test(prompt)], [false, false]);
@@ -51,6 +51,27 @@ const none = readAiPeople(`No decision maker found at Acme — only support or a
 eq("no decision maker: all Backup (backup-or-drop stays undecided)", [none.noDecider, none.people.map((p) => p.group)], [true, ["backup", "backup", "undecided"]]);
 const flag = readAiPeople(`{"kind":"influenceflow-people","no_decision_maker":true,"people":[{"name":"Sam Hill","title":"Support","group":"top"}]}`, brand)!;
 eq("no decision maker from the flag alone", [flag.noDecider, flag.people[0].group], [true, "backup"]);
+
+// A market is never taken from where someone lives (owner, Dec 6 2026 — Gemini: Sydney "Digital Marketing Manager" → "ANZ").
+eq("prompt: location is not the market; covers needs a proof", [/Where someone lives or works is NOT the market they run/.test(prompt), /"covers_from"/.test(prompt), /Regional Marketing Manager/.test(prompt), /"Digital Marketing Manager" in Australia covers ""/.test(prompt), /reports to <name>" only when a source says it/.test(prompt), /No "likely", "probably"/.test(prompt), /"v": 3/.test(prompt)], [true, true, true, true, true, true, true]);
+eq("prompt example: Global only with Global in the title", [/"title": "Global Head of Influencer Marketing"[^}]*"covers": "Global",\s*"covers_from": "title"/.test(prompt)], [true]);
+{
+  const v3 = readAiPeople(JSON.stringify({ kind: "influenceflow-people", v: 3, company: "Belkin", domain: "belkin.com", people: [
+    { name: "Aniela Patterson", title: "Head of Marketing, ANZ", group: "top", covers: "ANZ", covers_from: "title" },
+    { name: "Lana Williams", title: "Digital Marketing Manager", group: "backup", covers: "ANZ", covers_from: "", country: "Australia", why: "Manages digital marketing in Australia; regional ANZ backup who likely reports to Aniela Patterson." },
+    { name: "Jen Wei", title: "VP of Communications and Global Marketing", group: "backup", covers: "Global", covers_from: "title" },
+    { name: "Adam Stark", title: "Director, Growth & Revenue Marketing", group: "backup", covers: "Global", covers_from: "title" },
+    { name: "Cassie Pineda", title: "Senior Manager, Global Communications", group: "top", covers: "Americas, EMEA, ANZ, APAC", covers_from: "profile" },
+    { name: "Tom Berg", title: "Regional Marketing Manager", group: "backup", covers: "Germany", covers_from: "regional" },
+    { name: "Ana Ruiz", title: "Marketing Manager", group: "backup", covers: "Spain", covers_from: "regional" },
+    { name: "Rick Sloof", title: "Influencer Marketing Manager DACH", group: "backup", covers: "Germany, Austria, Switzerland", covers_from: "title" },
+    { name: "Cem Teker", title: "Influencer Marketing Manager", group: "backup", covers: "Germany", covers_from: "title", city: "Berlin" },
+  ] }), { name: "Belkin", domain: "belkin.com" })!;
+  eq("v3: covers kept only with a proof the title can carry", v3.people.map((p) => `${p.name}:${p.covers}`), ["Aniela Patterson:ANZ", "Cassie Pineda:Americas, EMEA, ANZ, APAC", "Lana Williams:", "Jen Wei:Global", "Adam Stark:", "Tom Berg:Germany", "Ana Ruiz:", "Rick Sloof:Germany, Austria, Switzerland", "Cem Teker:"]);
+  eq("why: the guess is cut, the fact stays", v3.people.find((p) => p.name === "Lana Williams")!.why, "Manages digital marketing in Australia");
+}
+eq("older answers keep their covers (no covers_from then)", provenCovers("US", "", "Influencer Marketing Manager", 2), "US");
+eq("factsOnly: hedges anywhere go, plain facts stay", [factsOnly("Runs creator deals for Logitech G. Probably owns the EU budget"), factsOnly("Heads ANZ marketing — seems to own creators"), factsOnly("Runs paid creator programme")], ["Runs creator deals for Logitech G.", "Heads ANZ marketing", "Runs paid creator programme"]);
 
 // v1 answers (the old Gemini format) still read: lead = Top, skip = left out.
 const v1 = readAiPeople(`{"kind":"influenceflow-people","v":1,"brand":"Logitech","people":[{"role":"lead","name":"Jane Doe","title":"CMO"},{"role":"skip","name":"Tom Ray","title":"Intern"},{"role":"backup","name":"Ken Ito","title":"Brand Manager"}]}`, brand)!;
