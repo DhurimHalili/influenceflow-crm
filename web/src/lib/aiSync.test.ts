@@ -9,7 +9,7 @@ const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stri
 const AT = "2026-12-03T20:00:00.000Z";
 const P = (name: string, o: Partial<AiPerson> = {}): AiPerson => {
   const [first, ...rest] = name.split(" ");
-  return { name, first, last: rest.join(" "), masked: false, title: "", group: "backup", between: "", why: "", titleFrom: "", linkedin: "", country: "", city: "", covers: "", email: "", emailSource: "", ...o };
+  return { name, first, last: rest.join(" "), masked: false, title: "", group: "backup", between: "", why: "", titleFrom: "", linkedin: "", country: "", city: "", covers: "", email: "", emailSource: "", found: "", seen: "", ...o };
 };
 const R = (people: AiPerson[], o: Partial<AiRead> = {}): AiRead => ({ company: "Logitech", domain: "logitech.com", people, noDecider: false, dropped: [], cut: false, ...o });
 /** Someone the AI prompt brought in earlier, as stored. */
@@ -92,6 +92,17 @@ eq("pair: renamed by you, the AI's name still finds them", pairUp([P("Jane Doe")
 const s8 = sync(R([P("Tom Ray", { title: "Social Lead", group: "backup" }), P("Mark Lee", { title: "Brand Manager", group: "backup" })]), [ai("m", mark, 0), ai("t", tom, 1)]);
 eq("reorder only: quiet updates", s8.rows.map((r) => [r.kind, r.kind === "update" ? [r.changes.length, r.patch.plan?.order] : null]), [["update", [0, 0]], ["update", [0, 1]]]);
 eq("unchanged answer: nothing to do", sync(R([P("Mark Lee", { title: "Brand Manager", group: "backup" }), P("Tom Ray", { title: "Social Lead", group: "backup" })]), [ai("m", mark, 0), ai("t", tom, 1)]).rows.map((r) => r.kind), ["same", "same"]);
+
+// ---- who found them: the first answer that says it wins; a page arrives later if the find had none
+const matt = P("Matt Chan", { group: "backup", found: "search", seen: "https://www.businesswire.com/x" });
+eq("new AI find: found + page saved", (sync(R([matt]), []).rows[0] as { plan: StoredPlan }).plan.got?.found, "search");
+eq("new from your list: no page kept", JSON.stringify((sync(R([P("Ana Ruiz", { found: "list", seen: "https://x.com" })]), []).rows[0] as { plan: StoredPlan }).plan.got).includes("seen"), false);
+const gotAfter = (r: ReturnType<typeof sync>["rows"][number]) => (r.kind === "update" ? r.patch.plan?.got : r.kind === "same" ? r.c.plan?.got : undefined);
+eq("a later answer can't turn the AI's find into yours", [gotAfter(sync(R([P("Matt Chan", { group: "backup", found: "list" })]), [ai("m", matt, 0)]).rows[0])?.found, gotAfter(sync(R([P("Matt Chan", { group: "backup", found: "list" })]), [ai("m", matt, 0)]).rows[0])?.seen], ["search", "https://www.businesswire.com/x"]);
+const noPage = P("Lia Wong", { group: "backup", found: "search" });
+eq("a find with no page takes the first page a later answer gives", gotAfter(sync(R([P("Lia Wong", { group: "backup", found: "search", seen: "https://www.linkedin.com/in/lia" })]), [ai("l", noPage, 0)]).rows[0])?.seen, "https://www.linkedin.com/in/lia");
+eq("saved before answers said (older): takes the answer's word", gotAfter(sync(R([P("Mark Lee", { title: "Brand Manager", group: "backup", found: "search", seen: "https://acme.com/team" })]), [ai("m", mark, 0)]).rows[0])?.found, "search");
+eq("from your list stays yours", gotAfter(sync(R([P("Ana Ruiz", { group: "backup", found: "search", seen: "https://acme.com/team" })]), [ai("a", P("Ana Ruiz", { group: "backup", found: "list" }), 0)]).rows[0])?.found, "list");
 
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log("all aiSync tests pass");

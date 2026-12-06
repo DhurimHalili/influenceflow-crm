@@ -56,6 +56,7 @@ const arr = arrange(people, "Logitech", { employees: 7000 });
 eq("your choice wins (Emma first), an AI prompt pick stays even after a title edit", [arr[0].id, arr[0].by, arr.find((a) => a.id === "ben")?.role], ["emma", "you", "backup"]);
 const staleAuto = arrange(logi.map((p) => ({ ...p, plan: p.id === "ben" ? { role: "backup" as const, by: "auto" as const, why: "old", team: "", order: 0, at: "", title: "old title", ai: false, locked: false } : null })), "Logitech", { employees: 7000 });
 eq("an old automatic ranking (title changed since) gives way to the rules", staleAuto.find((a) => a.id === "ben")?.role, "skip");
+eq("who found them survives a reload, a bad page doesn't", [readPlan({ role: "backup", got: { found: "search", seen: "https://acme.com/team" } })?.got?.seen, readPlan({ role: "backup", got: { found: "search", seen: "javascript:alert(1)" } })?.got?.seen, readPlan({ role: "backup", got: { found: "list", seen: "https://acme.com" } })?.got?.seen, readPlan({ role: "backup", got: { found: "boss" } })?.got?.found], ["https://acme.com/team", undefined, undefined, undefined]);
 eq("undecided keeps which two", [readPlan({ role: "skip", between: "top" })?.between, readPlan({ role: "skip" })?.between, readPlan({ role: "lead", between: "top" })?.between], ["top", "drop", undefined]);
 const moved = reorder(arr, "amanda", "lead", 0);
 eq("move Amanda to the top of the budget owners", moved.map((m) => [m.id, m.order]), [["amanda", 0], ["emma", 1], ["mary", 2]]);

@@ -21,7 +21,8 @@ export function labelOf(domain: string): string {
   const twoLevel = parts.length >= 3 && /^(co|com|org|net|ac|gov)$/.test(parts[parts.length - 2]) && parts[parts.length - 1].length === 2;
   return parts[parts.length - (twoLevel ? 3 : 2)] || "";
 }
-const rootOf = (domain: string) => { const h = host(domain); const l = labelOf(h); return l ? h.slice(h.lastIndexOf(l)) : h; };
+/** "global.thunderobot.com" → "thunderobot.com"; "shop.logitech.co.uk" → "logitech.co.uk". */
+export const rootOf = (domain: string) => { const h = host(domain); const l = labelOf(h); return l ? h.slice(h.lastIndexOf(l)) : h; };
 // Words that make a product / line / shop of the same company ("Logitech G", "Samsung Mobile", "Razer Store").
 const LINE = /^(g|x|pro|plus|max|mini|one|go|gaming|games?|mobile|phone|phones|audio|tv|home|labs?|store|shop|official|europe|eu|us|usa|uk|global|international|direct|creators?|studios?|music|tech|pc|kids|sport|sports|outdoor|beauty|health|pets?|eats?|apparel|wear|by|the|line)$/;
 
