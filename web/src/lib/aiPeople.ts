@@ -40,11 +40,11 @@ export function aiPrompt(p: PromptIn): string {
   const yours = named.filter((s) => !s.mine).slice(0, 40).map(line);
   const mine = named.filter((s) => s.mine).slice(0, 30).map(line);
   const example = JSON.stringify({
-    kind: AI_KIND, v: 2, company, domain, no_decision_maker: false,
+    kind: AI_KIND, v: 3, company, domain, no_decision_maker: false,
     people: [
-      { name: "Jane Doe", title: "Head of Influencer Marketing", group: "top", between: "", why: "Runs the creator programme and owns its budget", title_from: "apollo", linkedin: "https://www.linkedin.com/in/janedoe", country: "Germany", city: "Berlin", covers: "Global", email: "", email_source: "" },
-      { name: "Mark Lee", title: "Digital Marketing Manager", group: "backup", between: "", why: "Next to the budget, can say yes or pass us on", title_from: "both", linkedin: "", country: "United States", city: "Austin", covers: "", email: "", email_source: "" },
-      { name: "Mario Lessie", title: "Head of Brand Partnerships", group: "undecided", between: "top_or_backup", why: "Apollo: Head of Brand Partnerships; LinkedIn: Partnerships Manager", title_from: "apollo", linkedin: "", country: "Italy", city: "Milan", covers: "", email: "", email_source: "" },
+      { name: "Jane Doe", title: "Global Head of Influencer Marketing", group: "top", between: "", why: "Runs the creator programme and owns its budget (job post)", title_from: "apollo", linkedin: "https://www.linkedin.com/in/janedoe", country: "Germany", city: "Berlin", covers: "Global", covers_from: "title", email: "", email_source: "" },
+      { name: "Mark Lee", title: "Digital Marketing Manager", group: "backup", between: "", why: "Senior digital marketer; no market named anywhere", title_from: "both", linkedin: "", country: "Australia", city: "Sydney", covers: "", covers_from: "", email: "", email_source: "" },
+      { name: "Mario Lessie", title: "Head of Brand Partnerships", group: "undecided", between: "top_or_backup", why: "Apollo: Head of Brand Partnerships; LinkedIn: Partnerships Manager", title_from: "apollo", linkedin: "", country: "Italy", city: "Milan", covers: "", covers_from: "", email: "", email_source: "" },
     ],
   }, null, 2);
   return [
@@ -78,19 +78,30 @@ export function aiPrompt(p: PromptIn): string {
     "- A dedicated influencer / creator / partnerships team owns the paid creator budget at most brands that sponsor creators. Its head (Head / Director / VP / Lead) is top. When nobody heads it, the Influencer or Creator Marketing Managers ARE the owners — each often runs a product line, vertical or country — so they go in top, not backup.",
     "- Head of Social / Social Media usually runs the brand's own accounts (organic posts, community, content), not paid sponsorships. Top only when the evidence shows they run creator or influencer partnerships; otherwise backup at most.",
     "- Companies that grow by acquiring users (apps, games, marketplaces, fintech, subscriptions) often pay for YouTube integrations from growth / user-acquisition budgets (\"Influencer UA\", \"Creator Growth\", \"Growth Marketing — Partnerships\"). Those people count when their work is creators. Generic paid search, paid social, SEM, programmatic or performance media buyers with no creator work don't.",
-    "- Big companies often split by market: a country or regional head of marketing (\"Head of Marketing, Germany\", \"Marketing Director - Europe\") may own that market's influencer budget. Say in \"covers\" which market each person covers. Put first the people whose market and product line fit YouTube creators best; when that's unclear, the company's main market first.",
-    "- One door per chain: never put a manager and their own direct report both in top. Top the one who decides; the other goes to backup with \"reports to <name>\" in \"why\".",
+    "- Big companies often split by market: a country or regional head of marketing (\"Head of Marketing, Germany\", \"Marketing Director - Europe\") may own that market's influencer budget. \"covers\" says which market a person runs — only when their title or a source names it (see \"Market and manager — only from proof\"). Put first the people whose market and product line fit YouTube creators best; when that's unclear, the company's main market first.",
+    "- One door per chain: never put a manager and their own direct report both in top. Top the one who decides; the other goes to backup with \"reports to <name>\" in \"why\" — only when a source shows that line (see below).",
     "- Generalists (Head of Marketing, Marketing Director, Brand Director, CMO): top only when nobody closer to creator spend exists, or at a mid-size company where they clearly run it. At a small company (under ~50 people) the founder / CEO or the head of marketing usually decides — include them. At a big company the CEO / founder never handles this — leave them out.",
     "- \"top\": 1–5 people, best first, who own or directly control the paid creator budget and can say yes — never someone who would only forward me. Every top person must clearly work on paid creator / influencer deals or own the budget above them.",
     "- \"backup\": up to 5, best first, who could say yes or pass me to the owner: influencer / creator managers for other markets or product lines, their associates when nobody more senior is reachable, senior social, brand, partnerships or communications people close to that budget, and growth people who work with creators.",
     "- Leave out: assistants, coordinators, interns, executive assistants, customer support, community moderators, sales and business development, HR and recruiting, finance, legal, product, engineering, data and analytics, SEO, PR that isn't about creators, trade / retail / events marketing, agencies, freelancers, advisors, former employees, and every title that has nothing to do with marketing or creators. Also leave out titles tied to a single platform (\"Instagram Manager\", \"TikTok Shop Lead\", \"Pinterest Partnerships\") unless that person clearly runs all creator work.",
     "- \"undecided\": RARE — most answers have none, never more than 2. Only when two strong signals clearly disagree (Apollo says Head of Influencer Marketing, LinkedIn says Marketing Coordinator). Set \"between\" to \"top_or_backup\" or \"backup_or_drop\" and name the conflict in \"why\".",
     "",
+    "## Market and manager — only from proof",
+    "Where someone lives or works is NOT the market they run. A manager in Sydney can run global creator deals; one in Berlin can run the US. Never fill \"covers\", a market in \"why\", or \"reports to\" from a location, an office, or a guess about how the team is organised.",
+    "- \"covers\" comes only from one of these, named in \"covers_from\":",
+    "  - \"title\": their title (Apollo's or LinkedIn's) names the market — a country, region or code: \"Influencer Marketing Manager, US\", \"Head of Marketing ANZ\", \"EMEA\", \"DACH\", \"APAC\", \"SEA\", \"LATAM\", \"NA\", \"UK&I\", \"Nordics\", \"MENA\", \"NZ\", \"JP\". \"Global\", \"Worldwide\" or \"International\" in the title → \"Global\".",
+    "  - \"profile\" or \"web\": their own words (LinkedIn About or job description: \"I lead creator partnerships across Europe\"), the job post for their role, press, an interview or a talk names the market.",
+    "  - \"regional\": the title says they run one market but names no place (\"Regional Marketing Manager\", \"Country Manager\", \"Head of Local Marketing\", \"Market Lead\") — then the market is where they work: \"covers\" = that country, or the region a source names.",
+    "  - Nothing of these → \"covers\": \"\" and \"covers_from\": \"\". A plain \"Digital Marketing Manager\" in Australia covers \"\", not \"ANZ\". Calling someone \"Global\" because they sit at headquarters, are senior, or because their colleagues' titles say \"Global\" is a guess too.",
+    "- \"reports to <name>\" only when a source says it: their profile, the manager's post naming their team, a job post or an org page. Same office, same country or a senior title nearby is not proof.",
+    "- \"why\" holds only what you found. No \"likely\", \"probably\", \"seems\", \"presumably\", \"may report\": if a part needs one of those words, leave that part out.",
+    "- \"country\" / \"city\" = where they sit, never their market: the location on their current job in LinkedIn's Experience (\"Los Angeles, California · Hybrid\") first, else Apollo's location, else the LinkedIn profile's location (set by the person, can be old).",
+    "",
     "## When nobody real can be reached",
     "If the company only has support, assistant or unrelated roles — nobody who can approve a sponsorship — write ONE line above the block: \"No decision maker found at <company> — only support or assistant roles.\" Set \"no_decision_maker\": true and list the closest people as \"backup\".",
     "",
     "## Answer format — every time",
-    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 20 words at most — the evidence (what they run, for which market or product line, who they report to). \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work. \"covers\": Global or the market / region their job covers (\"US\", \"Europe\", \"Germany\"), else \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess.",
+    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 20 words at most — the evidence: what they run and for which product line; a market or a manager only when a source names it. \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work. \"covers\": Global or the market / region their job covers (\"US\", \"Europe\", \"Germany\") — from their title, their own words, a source or a regional title, never from where they live — else \"\"; \"covers_from\": title, profile, web, regional, or \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess.",
     "```json",
     example,
     "```",
@@ -145,6 +156,27 @@ const cleanTitle = (t: string, company: string) => {
   const c = company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return clean(t, 160).replace(c ? new RegExp(`\\s+(at|@)\\s+${c}\\b.*$`, "i") : /$^/, "").replace(/\s*[|•]\s*$/, "").trim();
 };
+// A market is never taken from where someone lives (owner, Dec 6 2026 — Gemini made a Sydney "Digital Marketing
+// Manager" cover "ANZ" and "likely report to" the ANZ head, from her location alone). v3 answers say where "covers"
+// came from; one without a proof, or a proof the title can't carry, is dropped.
+const COVERS_FROM = new Set(["title", "profile", "web", "regional"]);
+const GLOBAL_TITLE = /\b(global|worldwide|international|ww)\b/i;
+const REGIONAL_TITLE = /\b(regional|region|country|local|market lead|territory|area)\b/i;
+const REGION_CODE = /(^|[^\p{L}])(US|USA|U\.S\.|UK|UK&I|EU|EMEA|EMEIA|APAC|APJ|APEA|ANZ|AUNZ|NZ|AU|DACH|SEA|ASEAN|LATAM|NA|NAM|NORAM|MENA|META|CEE|CIS|Nordics?|Benelux|Iberia|Asia|Europe|Americas?|Africa|Middle East|North America|South America|Latin America|Greater China|India|Japan|Korea|China)(?![\p{L}])/iu;
+/** The title itself names a market: a country, a region or a code — or a word of what the answer put in "covers". */
+const namesMarket = (title: string, covers: string) => !!countryOfPlace(title) || REGION_CODE.test(title)
+  || covers.toLowerCase().split(/[^\p{L}]+/u).some((w) => w.length >= 2 && new RegExp(`(^|[^\\p{L}])${w}(?![\\p{L}])`, "iu").test(title));
+export function provenCovers(covers: string, from: string, title: string, version: number): string {
+  if (!covers) return "";
+  if (version < 3) return covers;
+  if (!COVERS_FROM.has(from)) return "";
+  if (from === "title" && (/^global$/i.test(covers) ? !GLOBAL_TITLE.test(title) : !namesMarket(title, covers))) return "";
+  if (from === "regional" && !REGIONAL_TITLE.test(title)) return "";
+  return covers;
+}
+/** A guess in "why" ("… who likely reports to Aniela") is cut out; the facts around it stay. */
+const HEDGE = /\b(likely|probably|presumably|possibly|seems?|appears? to|may (report|cover|run|own|sit)|might|i assume|assumed?|guess)\b/i;
+export const factsOnly = (why: string) => why.split(/\s*;\s*|(?<=[.!?])\s+|\s+[—–]\s+/).filter((part) => part && !HEDGE.test(part)).join("; ").replace(/[;,\s]+$/, "");
 const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]+/g, " ").trim();
 
 /**
@@ -177,6 +209,7 @@ export function readAiPeople(text: string, brand: { name: string; domain: string
   const dropped: string[] = [];
   const seen = new Set<string>();
   const people: AiPerson[] = [];
+  const version = Number(top.v) || 0;
   for (const o of raw.slice(0, 60)) {
     let name = clean(o.name ?? o.full_name, 80).replace(/\s*\(.*?\)\s*/g, " ").replace(/,.*$/, "").replace(/\s+/g, " ").trim();
     if (!name || /linkedin member/i.test(name)) { if (name) dropped.push(`${name.slice(0, 40)} — no name`); continue; }
@@ -203,10 +236,11 @@ export function readAiPeople(text: string, brand: { name: string; domain: string
     if (noDecider && group === "top") group = "backup";
     if (noDecider && group === "undecided" && between === "top_or_backup") { group = "backup"; between = ""; }
     const from = clean(o.title_from ?? o.title_source, 20).toLowerCase();
+    const title = trimWords(cleanTitle(clean(o.title, 600), brand.name), 200);
     people.push({
-      name, first, last: rest.join(" "), masked, title: trimWords(cleanTitle(clean(o.title, 600), brand.name), 200), group, between,
-      why: trimWords(clean(o.why, 600), 150), titleFrom: ["apollo", "linkedin", "both", "web"].includes(from) ? from : "",
-      linkedin: linkedinUrl(o.linkedin ?? o.linkedin_url), country, city, covers: clean(o.covers ?? o.scope, 80),
+      name, first, last: rest.join(" "), masked, title, group, between,
+      why: trimWords(factsOnly(clean(o.why, 600)), 150), titleFrom: ["apollo", "linkedin", "both", "web"].includes(from) ? from : "",
+      linkedin: linkedinUrl(o.linkedin ?? o.linkedin_url), country, city, covers: provenCovers(clean(o.covers ?? o.scope, 80), clean(o.covers_from, 20).toLowerCase(), title, version),
       email: emailOk ? email : "", emailSource: emailOk ? emailSource : "",
     });
   }
