@@ -1,3 +1,4 @@
+import { forgetOneShot, oneShot } from "../lib/oneShot";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { blankWorkspace } from "../lib/seed";
 import { ghostOf } from "../lib/ghosts";
@@ -259,6 +260,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   /** Record a delete the person asked for (button, bulk delete, merge). */
   const markDeleted = useCallback((kind: DeletableKind, ids: string[]) => {
     if (!ids.length) return;
+    forgetOneShot(ids);
     const cur = deletedRef.current;
     writeDeleted({ ...cur, [kind]: [...new Set([...(cur[kind] || []), ...ids])] });
   }, [writeDeleted]);
@@ -605,7 +607,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [data.creators],
   );
 
-  const addCreator = (value: NewCreator) => {
+  // A double click / held Enter makes one, not two (lib/oneShot.ts).
+  const addCreator = (value: NewCreator) => oneShot("creator", value, () => addCreatorNow(value));
+  const addCreatorNow = (value: NewCreator) => {
     const creator: Creator = {
       ...value,
       id: uid(),
@@ -633,7 +637,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return creator;
   };
 
-  const addCreators = (values: NewCreator[]) => {
+  // A double click / held Enter makes one, not two (lib/oneShot.ts).
+  const addCreators = (values: NewCreator[]) => oneShot("creators", values, () => addCreatorsNow(values));
+  const addCreatorsNow = (values: NewCreator[]) => {
     const stamp = new Date().toISOString();
     const additions = values.map((value) => ({
       ...value,
@@ -836,7 +842,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [data.brands],
   );
 
-  const addBrand = (value: NewBrand) => {
+  // A double click / held Enter makes one, not two (lib/oneShot.ts).
+  const addBrand = (value: NewBrand) => oneShot("brand", value, () => addBrandNow(value));
+  const addBrandNow = (value: NewBrand) => {
     const brand: Brand = {
       ...value,
       id: uid(),
@@ -857,7 +865,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return brand;
   };
 
-  const addBrands = (values: NewBrand[], people: Omit<NewContact, "brand_id">[][] = []) => {
+  // A double click / held Enter makes one, not two (lib/oneShot.ts).
+  const addBrands = (values: NewBrand[], people: Omit<NewContact, "brand_id">[][] = []) => oneShot("brands", { values, people }, () => addBrandsNow(values, people));
+  const addBrandsNow = (values: NewBrand[], people: Omit<NewContact, "brand_id">[][]) => {
     const stamp = new Date().toISOString();
     const additions = values.map((value) => ({
       ...value,
@@ -949,7 +959,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return true;
   };
 
-  const addContact = (value: NewContact) => {
+  // A double click / held Enter makes one, not two (lib/oneShot.ts).
+  const addContact = (value: NewContact) => oneShot("contact", value, () => addContactNow(value));
+  const addContactNow = (value: NewContact) => {
     const contact: BrandContact = {
       ...value,
       id: uid(),
@@ -1037,7 +1049,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setData((current) => current.contacts.some((c) => c.id === contact.id) ? current : addActivity({ ...current, contacts: [contact, ...current.contacts] }, `${`${contact.first_name} ${contact.last_name}`.trim() || "Brand contact"} restored`, "brand", contact.brand_id));
   };
 
-  const addCampaign = (value: NewCampaign) => {
+  // A double click / held Enter makes one, not two (lib/oneShot.ts).
+  const addCampaign = (value: NewCampaign) => oneShot("campaign", value, () => addCampaignNow(value));
+  const addCampaignNow = (value: NewCampaign) => {
     const campaign: Campaign = withDealMath({
       ...value,
       id: uid(),
@@ -1100,7 +1114,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (toCancelled && lostStamp && before) queueLoss({ kind: "campaign", id, name: before.name });
   };
 
-  const addMeeting = (value: NewMeeting) => {
+  // A double click / held Enter makes one, not two (lib/oneShot.ts).
+  const addMeeting = (value: NewMeeting) => oneShot("meeting", value, () => addMeetingNow(value));
+  const addMeetingNow = (value: NewMeeting) => {
     const meeting: Meeting = {
       ...value,
       id: uid(),
@@ -1140,8 +1156,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const archive = (type: "creator" | "brand" | "campaign", ids: string[], restore = false) =>
-    setData((current) => {
+  const archive = (type: "creator" | "brand" | "campaign", ids: string[], restore = false) => {
+    if (!restore) forgetOneShot(ids);
+    return setData((current) => {
       const key = type === "creator" ? "creators" : type === "brand" ? "brands" : "campaigns";
       const items = current[key].map((item) => (ids.includes(item.id) ? { ...item, archived_at: restore ? null : new Date().toISOString() } : item));
       return addActivity(
@@ -1150,6 +1167,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         type === "creator" ? "creator" : type === "brand" ? "brand" : "campaign",
       );
     });
+  };
 
   const permanentlyDelete = (type: "creator" | "brand" | "campaign", ids: string[]) => {
     // Purge the deleted entities' own audit entries as well: otherwise ghost

@@ -13,6 +13,7 @@ import { hasSupabase, supabase } from "../lib/supabase";
 import { dateLabel, relativeTime, uid } from "../lib/utils";
 import type { Campaign } from "../types";
 import { Button, EmptyState, Input, Modal, PageHeader, Select, Tabs, Textarea } from "./ui";
+import { dropOneShot, oneShot } from "../lib/oneShot";
 
 // ---- invoices store (shared by the campaign panel, the Invoices page and the nav badge) ----
 
@@ -48,7 +49,9 @@ export function useInvoices() {
     return () => { subs.delete(setList); };
   }, [user]);
 
-  const create = useCallback(async (inv: Omit<Invoice, "id" | "user_id" | "created_at" | "updated_at" | "archived_at">) => {
+  // The same invoice twice in a few seconds is saved once; a failed save can be retried at once (lib/oneShot.ts).
+  const create = useCallback((inv: Omit<Invoice, "id" | "user_id" | "created_at" | "updated_at" | "archived_at">) => oneShot("invoice", inv, () => createNow(inv).catch((e) => { dropOneShot("invoice", inv); throw e; })), [user]); // eslint-disable-line react-hooks/exhaustive-deps
+  const createNow = async (inv: Omit<Invoice, "id" | "user_id" | "created_at" | "updated_at" | "archived_at">) => {
     if (!user) return null;
     const row = { ...inv, id: uid(), user_id: user.id };
     if (hasSupabase) {
@@ -61,7 +64,7 @@ export function useInvoices() {
     const saved = normalizeInvoice({ ...row, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
     publish([...(cache || []), saved]);
     return saved;
-  }, [user]);
+  };
 
   const update = useCallback(async (id: string, patch: Partial<Invoice>) => {
     const before = cache || [];
@@ -176,6 +179,7 @@ function InvoiceForm({ invoice, campaign, onClose }: { invoice?: Invoice; campai
   const [busy, setBusy] = useState(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     const amount = Number(draft.amount);
     if (!Number.isFinite(amount) || amount < 0 || amount > 100_000_000) return toast("Check the amount", "error");
     if (!draft.due_on || draft.due_on < draft.issued_on) return toast("The due date must be on or after the issue date", "error");

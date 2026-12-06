@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowRight, Building2, CalendarClock, Clock3, PlaneTakeoff, CheckCircle2, Handshake, Inbox, Mail, RefreshCw, Reply, Send, ShieldCheck, Sparkles, Trash2, Trophy, UserPlus, Users, X, XCircle } from "lucide-react";
+import { ArrowRight, Building2, CalendarClock, Clock3, PlaneTakeoff, CheckCircle2, Handshake, Inbox, Mail, PenLine, RefreshCw, Reply, Send, ShieldCheck, Sparkles, Trash2, Trophy, UserPlus, Users, X, XCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useGmail } from "../contexts/GmailContext";
@@ -226,11 +226,16 @@ export function OutreachBoard() {
             {wait.gmail.n > 0 && <button type="button" className={`ob-wait-chip is-gmail${open?.metric === "e_scheduled" ? " on" : ""}`} aria-expanded={open?.metric === "e_scheduled"} onClick={() => openWait("e_scheduled", "Scheduled in Gmail")}><CalendarClock size={13} aria-hidden="true" /><b>{wait.gmail.n}</b><span>scheduled by you in Gmail</span>{gmailKinds && <small>{gmailKinds}</small>}</button>}
           </div>
         </div>}
-        {!box && perBox.length > 1 && <MailboxSplit rows={perBox.map((b, i) => {
-          const m = b.stats.emailMix(view, range.start, range.end, range.horizon);
-          const rr = b.stats.replyRate(view, range.start, range.end);
-          return { mailbox: b.mailbox, tone: mailboxTone(i), sent: m.total, first: m.first, followups: m.followups, replies: b.stats.count("replies", view, range.start, range.end), rate: rr.pct, prev: range.compare ? b.stats.emailMix(view, range.prevStart, range.prevEnd).total : null };
-        })} prevLabel={range.prevLabel} onPick={pickBox} />}
+        {!box && perBox.length > 1 && (() => {
+          const rows = perBox.map((b, i) => {
+            const m = b.stats.emailMix(view, range.start, range.end, range.horizon);
+            const rr = b.stats.replyRate(view, range.start, range.end);
+            return { mailbox: b.mailbox, tone: mailboxTone(i), sent: m.total, first: m.first, followups: m.followups, replies: b.stats.count("replies", view, range.start, range.end), rate: rr.pct, prev: range.compare ? b.stats.emailMix(view, range.prevStart, range.prevEnd).total : null };
+          });
+          // Emails you logged by hand were sent from no mailbox: named here so the split adds up to Emails sent.
+          const byHand = Math.max(0, mix.total - rows.reduce((n, r) => n + r.sent, 0));
+          return <MailboxSplit rows={rows} byHand={byHand} prevLabel={range.prevLabel} onPick={pickBox} />;
+        })()}
                 {mix.otherFollowups > 0 && <p className="ob-mix-foot"><span><Send size={11} /> +{mix.otherFollowups} follow-up{mix.otherFollowups === 1 ? "" : "s"} by DM, WhatsApp or call — not emails</span></p>}
         {ahead.length > 0 && <div className="ob-ahead" aria-label="Emails scheduled for later days">
           <span className="ob-ahead-label"><CalendarClock size={13} /><span><b>Scheduled ahead</b><small>Not in {range.key === "today" ? "today's" : "this period's"} count — each one counts on the day it sends{nextSend ? ` · next ${nextSend}` : ""}. Tap a day to see who.</small></span></span>
@@ -298,7 +303,7 @@ export function OutreachBoard() {
 type SplitRow = { mailbox: string; tone: number; sent: number; first: number; followups: number; replies: number; rate: number | null; prev: number | null };
 
 /** "Who sent it": each mailbox's share of the emails, side by side. Tap one to see only its numbers. */
-function MailboxSplit({ rows, prevLabel, onPick }: { rows: SplitRow[]; prevLabel: string; onPick: (m: string) => void }) {
+function MailboxSplit({ rows, byHand, prevLabel, onPick }: { rows: SplitRow[]; byHand: number; prevLabel: string; onPick: (m: string) => void }) {
   const total = rows.reduce((n, r) => n + r.sent, 0);
   const top = Math.max(1, ...rows.map((r) => r.sent));
   return <div className="ob-split" aria-label="Emails by mailbox">
@@ -317,6 +322,7 @@ function MailboxSplit({ rows, prevLabel, onPick }: { rows: SplitRow[]; prevLabel
         </button>
       </li>;
     })}</ul>
+    {byHand > 0 && <p className="ob-split-hand"><PenLine size={11} aria-hidden="true" /> +{byHand.toLocaleString("en-US")} email{byHand === 1 ? "" : "s"} you logged by hand — no mailbox</p>}
   </div>;
 }
 

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hasSupabase, supabase } from "../lib/supabase";
 import { decodeEntities } from "../lib/entities";
+import { dropOneShot, oneShot } from "../lib/oneShot";
 import { useAuth } from "./AuthContext";
 import { useData } from "./DataContext";
 
@@ -299,12 +300,18 @@ export function GmailProvider({ children }: { children: ReactNode }) {
     if (clearHistory) refresh.current();
   }, [refreshStatus]);
 
-  const send = useCallback(async (input: SendInput) => {
+  // The same email twice in a few seconds (a double click, Enter held, two tabs of one panel) goes out once;
+  // a failed send is forgotten at once so Retry really retries (lib/oneShot.ts).
+  const send = useCallback((input: SendInput) => oneShot("send", input, () => sendNow(input).then((res) => {
+    if (!res.ok) dropOneShot("send", input);
+    return res;
+  })), []);
+  const sendNow = async (input: SendInput) => {
     const res = await invoke<{ ok?: boolean; statusChanges?: number; from?: string }>("gmail-sync", { action: "send", ...input });
     if (res.error) return { ok: false, message: res.error };
     refresh.current();
-    return { ok: true, statusChanges: res.data?.statusChanges || 0, from: res.data?.from };
-  }, []);
+    return { ok: true as const, statusChanges: res.data?.statusChanges || 0, from: res.data?.from };
+  };
 
   const cancelScheduled = useCallback<GmailValue["cancelScheduled"]>(async (gmailId) => {
     const res = await invoke<{ ok?: boolean; code?: string }>("gmail-sync", { action: "cancel_scheduled", gmailId });
