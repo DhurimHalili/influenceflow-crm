@@ -5,7 +5,7 @@ import { normalizeWeekend } from "./dayMode";
 import { readTemplate } from "./replyTemplate";
 import { readFirstEmail } from "./firstEmail";
 import { readAutopilot, readTemplates } from "./autopilot";
-import { isDayKey, readRamp } from "./goalRamp";
+import { isDayKey, readChecked, readPins, readRamp } from "./goalRamp";
 import { rulesFrom } from "./followupEngine";
 import type { Currency, FollowupRules, PayoutModel, RateCard, WorkspacePreferences } from "../types";
 
@@ -125,6 +125,8 @@ export const normalizePreferences =(value: unknown): WorkspacePreferences => {
     ...(v.autopilot !== undefined ? { autopilot: readAutopilot(v.autopilot) } : {}),
     ...(v.notices && typeof v.notices === "object" ? { notices: readNotices(v.notices) } : {}),
     ...(v.mailbox_ramp && typeof v.mailbox_ramp === "object" ? { mailbox_ramp: readRamp(v.mailbox_ramp) } : {}),
+    ...(readChecked(v.ramp_checked) ? { ramp_checked: readChecked(v.ramp_checked)! } : {}),
+    ...(v.mailbox_pins && typeof v.mailbox_pins === "object" ? { mailbox_pins: readPins(v.mailbox_pins) } : {}),
     ...(readSkip(v.goal_skip) ? { goal_skip: readSkip(v.goal_skip)! } : {}),
     ...(v.mailbox_guard !== undefined ? { mailbox_guard: readGuard(v.mailbox_guard) } : {}),
     ...(v.people_finder !== undefined ? { people_finder: readFinder(v.people_finder) } : {}),

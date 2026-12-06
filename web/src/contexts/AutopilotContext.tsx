@@ -14,7 +14,7 @@ import { useChase } from "../hooks/useChase";
 import { useWrongEmails } from "../components/Bounces";
 import { publishAutopilot, waitingRow } from "../lib/autopilotStore";
 import { useOutreach } from "../hooks/useOutreach";
-import { rampPlan, readRamp } from "../lib/goalRamp";
+import { mailboxLimits, rampDay, rampPlan, readChecked, readPins, readRamp } from "../lib/goalRamp";
 import type { BoxDay } from "../lib/autopilot";
 
 // Autopilot in the app: today's queue (read straight from the database, your
@@ -163,8 +163,9 @@ export function AutopilotProvider({ children }: { children: ReactNode }) {
     return planTimes(pool.ready.map((r) => ({ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, weight: r.overdueDays })), { now: clock, userZone: zone, taken, seed: 7 });
   }, [pool.ready, items, clock, zone]);
 
-  // Each mailbox's room today — the same numbers the server checks (mailboxDays): ramp limit minus everything that
-  // mailbox sent or has waiting today (Gmail Scheduled + Autopilot). Autopilot never plans past it.
+  // Each mailbox's room today — the same numbers the server checks (mailboxDays): its limit (the daily goal split by
+  // the ramp, or the number you set on it) minus everything it sent or has waiting today (Gmail Scheduled +
+  // Autopilot). Autopilot never plans past it.
   const log = useOutreach();
   const boxes = useMemo(() => {
     const used = new Map<string, number>();
@@ -173,11 +174,12 @@ export function AutopilotProvider({ children }: { children: ReactNode }) {
       used.set(x.mailbox.toLowerCase(), (used.get(x.mailbox.toLowerCase()) || 0) + 1);
     }
     const placed = new Set(fits.placed.map((p) => p.id));
-    return rampPlan(readRamp(prefs?.mailbox_ramp), sendBoxes, todayKey).boxes.map((b) => {
+    const plan = rampPlan(readRamp(prefs?.mailbox_ramp), sendBoxes, rampDay(todayKey, readChecked(prefs?.ramp_checked)));
+    return mailboxLimits(plan, prefs?.daily_email_goal || 50, readPins(prefs?.mailbox_pins)).map((b) => {
       const u = used.get(b.mailbox) || 0;
-      return { mailbox: b.mailbox, limit: b.perDay, used: u, room: Math.max(0, b.perDay - u), ready: pool.ready.filter((r) => placed.has(r.id) && r.mailbox.toLowerCase() === b.mailbox).length };
+      return { mailbox: b.mailbox, limit: b.limit, used: u, room: Math.max(0, b.limit - u), ready: pool.ready.filter((r) => placed.has(r.id) && r.mailbox.toLowerCase() === b.mailbox).length };
     });
-  }, [log, zone, todayKey, prefs?.mailbox_ramp, sendBoxes, fits.placed, pool.ready]);
+  }, [log, zone, todayKey, prefs?.mailbox_ramp, prefs?.ramp_checked, prefs?.daily_email_goal, prefs?.mailbox_pins, sendBoxes, fits.placed, pool.ready]);
   const canWithin = useMemo(() => boxes.reduce((s, b) => s + Math.min(b.room, b.ready), 0), [boxes]);
   const after = useCallback(async <T,>(p: Promise<Result<T>>) => { const r = await p; void refresh(); return r; }, [refresh]);
   const value = useMemo<Value>(() => ({

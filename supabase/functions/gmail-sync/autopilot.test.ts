@@ -175,6 +175,16 @@ const firstAt = NOW - 7 * 86400_000;
   const ready = [...Array.from({ length: 6 }, (_, i) => ({ id: `a${i}`, mailbox: "me@agency.com" })), ...Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, mailbox: "second@agency.com" }))];
   const picked = pickWithin(ready, 6, roomMap(days), null, 11);
   eq("planning 6 stays inside both limits (2 + 3 = 5 at most)", [picked.length, picked.filter((p) => p.mailbox === "me@agency.com").length], [5, 2]);
+  // Owner, Dec 7 2026: "I changed the goal to 80 — why are the mailboxes still at 50?" The limit follows the goal.
+  const w30 = world([], { prefs: { timezone: tz, daily_email_goal: 30, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
+  const split = await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), w30, two, NOW);
+  eq("goal 30 on two mailboxes at 20 → 15 each", split.map((d) => [d.mailbox, d.limit, d.room]), [["me@agency.com", 15, 0], ["second@agency.com", 15, 0]]);
+  const one = await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue, gmail_tokens: two }), w30, [two[1]], NOW);
+  eq("asked about one mailbox, the goal is still split over all of them", one.map((d) => [d.mailbox, d.limit]), [["second@agency.com", 15]]);
+  const wPin = world([], { prefs: { timezone: tz, daily_email_goal: 30, mailbox_pins: { "me@agency.com": 5 }, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
+  eq("a number you set stays; the other takes the rest (up to its ramp)", (await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), wPin, two, NOW)).map((d) => d.limit), [5, 20]);
+  const wNotCounted = world([], { prefs: { timezone: tz, daily_email_goal: 100, ramp_checked: { week: "2026-11-09", last: {} }, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
+  eq("a week the app hasn't counted keeps last week's ramp (10, not 20)", (await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), wNotCounted, two, NOW)).map((d) => d.limit), [10, 10]);
 }
 
 // 12. The fill never doubles anyone: only people with a real follow-up due and nothing waiting for them.
