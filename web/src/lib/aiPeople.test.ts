@@ -53,7 +53,7 @@ const flag = readAiPeople(`{"kind":"influenceflow-people","no_decision_maker":tr
 eq("no decision maker from the flag alone", [flag.noDecider, flag.people[0].group], [true, "backup"]);
 
 // A market is never taken from where someone lives (owner, Dec 6 2026 — Gemini: Sydney "Digital Marketing Manager" → "ANZ").
-eq("prompt: location is not the market; covers needs a proof", [/Where someone lives or works is NOT the market they run/.test(prompt), /"covers_from"/.test(prompt), /Regional Marketing Manager/.test(prompt), /"Digital Marketing Manager" in Australia covers ""/.test(prompt), /reports to <name>" only when a source says it/.test(prompt), /No "likely", "probably"/.test(prompt), /"v": 3/.test(prompt)], [true, true, true, true, true, true, true]);
+eq("prompt: location is not the market; covers needs a proof", [/Where someone lives or works is NOT the market they run/.test(prompt), /"covers_from"/.test(prompt), /Regional Marketing Manager/.test(prompt), /"Digital Marketing Manager" in Australia covers ""/.test(prompt), /reports to <name>" only when a source says it/.test(prompt), /No "likely", "probably"/.test(prompt), /"v": 4/.test(prompt)], [true, true, true, true, true, true, true]);
 eq("prompt example: Global only with Global in the title", [/"title": "Global Head of Influencer Marketing"[^}]*"covers": "Global",\s*"covers_from": "title"/.test(prompt)], [true]);
 {
   const v3 = readAiPeople(JSON.stringify({ kind: "influenceflow-people", v: 3, company: "Belkin", domain: "belkin.com", people: [
@@ -61,14 +61,46 @@ eq("prompt example: Global only with Global in the title", [/"title": "Global He
     { name: "Lana Williams", title: "Digital Marketing Manager", group: "backup", covers: "ANZ", covers_from: "", country: "Australia", why: "Manages digital marketing in Australia; regional ANZ backup who likely reports to Aniela Patterson." },
     { name: "Jen Wei", title: "VP of Communications and Global Marketing", group: "backup", covers: "Global", covers_from: "title" },
     { name: "Adam Stark", title: "Director, Growth & Revenue Marketing", group: "backup", covers: "Global", covers_from: "title" },
-    { name: "Cassie Pineda", title: "Senior Manager, Global Communications", group: "top", covers: "Americas, EMEA, ANZ, APAC", covers_from: "profile" },
+    { name: "Cassie Pineda", title: "Senior Manager, Global Communications", group: "top", covers: "Americas, EMEA, ANZ, APAC", covers_from: "profile", why: "LinkedIn About: runs comms for the Americas, EMEA, ANZ and APAC" },
+    { name: "Rita Moss", title: "Brand Manager", group: "backup", covers: "Europe", covers_from: "web", why: "Runs brand campaigns" },
+    { name: "Sam Cole", title: "Brand Manager", group: "backup", covers: "US", covers_from: "profile", why: "Told us on LinkedIn she runs brand" },
     { name: "Tom Berg", title: "Regional Marketing Manager", group: "backup", covers: "Germany", covers_from: "regional" },
     { name: "Ana Ruiz", title: "Marketing Manager", group: "backup", covers: "Spain", covers_from: "regional" },
     { name: "Rick Sloof", title: "Influencer Marketing Manager DACH", group: "backup", covers: "Germany, Austria, Switzerland", covers_from: "title" },
     { name: "Cem Teker", title: "Influencer Marketing Manager", group: "backup", covers: "Germany", covers_from: "title", city: "Berlin" },
   ] }), { name: "Belkin", domain: "belkin.com" })!;
-  eq("v3: covers kept only with a proof the title can carry", v3.people.map((p) => `${p.name}:${p.covers}`), ["Aniela Patterson:ANZ", "Cassie Pineda:Americas, EMEA, ANZ, APAC", "Lana Williams:", "Jen Wei:Global", "Adam Stark:", "Tom Berg:Germany", "Ana Ruiz:", "Rick Sloof:Germany, Austria, Switzerland", "Cem Teker:"]);
+  eq("v3: covers kept only with a proof the title can carry", v3.people.map((p) => `${p.name}:${p.covers}`), ["Aniela Patterson:ANZ", "Cassie Pineda:Americas, EMEA, ANZ, APAC", "Lana Williams:", "Jen Wei:Global", "Adam Stark:", "Rita Moss:", "Sam Cole:", "Tom Berg:Germany", "Ana Ruiz:", "Rick Sloof:Germany, Austria, Switzerland", "Cem Teker:"]);
   eq("why: the guess is cut, the fact stays", v3.people.find((p) => p.name === "Lana Williams")!.why, "Manages digital marketing in Australia");
+}
+{
+  // Owner, Dec 6 2026: brand saved as global.thunderobot.com; Gemini found mattchan@thunderobot.com on a press release.
+  const tr = readAiPeople(JSON.stringify({ kind: "influenceflow-people", v: 3, company: "Thunderobot", domain: "global.thunderobot.com", people: [
+    { name: "Francisco Alfaro Alfaro", title: "Latam Sales & Marketing Manager", group: "top", covers: "LATAM", covers_from: "title", country: "Taiwan" },
+    { name: "Matt Chan", title: "", group: "backup", email: "mattchan@thunderobot.com", email_source: "https://www.businesswire.com/news/home/20250905286916/en/IFA-2025-Thunderobots-Gaming-Gear-Draws-Attention" },
+    { name: "Ken Ito", title: "Marketing Manager", group: "backup", email: "ken@thunderobot-fake.com", email_source: "https://example.com/a" },
+  ] }), { name: "Thunderobot", domain: "https://global.thunderobot.com/en" })!;
+  eq("subdomain site: the company's own email still counts", [tr.people.map((p) => `${p.name}:${p.email}:${p.covers}`), tr.dropped], [["Francisco Alfaro Alfaro::LATAM", "Matt Chan:mattchan@thunderobot.com:", "Ken Ito::"], ["Ken Ito's email left out — not at thunderobot.com"]]);
+  eq("co.uk root", readAiPeople(JSON.stringify({ kind: "influenceflow-people", v: 3, people: [{ name: "Amy Lee", title: "CMO", group: "top", email: "amy@brand.co.uk", email_source: "https://brand.co.uk/team" }] }), { name: "Brand", domain: "shop.brand.co.uk" })!.people[0].email, "amy@brand.co.uk");
+}
+// Found by the AI itself vs. from your list (owner, Dec 6 2026: "so the user knows this one was found by AI during search").
+eq("prompt: rule 8 says who found each person, with a page for a search find", [/8\. Say who found each person/.test(prompt), /"found": "search" = nobody gave them to you/.test(prompt), /No such page → leave them out/.test(prompt), /"found": "search",\s*"found_at": "https:\/\/www\.linkedin\.com\/in\/marklee"/.test(prompt)], [true, true, true, true]);
+eq("prompt: the CRM list marks the AI's own finds", aiPrompt({ company: "Acme", domain: "acme.com", saved: [{ name: "Matt Chan", title: "", found: true }, { name: "Ana Ruiz", title: "CMO", email: true }] }).match(/ {2}- (Matt|Ana).*$/gm), ["  - Matt Chan (no work email found yet) (found by you)", "  - Ana Ruiz — CMO (has a work email)"]);
+{
+  const v4 = readAiPeople(JSON.stringify({ kind: "influenceflow-people", v: 4, company: "Thunderobot", domain: "thunderobot.com", people: [
+    { name: "Francisco Alfaro", title: "Latam Sales & Marketing Manager", group: "top", found: "list" },
+    { name: "Matt Chan", title: "", group: "backup", found: "search", found_at: "", email: "mattchan@thunderobot.com", email_source: "https://www.businesswire.com/news/home/1/en" },
+    { name: "Lia Wong", title: "Brand Manager", group: "backup", found: "search", found_at: "https://www.linkedin.com/in/liawong/" },
+    { name: "Bo Ek", title: "Brand Manager", group: "backup", found: "Search", found_at: "https://www.google.com/search?q=bo+ek+thunderobot" },
+    { name: "Cy Li", title: "Brand Manager", group: "backup", found: "search", found_at: "https://www.google.com/url?q=https://thunderobot.com/team&sa=U" },
+    { name: "Di Fu", title: "Brand Manager", group: "backup", found: "search", found_at: "https://www.linkedin.com/search/results/people/?keywords=di%20fu" },
+    { name: "Ed Ho", title: "Brand Manager", group: "backup", found: "provided" },
+    { name: "Fay Wu", title: "Brand Manager", group: "backup" },
+  ] }), { name: "Thunderobot", domain: "thunderobot.com" })!;
+  eq("v4: found + the page", v4.people.map((p) => `${p.name}|${p.found}|${p.seen}`), [
+    "Francisco Alfaro|list|", "Matt Chan|search|https://www.businesswire.com/news/home/1/en", "Lia Wong|search|https://www.linkedin.com/in/liawong",
+    "Bo Ek|search|", "Cy Li|search|https://thunderobot.com/team", "Di Fu|search|", "Ed Ho|list|", "Fay Wu||"]);
+  eq("v4: a LinkedIn page they were found on is their LinkedIn", v4.people.find((p) => p.name === "Lia Wong")!.linkedin, "https://www.linkedin.com/in/liawong");
+  eq("v3 answers never say who found them", readAiPeople(JSON.stringify({ kind: "influenceflow-people", v: 3, people: [{ name: "Ann Bo", title: "CMO", group: "top", found: "search", found_at: "https://acme.com/team" }] }), { name: "Acme", domain: "acme.com" })!.people[0].found, "");
 }
 eq("older answers keep their covers (no covers_from then)", provenCovers("US", "", "Influencer Marketing Manager", 2), "US");
 eq("factsOnly: hedges anywhere go, plain facts stay", [factsOnly("Runs creator deals for Logitech G. Probably owns the EU budget"), factsOnly("Heads ANZ marketing — seems to own creators"), factsOnly("Runs paid creator programme")], ["Runs creator deals for Logitech G.", "Heads ANZ marketing", "Runs paid creator programme"]);

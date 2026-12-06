@@ -9,6 +9,7 @@
 // linkedin.com/in profile, an email only counts at the brand's own domain with the page it was seen on. Pure; no
 // network. Older answers ("role": lead / backup / skip, the v1 format) still read.
 
+import { rootOf } from "./brandFamily.ts";
 import { countryOfPlace } from "./placeCountry.ts";
 
 export const AI_KIND = "influenceflow-people";
@@ -20,11 +21,15 @@ export type AiBetween = "top_or_backup" | "backup_or_drop";
 export type AiPerson = {
   name: string; first: string; last: string; masked: boolean; title: string; group: AiGroup; between: AiBetween | "";
   why: string; titleFrom: string; linkedin: string; country: string; city: string; covers: string; email: string; emailSource: string;
+  /** "list" = in the people you gave it; "search" = the AI found them itself (v4+); "" = the answer doesn't say. */
+  found: AiFound; /** For a "search" person: the page that shows they work there (their LinkedIn, a team page, a press release). */
+  seen: string;
 };
+export type AiFound = "list" | "search" | "";
 export type AiRead = { company: string; domain: string; people: AiPerson[]; noDecider: boolean; dropped: string[]; cut: boolean };
 
 /** saved: everyone at the brand now. `mine` = added by hand (the answer never changes them); `email` = has a work email. */
-export type PromptIn = { company: string; domain: string; employees?: number | null; industry?: string; saved: { name: string; title: string; email?: boolean; mine?: boolean }[] };
+export type PromptIn = { company: string; domain: string; employees?: number | null; industry?: string; saved: { name: string; title: string; email?: boolean; mine?: boolean; found?: boolean }[] };
 
 /** Shorten at a word, never mid-word ("…at tw"), with an ellipsis only when something was cut. */
 export const trimWords = (s: string, n: number) => { const t = s.replace(/\s+/g, " ").trim(); if (t.length <= n) return t; const cut = t.slice(0, n - 1); const at = cut.lastIndexOf(" "); return `${(at > n * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.—–-]+$/, "")}…`; };
@@ -35,16 +40,16 @@ const sizeWords = (n?: number | null) => (!n || n <= 0 ? "unknown — look it up
 export function aiPrompt(p: PromptIn): string {
   const company = clean(p.company, 80) || "the company";
   const domain = clean(p.domain, 80);
-  const line = (s: PromptIn["saved"][number]) => `  - ${clean(s.name, 60)}${s.title ? ` — ${clean(s.title, 90)}` : ""}${s.mine ? "" : s.email ? " (has a work email)" : " (no work email found yet)"}`;
+  const line = (s: PromptIn["saved"][number]) => `  - ${clean(s.name, 60)}${s.title ? ` — ${clean(s.title, 90)}` : ""}${s.mine ? "" : `${s.email ? " (has a work email)" : " (no work email found yet)"}${s.found ? " (found by you)" : ""}`}`;
   const named = p.saved.filter((s) => s.name.trim());
   const yours = named.filter((s) => !s.mine).slice(0, 40).map(line);
   const mine = named.filter((s) => s.mine).slice(0, 30).map(line);
   const example = JSON.stringify({
-    kind: AI_KIND, v: 3, company, domain, no_decision_maker: false,
+    kind: AI_KIND, v: 4, company, domain, no_decision_maker: false,
     people: [
-      { name: "Jane Doe", title: "Global Head of Influencer Marketing", group: "top", between: "", why: "Runs the creator programme and owns its budget (job post)", title_from: "apollo", linkedin: "https://www.linkedin.com/in/janedoe", country: "Germany", city: "Berlin", covers: "Global", covers_from: "title", email: "", email_source: "" },
-      { name: "Mark Lee", title: "Digital Marketing Manager", group: "backup", between: "", why: "Senior digital marketer; no market named anywhere", title_from: "both", linkedin: "", country: "Australia", city: "Sydney", covers: "", covers_from: "", email: "", email_source: "" },
-      { name: "Mario Lessie", title: "Head of Brand Partnerships", group: "undecided", between: "top_or_backup", why: "Apollo: Head of Brand Partnerships; LinkedIn: Partnerships Manager", title_from: "apollo", linkedin: "", country: "Italy", city: "Milan", covers: "", covers_from: "", email: "", email_source: "" },
+      { name: "Jane Doe", title: "Global Head of Influencer Marketing", group: "top", between: "", why: "Runs the creator programme and owns its budget (job post)", title_from: "apollo", linkedin: "https://www.linkedin.com/in/janedoe", country: "Germany", city: "Berlin", covers: "Global", covers_from: "title", email: "", email_source: "", found: "list", found_at: "" },
+      { name: "Mark Lee", title: "Digital Marketing Manager", group: "backup", between: "", why: "Senior digital marketer; no market named anywhere", title_from: "linkedin", linkedin: "https://www.linkedin.com/in/marklee", country: "Australia", city: "Sydney", covers: "", covers_from: "", email: "", email_source: "", found: "search", found_at: "https://www.linkedin.com/in/marklee" },
+      { name: "Mario Lessie", title: "Head of Brand Partnerships", group: "undecided", between: "top_or_backup", why: "Apollo: Head of Brand Partnerships; LinkedIn: Partnerships Manager", title_from: "apollo", linkedin: "", country: "Italy", city: "Milan", covers: "", covers_from: "", email: "", email_source: "", found: "list", found_at: "" },
     ],
   }, null, 2);
   return [
@@ -69,6 +74,7 @@ export function aiPrompt(p: PromptIn): string {
     "5. Never invent a person, a name, a title, an email or a link. Leave a field \"\" when you don't know it.",
     "6. Pasted LinkedIn results: the headline can be old or vague. The \"Current:\" line is their current job; a \"Past:\" line is a job they had (check what they do now); a \"Current:\" job at another company (\"Advisory at RMW Consulting\") means they may have left — verify before you list them. A bare title (\"Influencer Marketing\", \"Marketing @ Acme\") hides the level: find it (Apollo, their experience, posts) before you place them.",
     "7. Be thorough, not quick: go through every person I give you and search beyond them for anyone missing, and check each title twice before you place it. Getting the right people matters more than speed.",
+    "8. Say who found each person — I show it in my CRM, so it must be exact. \"found\": \"list\" = I gave them to you: in the people data I pasted in this chat, or in my CRM lists above without \"(found by you)\". \"found\": \"search\" = nobody gave them to you: you found them yourself (Google, LinkedIn, the team page, press) — in this answer or an earlier one; it stays \"search\" in every later answer. For every \"search\" person put in \"found_at\" the https link of the page that shows they work there now (their LinkedIn profile, the company's team page, a press release naming them with this company). No such page → leave them out.",
     "",
     "## Every answer is the whole list",
     "Each answer replaces your last one for that company. List everyone who should be in it every time — the people from your earlier answer included, with the same names. Anyone you leave out is removed from my CRM. When I say some people have no email or don't fit, replace only them and send the whole new list again.",
@@ -90,7 +96,7 @@ export function aiPrompt(p: PromptIn): string {
     "Where someone lives or works is NOT the market they run. A manager in Sydney can run global creator deals; one in Berlin can run the US. Never fill \"covers\", a market in \"why\", or \"reports to\" from a location, an office, or a guess about how the team is organised.",
     "- \"covers\" comes only from one of these, named in \"covers_from\":",
     "  - \"title\": their title (Apollo's or LinkedIn's) names the market — a country, region or code: \"Influencer Marketing Manager, US\", \"Head of Marketing ANZ\", \"EMEA\", \"DACH\", \"APAC\", \"SEA\", \"LATAM\", \"NA\", \"UK&I\", \"Nordics\", \"MENA\", \"NZ\", \"JP\". \"Global\", \"Worldwide\" or \"International\" in the title → \"Global\".",
-    "  - \"profile\" or \"web\": their own words (LinkedIn About or job description: \"I lead creator partnerships across Europe\"), the job post for their role, press, an interview or a talk names the market.",
+    "  - \"profile\" or \"web\": their own words (LinkedIn About or job description: \"I lead creator partnerships across Europe\"), the job post for their role, press, an interview or a talk names the market. Then \"why\" must name that market and where it says so (\"LinkedIn About: leads creator deals across Europe\") — I can't open the page, so without it \"covers\" is dropped.",
     "  - \"regional\": the title says they run one market but names no place (\"Regional Marketing Manager\", \"Country Manager\", \"Head of Local Marketing\", \"Market Lead\") — then the market is where they work: \"covers\" = that country, or the region a source names.",
     "  - Nothing of these → \"covers\": \"\" and \"covers_from\": \"\". A plain \"Digital Marketing Manager\" in Australia covers \"\", not \"ANZ\". Calling someone \"Global\" because they sit at headquarters, are senior, or because their colleagues' titles say \"Global\" is a guess too.",
     "- \"reports to <name>\" only when a source says it: their profile, the manager's post naming their team, a job post or an org page. Same office, same country or a senior title nearby is not proof.",
@@ -101,7 +107,7 @@ export function aiPrompt(p: PromptIn): string {
     "If the company only has support, assistant or unrelated roles — nobody who can approve a sponsorship — write ONE line above the block: \"No decision maker found at <company> — only support or assistant roles.\" Set \"no_decision_maker\": true and list the closest people as \"backup\".",
     "",
     "## Answer format — every time",
-    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 20 words at most — the evidence: what they run and for which product line; a market or a manager only when a source names it. \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work. \"covers\": Global or the market / region their job covers (\"US\", \"Europe\", \"Germany\") — from their title, their own words, a source or a regional title, never from where they live — else \"\"; \"covers_from\": title, profile, web, regional, or \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess.",
+    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 20 words at most — the evidence: what they run and for which product line; a market or a manager only when a source names it. \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work. \"covers\": Global or the market / region their job covers (\"US\", \"Europe\", \"Germany\") — from their title, their own words, a source or a regional title, never from where they live — else \"\"; \"covers_from\": title, profile, web, regional, or \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess. \"found\": list or search (rule 8); \"found_at\": the page for a \"search\" person, else \"\".",
     "```json",
     example,
     "```",
@@ -145,8 +151,28 @@ function groupOf(o: Record<string, unknown>): AiGroup | null {
   if (/^(skip|leave out|exclude|drop|no|none)$/.test(g)) return null;
   return "backup";
 }
+/** "search" / "list" from a v4 answer (and the words a chatbot drifts to); older answers never say. */
+const foundOf = (v: unknown, version: number): AiFound => {
+  if (version < 4) return "";
+  const f = clean(v, 30).toLowerCase().replace(/[\s_-]+/g, " ");
+  if (/^(search|searched|ai|web|self|you|myself|research|own search|google)$/.test(f)) return "search";
+  if (/^(list|given|me|user|data|pasted|provided|your list|you gave|crm)$/.test(f)) return "list";
+  return "";
+};
 const betweenOf = (v: unknown): AiBetween => (/drop|delete|skip|not worth|leave/i.test(clean(v, 40)) ? "backup_or_drop" : "top_or_backup");
 const httpsUrl = (v: unknown) => { const s = clean(v, 300); try { const u = new URL(s); return u.protocol === "https:" ? u.toString() : ""; } catch { return ""; } };
+/** A page that can show someone works somewhere — not a search results page ("google.com/search?q=…" proves nothing). */
+const pageUrl = (v: unknown): string => {
+  const u = httpsUrl(v);
+  if (!u) return "";
+  const x = new URL(u);
+  const engine = /(^|\.)(google|bing|duckduckgo|yahoo)\.[a-z.]+$/i.test(x.hostname);
+  // google.com/url?q=<page> is the page itself, wrapped.
+  if (engine && x.pathname === "/url") { const q = x.searchParams.get("q") || x.searchParams.get("url"); return q && q !== u ? pageUrl(q) : ""; }
+  if (engine && /^\/(search)?\/?$/i.test(x.pathname)) return "";
+  if (/\/search\b/i.test(x.pathname) && /[?&](q|query|keywords)=/i.test(x.search)) return "";
+  return u;
+};
 const linkedinUrl = (v: unknown) => { const u = httpsUrl(v); try { const x = new URL(u); return /(^|\.)linkedin\.com$/i.test(x.hostname) && /^\/(in|pub)\/[^/]+/i.test(x.pathname) && !/…|\.\.\./.test(u) ? `https://www.linkedin.com${x.pathname.replace(/\/+$/, "")}` : ""; } catch { return ""; } };
 const NAME_OK = /^[\p{L}][\p{L}\p{M}'’.\- ]{1,78}$/u;
 /** "L." / "L-----" / "L…" — a last name LinkedIn hid. */
@@ -164,14 +190,22 @@ const GLOBAL_TITLE = /\b(global|worldwide|international|ww)\b/i;
 const REGIONAL_TITLE = /\b(regional|region|country|local|market lead|territory|area)\b/i;
 const REGION_CODE = /(^|[^\p{L}])(US|USA|U\.S\.|UK|UK&I|EU|EMEA|EMEIA|APAC|APJ|APEA|ANZ|AUNZ|NZ|AU|DACH|SEA|ASEAN|LATAM|NA|NAM|NORAM|MENA|META|CEE|CIS|Nordics?|Benelux|Iberia|Asia|Europe|Americas?|Africa|Middle East|North America|South America|Latin America|Greater China|India|Japan|Korea|China)(?![\p{L}])/iu;
 /** The title itself names a market: a country, a region or a code — or a word of what the answer put in "covers". */
-const namesMarket = (title: string, covers: string) => !!countryOfPlace(title) || REGION_CODE.test(title)
-  || covers.toLowerCase().split(/[^\p{L}]+/u).some((w) => w.length >= 2 && new RegExp(`(^|[^\\p{L}])${w}(?![\\p{L}])`, "iu").test(title));
-export function provenCovers(covers: string, from: string, title: string, version: number): string {
+/** A word of "covers" in the text; a short code ("US", "NA") only in capitals, so "told us" never proves "US". */
+const saysCovers = (text: string, covers: string) => covers.split(/[^\p{L}]+/u).some((w) => w.length >= 2
+  && new RegExp(`(^|[^\\p{L}])${w}(?![\\p{L}])`, w.length <= 4 && w === w.toUpperCase() ? "u" : "iu").test(text));
+const namesMarket = (title: string, covers: string) => !!countryOfPlace(title) || REGION_CODE.test(title) || saysCovers(title, covers);
+/**
+ * A proof you can see on the card: "title" and "regional" are checked against the title shown there; "profile" and
+ * "web" can't be opened from here, so their proof must be written in "why" (which the card shows) — a market the
+ * note never names is a guess (owner: "how would I know Gemini guessed it?").
+ */
+export function provenCovers(covers: string, from: string, title: string, version: number, why = ""): string {
   if (!covers) return "";
   if (version < 3) return covers;
   if (!COVERS_FROM.has(from)) return "";
   if (from === "title" && (/^global$/i.test(covers) ? !GLOBAL_TITLE.test(title) : !namesMarket(title, covers))) return "";
   if (from === "regional" && !REGIONAL_TITLE.test(title)) return "";
+  if ((from === "profile" || from === "web") && !saysCovers(why, covers)) return "";
   return covers;
 }
 /** A guess in "why" ("… who likely reports to Aniela") is cut out; the facts around it stay. */
@@ -205,7 +239,9 @@ export function readAiPeople(text: string, brand: { name: string; domain: string
   if (!raw.length) return null;
   const before = t.slice(0, Math.max(0, t.indexOf(part.slice(0, 40))));
   const noDecider = top.no_decision_maker === true || /no (real )?decision[- ]?makers? (was )?found/i.test(before);
-  const domain = String(brand.domain || "").toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+  // The company's own domain, not the site's subdomain: a brand saved as global.thunderobot.com still owns
+  // mattchan@thunderobot.com (owner, Dec 6 2026 — that address was dropped as "not at their domain").
+  const domain = rootOf(String(brand.domain || ""));
   const dropped: string[] = [];
   const seen = new Set<string>();
   const people: AiPerson[] = [];
@@ -237,11 +273,17 @@ export function readAiPeople(text: string, brand: { name: string; domain: string
     if (noDecider && group === "undecided" && between === "top_or_backup") { group = "backup"; between = ""; }
     const from = clean(o.title_from ?? o.title_source, 20).toLowerCase();
     const title = trimWords(cleanTitle(clean(o.title, 600), brand.name), 200);
+    const why = trimWords(factsOnly(clean(o.why, 600)), 150);
+    // Who found them (v4): your list, or the AI's own search — with the page that shows they work there.
+    const found = foundOf(o.found ?? o.found_by, version);
+    const foundAt = pageUrl(o.found_at ?? o.found_url);
+    const linkedin = linkedinUrl(o.linkedin ?? o.linkedin_url) || linkedinUrl(foundAt);
+    const page = found === "search" ? linkedinUrl(foundAt) || foundAt || linkedin || (emailOk ? emailSource : "") : "";
     people.push({
       name, first, last: rest.join(" "), masked, title, group, between,
-      why: trimWords(factsOnly(clean(o.why, 600)), 150), titleFrom: ["apollo", "linkedin", "both", "web"].includes(from) ? from : "",
-      linkedin: linkedinUrl(o.linkedin ?? o.linkedin_url), country, city, covers: provenCovers(clean(o.covers ?? o.scope, 80), clean(o.covers_from, 20).toLowerCase(), title, version),
-      email: emailOk ? email : "", emailSource: emailOk ? emailSource : "",
+      why, titleFrom: ["apollo", "linkedin", "both", "web"].includes(from) ? from : "",
+      linkedin, country, city, covers: provenCovers(clean(o.covers ?? o.scope, 80), clean(o.covers_from, 20).toLowerCase(), title, version, why),
+      email: emailOk ? email : "", emailSource: emailOk ? emailSource : "", found, seen: page,
     });
   }
   if (!people.length) return null;

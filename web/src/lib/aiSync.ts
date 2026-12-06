@@ -9,6 +9,7 @@
 //   - The AI's people the answer leaves out are removed — except anyone you've already emailed, or anyone ranked by
 //     the older AI before the prompt existed (they may have been added by hand): those stay unless you tick them.
 //     A cut-off answer, or one for another company, removes nobody.
+//   - Who found a person (your list, or the AI's own search, with the page) is kept from the first answer that said it.
 // Pure; no network. The card (components/AiPeople.tsx) shows the result and applies what you keep ticked.
 
 import { linkedinFor, type AiPerson, type AiRead } from "./aiPeople.ts";
@@ -40,7 +41,7 @@ export const isAiPerson = (c: { plan?: StoredPlan | null }) => !!c.plan?.got || 
 
 /** The AI's place and fields for one answer person: stored on the contact as plan.got. */
 export function gotOf(p: AiPerson, order: number, linkedin: string): AiGot {
-  return { first: p.first, last: p.last, title: p.title, country: p.country, scope: p.covers.slice(0, 80), linkedin, role: ROLE_OF[p.group], order, why: p.why, ...(p.group === "undecided" ? { between: p.between === "backup_or_drop" ? "drop" as const : "top" as const } : {}) };
+  return { first: p.first, last: p.last, title: p.title, country: p.country, scope: p.covers.slice(0, 80), linkedin, role: ROLE_OF[p.group], order, why: p.why, ...(p.group === "undecided" ? { between: p.between === "backup_or_drop" ? "drop" as const : "top" as const } : {}), ...(p.found ? { found: p.found } : {}), ...(p.found === "search" && p.seen ? { seen: p.seen.slice(0, 300) } : {}) };
 }
 function planOf(p: AiPerson, order: number, at: string, got: AiGot): StoredPlan {
   return { role: ROLE_OF[p.group], by: "auto", why: p.why, team: "", order, at, title: p.title, ai: true, locked: false, ...(got.between ? { between: got.between } : {}), got };
@@ -126,6 +127,13 @@ export function planSync<C extends SyncContact>(read: AiRead, saved: C[], opts: 
       title: ownTitle ? got.title : was?.title ?? c.plan?.title ?? "", country: ownCountry ? got.country : was?.country ?? "",
       scope: ownScope ? got.scope : was?.scope ?? "", linkedin: ownLink ? got.linkedin : was?.linkedin ?? "",
     };
+    // Who found them is a fact of the first answer that said it: a later one (where they sit in "your CRM list") can't
+    // turn the AI's own find into "yours". A find with no page yet takes the first page a later answer gives.
+    delete nextGot.found; delete nextGot.seen;
+    const found = was?.found || got.found;
+    const seen = found === "search" ? was?.seen || got.seen : "";
+    if (found) nextGot.found = found;
+    if (seen) nextGot.seen = seen;
     const plan: StoredPlan = mine
       ? { ...c.plan!, ai: true, got: nextGot }
       : { ...planOf(p, n, c.plan?.at || at, nextGot), title: patch.title ?? c.title, at: changes.length ? at : c.plan?.at || at };

@@ -11,6 +11,7 @@ import { isAiPerson, planSync, type SyncRow } from "../lib/aiSync";
 import { copyText } from "../lib/clipboard";
 import type { Brand, BrandContact } from "../types";
 import { useCompanies } from "./CompanyLens";
+import { AiFoundTag } from "./AiFoundTag";
 import { Avatar } from "./ui";
 
 // People for a brand, the simple way (owner, Dec 3 2026): copy the CRM's AI prompt, run it in Gemini / ChatGPT / any
@@ -38,6 +39,10 @@ function applyLabel(n: number, u: number, r: number, quiet: number): string {
   const t = parts.join(" · ");
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : quiet ? "Save the new order" : "Nothing to change";
 }
+/** Who found them, as it will be saved: the answer's word for a new person, the first answer's for a saved one. */
+const gotOfRow = (r: SyncRow) => (r.kind === "new" ? r.plan.got : r.kind === "update" ? r.patch.plan?.got ?? r.c.plan?.got : r.kind === "same" ? r.c.plan?.got : undefined);
+/** Found by the AI's own search with no page to show it: not ticked until you check them. */
+const unproven = (r: SyncRow) => r.kind === "new" && r.plan.got?.found === "search" && !r.plan.got.seen;
 const listWords = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: BrandContact[] }) {
@@ -49,7 +54,7 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
   const companies = useCompanies(useMemo(() => [brand], [brand]));
   const view = companies.get(brand.id);
   const employees = view?.employees?.v ?? view?.estimate?.v ?? null;
-  const prompt = useMemo(() => aiPrompt({ company: brand.name, domain: brand.domain, employees, industry: brand.brand_type, saved: contacts.map((c) => ({ name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, email: !!c.email.trim(), mine: !isAiPerson(c) })) }), [brand.name, brand.domain, brand.brand_type, employees, contacts]);
+  const prompt = useMemo(() => aiPrompt({ company: brand.name, domain: brand.domain, employees, industry: brand.brand_type, saved: contacts.map((c) => ({ name: `${c.first_name} ${c.last_name}`.trim(), title: c.title, email: !!c.email.trim(), mine: !isAiPerson(c), found: c.plan?.got?.found === "search" })) }), [brand.name, brand.domain, brand.brand_type, employees, contacts]);
   const [copied, setCopied] = useState(false);
   const [opened, setOpened] = useState(false);
   // The pasted answer survives a reload until it's applied or cleared.
@@ -67,7 +72,8 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
   const [flip, setFlip] = useState<Set<string>>(new Set());
   const applying = useRef(false);
   useEffect(() => { setOff(new Set()); setFlip(new Set()); applying.current = false; }, [text]);
-  const isOn = (r: Row) => loud(r) && !off.has(r.key);
+  // `off` flips a row from its default: ticked, except an AI find with no page.
+  const isOn = (r: Row) => loud(r) && unproven(r) === off.has(r.key);
   const leaveOn = (id: string, ask: boolean) => (!ask) !== flip.has(id);
   const leaving = sync?.leaving || [];
   const nNew = rows.filter((r) => r.kind === "new" && isOn(r)).length;
@@ -175,6 +181,8 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
           const c = r.kind === "new" ? null : r.c;
           const name = keepsName && c ? `${c.first_name} ${c.last_name}`.trim() || r.p.name : r.p.name;
           const title = keepsTitle && c ? c.title : r.p.title;
+          const got = gotOfRow(r);
+          const aiFound = got?.found === "search";
           return <li key={r.key} className={`aix-row${on ? " on" : ""}${live ? "" : " same"}${r.kind === "mine" ? " mine" : ""}`}>
             <label className="aix-pick">
               <input type="checkbox" checked={on || r.kind === "same" || (r.kind === "update" && !live)} disabled={!live} onChange={() => toggle(setOff, r.key)} aria-label={r.kind === "new" ? `Add ${r.p.name}` : r.kind === "update" && live ? `Update ${r.p.name}` : `${r.p.name}: no change`} />
@@ -188,11 +196,13 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
               {(r.kind === "same" || (r.kind === "update" && !r.changes.length)) && <em className="aix-tag saved"><UserCheck size={11} aria-hidden="true" />Saved · no change</em>}
               {r.kind === "mine" && <em className="aix-tag mine" title="You added them by hand — an answer never changes or removes them"><Hand size={11} aria-hidden="true" />Added by you · not changed</em>}
               {kept.length > 0 && <em className="aix-tag mine" title="You changed these yourself — the answer doesn't overwrite them"><Hand size={11} aria-hidden="true" />Keeps your {listWords(kept)}</em>}
-              {FROM[r.p.titleFrom] && r.kind !== "mine" && <em className="aix-tag src" title="Where the title comes from">{FROM[r.p.titleFrom]}</em>}
+              {aiFound && <AiFoundTag page={got?.seen || ""} kind="aix" />}
+              {FROM[r.p.titleFrom] && r.kind !== "mine" && !aiFound && <em className="aix-tag src" title="Where the title comes from">{FROM[r.p.titleFrom]}</em>}
               {r.kind !== "mine" && (r.kind === "new" ? r.p.email : r.c.email || r.p.email) ? <em className="aix-tag mail" title={r.kind === "new" ? r.p.emailSource : "Saved email — kept"}><Mail size={11} aria-hidden="true" />{r.kind === "new" ? r.p.email : r.c.email || r.p.email}</em> : null}
               <a className={`aix-li${li.exact ? "" : " search"}`} href={li.href} target="_blank" rel="noopener noreferrer" title={li.exact ? "Their LinkedIn profile" : "Search LinkedIn for them"} aria-label={`${r.p.name} on LinkedIn${li.exact ? "" : " (search)"}`}><Linkedin size={13} aria-hidden="true" /></a>
             </span>
             {r.p.why && r.kind !== "mine" && <p className="aix-why">{r.p.why}</p>}
+            {unproven(r) && <p className="aix-why warn"><AlertTriangle size={12} aria-hidden="true" />No page shows they work there — check them before you tick.</p>}
           </li>;
         })}</ul>
       </div>)}

@@ -19,6 +19,7 @@ import { readAutopilot } from "../lib/autopilot";
 import { dateLabel, daysAgoLabel } from "../lib/utils";
 import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EmailEvent, type EntityStatus } from "../types";
 import { FollowFlag } from "./Conversation";
+import { AiFoundTag } from "./AiFoundTag";
 import { Avatar, Button, Modal, StatusBadge } from "./ui";
 import { WriteEmail } from "./WriteEmail";
 
@@ -171,6 +172,8 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, onRemove, plan }
         <span className="bpl-tags">
           {plan && a && a.role !== "skip" && <RoleChip a={a} name={name} onSet={plan.onRole} />}
           {lead && <em className="bpl-tag lead">Next up</em>}
+          {/* The AI found them itself (not from your list) — until they answer, one tap opens the page to check. */}
+          {c?.plan?.got?.found === "search" && ["new", "contacted"].includes(c.pipeline_status) && <AiFoundTag page={c.plan.got.seen || ""} kind="bpl" />}
           {a?.team && <em className="bpl-tag team" title={`Team: ${a.team}`}><Layers size={10} aria-hidden="true" /> {a.team}</em>}
           {cover.kind && <em className={`bpl-tag scope ${cover.kind}`} title={`Covers: ${cover.full}`}><Globe2 size={10} aria-hidden="true" /> {cover.label}</em>}
           {c?.country ? <em className="bpl-tag place" title={`Based in ${placeName(c.country)}`}><MapPin size={10} aria-hidden="true" /> {placeName(c.country)}</em>
