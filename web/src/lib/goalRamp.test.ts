@@ -1,5 +1,5 @@
 // Run: cd web && node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/goalRamp.test.ts
-import { mondayOf, perDay, rampPlan, readRamp, shiftStart, shouldAsk, stampNew, weekOf, RAMP_ANCHOR } from "./goalRamp.ts";
+import { addDays, advanceRamp, fullAt, mailboxLimits, mondayOf, perDay, rampDay, rampPlan, readChecked, readPins, readRamp, shiftStart, shouldAsk, stampNew, weekOf, RAMP_ANCHOR } from "./goalRamp.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -45,6 +45,55 @@ eq("goal above the ramp asks too (50 → 40)", shouldAsk({ goal: 50, plan }), tr
 eq("shift a week earlier (+1 week in)", shiftStart("2026-11-09", 1, "2026-11-17"), "2026-11-02");
 eq("shift later never past this week", shiftStart("2026-11-09", -3, "2026-11-17"), "2026-11-16");
 eq("readRamp keeps good rows only", readRamp({ "A@x.com": "2026-11-11", bad: "2026-11-11", "c@x.com": "soon" }), { "a@x.com": "2026-11-09" });
+
+// ---- earned steps (owner, Dec 7 2026: "I had it at 80 but failed to reach even 60 — it asked 100; it should ask 80")
+{
+  const A = "dhurim@mimibridge.com", B = "dhurimi@mimibridge.com";
+  const starts = { [A]: "2026-11-09", [B]: "2026-11-09" }; // Nov 30 = week 4 (40 each = 80)
+  // Last week: never a full day at 40 (25–35 a day).
+  const lowWeek = (_m: string, d: string) => (d >= "2026-11-30" && d <= "2026-12-06" ? 30 : 0);
+  const r = advanceRamp(starts, [A, B], "2026-12-07", undefined, lowWeek)!;
+  const plan = rampPlan(r.starts, [A, B], "2026-12-07");
+  eq("never hit 80 → this week is 80 again, not 100", [plan.total, plan.boxes.map((b) => b.week)], [80, [4, 4]]);
+  eq("…and the week says why", r.checked, { week: "2026-12-07", last: { [A]: { level: 40, days: 0, held: false }, [B]: { level: 40, days: 0, held: false } } });
+  eq("goal 60 → the popup asks 80", shouldAsk({ goal: 60, plan, checked: r.checked }), true);
+  eq("goal 80 → nothing to ask", shouldAsk({ goal: 80, plan, checked: r.checked }), false);
+  eq("not counted yet this week → no ask (no guessed step)", shouldAsk({ goal: 60, plan: rampPlan(starts, [A, B], "2026-12-07"), checked: { week: "2026-11-30", last: {} } }), false);
+  eq("counted once a week", advanceRamp(r.starts, [A, B], "2026-12-09", r.checked, lowWeek), null);
+  // 4 full days (36+ of 40) → up; 3 → stays.
+  const four = (m: string, d: string) => (["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"].includes(d) ? (m === A ? 36 : 40) : m === B && d === "2026-12-11" ? 12 : 0);
+  const three = (m: string, d: string) => (m === B && ["2026-12-08", "2026-12-09"].includes(d) ? 10 : four(m, d));
+  const r2 = advanceRamp(r.starts, [A, B], "2026-12-14", r.checked, three)!;
+  eq("4 full days → up a step; 2 → stays", [rampPlan(r2.starts, [A, B], "2026-12-14").boxes.map((b) => b.perDay), r2.checked.last[A], r2.checked.last[B]], [[50, 40], { level: 40, days: 4, held: true }, { level: 40, days: 2, held: false }]);
+  eq("a full day is 90 % of the number", [fullAt(40), fullAt(10), fullAt(50)], [36, 9, 45]);
+  // Away three weeks with nothing sent: no step for any of them.
+  const away = advanceRamp(r.starts, [A, B], "2026-12-28", r.checked, () => 0)!;
+  eq("weeks away earn nothing", rampPlan(away.starts, [A, B], "2026-12-28").boxes.map((b) => b.perDay), [40, 40]);
+  // Full speed stays full speed.
+  const full = advanceRamp({ [A]: "2026-10-05" }, [A], "2026-12-07", undefined, () => 0)!;
+  eq("full speed stays", rampPlan(full.starts, [A], "2026-12-07").boxes[0].perDay, 50);
+  eq("a mailbox new this week isn't counted", advanceRamp({ [A]: "2026-12-07" }, [A], "2026-12-07", undefined, () => 0)!.checked.last, {});
+  eq("the server keeps last week's numbers until the app counted", [rampDay("2026-12-08", { week: "2026-11-30", last: {} }), rampDay("2026-12-08", { week: "2026-12-07", last: {} }), rampDay("2026-12-08", undefined)], ["2026-11-30", "2026-12-08", "2026-12-08"]);
+  eq("readChecked keeps good rows only", readChecked({ week: "2026-12-09", last: { "A@x.com": { level: 40, days: 2, held: false }, bad: { level: 1 }, "c@x.com": { level: 99, days: 1 } } }), { week: "2026-12-07", last: { "a@x.com": { level: 40, days: 2, held: false } } });
+  eq("addDays", addDays("2026-12-31", 1), "2027-01-01");
+}
+
+// ---- each mailbox's limit follows the goal (owner: "I changed it to 80 — why are the mailboxes still at 50?")
+{
+  const A = "a@x.com", B = "b@x.com", N = "n@x.com";
+  const at50 = rampPlan({ [A]: "2026-10-05", [B]: "2026-10-05" }, [A, B], "2026-12-07");
+  const lim = (plan: ReturnType<typeof rampPlan>, goal: number, pins = {}) => mailboxLimits(plan, goal, pins).map((l) => `${l.limit}${l.pinned ? "*" : ""}`);
+  eq("goal 80 on two at 50 → 40 + 40", lim(at50, 80), ["40", "40"]);
+  eq("goal 75 → whole emails that add up", lim(at50, 75), ["38", "37"]);
+  eq("a number you set stays; the rest takes the goal", lim(at50, 80, { [A]: 20 }), ["20*", "50"]);
+  eq("…set to 0 = off", lim(at50, 80, { [A]: 0 }), ["0*", "50"]);
+  const mixed = rampPlan({ [A]: "2026-10-05", [N]: "2026-12-07" }, [A, N], "2026-12-07"); // 50 + a new one at 10
+  eq("split by the ramp: a new mailbox gets its share, never past 10", lim(mixed, 30), ["25", "5"]);
+  eq("a goal above the ramp stays at the ramp (health first)", lim(mixed, 100), ["50", "10"]);
+  eq("only a number you set goes past the ramp", lim(mixed, 100, { [N]: 30 }), ["50", "30*"]);
+  eq("one mailbox alone still gets only its share of the goal", lim(at50, 60).length, 2);
+  eq("readPins keeps 0–50 only", readPins({ "A@x.com": 20, "b@x.com": 70, bad: 5, "c@x.com": "x" }), { "a@x.com": 20 });
+}
 
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log("all goal ramp tests passed");

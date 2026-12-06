@@ -117,6 +117,16 @@ if (process.env.FIX) {
   if (process.env.FIRST) profile.preferences.brand_first_subject_last = 'Take a look'; profile.preferences.brand_first_email = { on: process.env.FIRST !== 'off', subjects: ['Hey {Firstname}, thoughts?', 'Take a look', 'Creators for {company} — a short list that fits your Q1 launch and your budget'], text: 'Hi {first_name},\n\n\n\nKind regards,\n{my_first_name}\n\nP.S. If someone else handles sponsorships, could you point me their way?' };
   profile.preferences.autopilot = { brands: process.env.APB !== 'off', brand_hours: { from: '08:00', to: '17:00', workdays: true } };
   profile.preferences.daily_email_goal = 30; profile.preferences.goal_skip = { week: new Date(now - ((new Date(now).getDay() + 6) % 7) * day).toISOString().slice(0, 10), total: 30 };
+  // RAMP=1: three mailboxes on the weekly ramp (week 4, week 4, a new one in week 1 with a long address), last week
+  // counted (one held, one didn't), goal 75 → split by ramp. RAMP=pin: the second one set by hand to 20. Goal popup shows.
+  if (process.env.RAMP) {
+    const mon = new Date(now - ((new Date(now).getDay() + 6) % 7) * day).toISOString().slice(0, 10);
+    const back = (w) => new Date(new Date(mon + 'T12:00:00Z').getTime() - w * 7 * day).toISOString().slice(0, 10);
+    profile.preferences.daily_email_goal = 75; delete profile.preferences.goal_skip;
+    profile.preferences.mailbox_ramp = { 'dhurim@agency.com': back(3), 'dhurimi@agency.com': back(4), 'partnerships.and.sponsorships.team@mimibridge-creators.com': mon };
+    profile.preferences.ramp_checked = { week: mon, last: { 'dhurim@agency.com': { level: 30, days: 4, held: true }, 'dhurimi@agency.com': { level: 40, days: 1, held: false } } };
+    if (process.env.RAMP === 'pin') profile.preferences.mailbox_pins = { 'dhurimi@agency.com': 20 };
+  }
   const cr = (id, name, st, extra = {}) => ({ id, user_id: U, name, contact_email: `${id}@mail.com`, channel_link: `https://youtube.com/@${id}`, niche: 'Tech', avg_views: 42000, platform: 'YouTube', pipeline_status: st, on_roster: false, date_contacted: iso(now - 12 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 30 * day), updated_at: iso(now - day), status_updated_at: iso(now - 12 * day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'United States', ...extra });
   let ytN = 0;
   const yt = (niche, sub, mix, avoid = '') => ({ youtube_synced_at: iso(now - day), socials: [{ platform: 'YouTube', url: 'https://youtube.com/@c' + (ytN + 1), handle: 'c' + (ytN + 1), followers: 182000 }], youtube: { channel_id: 'UC' + String(++ytN).padStart(22, 'x'), niche, sub_niche: sub, niche_mix: mix, niche_avoid: avoid, avg_views: 42000, engagement_rate: 3.1, subscribers: 182000, video_count: 412, uploads_90d: 9, sampled: 10, at: iso(now - day), auto: { niche } } });
@@ -267,7 +277,7 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       }
       if (p.startsWith('/functions/v1/')) {
         let body = {}; try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* */ }
-        if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }], maxMailboxes: 5, ai: true });
+        if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }, ...(process.env.RAMP ? ['dhurimi@agency.com', 'partnerships.and.sponsorships.team@mimibridge-creators.com'].map((email, i) => ({ id: 'm' + (i + 2), email, canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 0 })) : [])], maxMailboxes: 5, ai: true });
         // The reply sheet (MailSheet): what you answer, with a long message and a long subject.
         if (process.env.FIX && p.endsWith('/brand-match')) {
           if (body.action === 'ai_spend') return json(spendReport);
@@ -292,11 +302,16 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       // press: keys sent to the focused element after click/fill (e.g. ["ArrowDown","Enter"] to pick from a combobox).
       for (const k of [].concat(t.press || [])) { await page.keyboard.press(k); await page.waitForTimeout(200); }
       // probe: a JS expression read after the clicks (waitMs first) — proves behaviour, not just layout.
-      if (t.probe) { if (t.waitMs) await page.waitForTimeout(t.waitMs); console.log('PROBE', w, t.name, JSON.stringify(await page.evaluate(t.probe).catch((e) => 'probe error ' + e.message.slice(0, 80)))); }
+      if (t.waitMs) await page.waitForTimeout(t.waitMs);
+      // A target that isn't on screen is a failure, never 'clean' (Dec 2026: a settings check passed with nothing rendered).
+      if (t.check) await page.waitForSelector(t.check, { state: 'attached', timeout: 5000 }).catch(() => {});
+      if (t.probe) { console.log('PROBE', w, t.name, JSON.stringify(await page.evaluate(t.probe).catch((e) => 'probe error ' + e.message.slice(0, 80)))); }
       if (t.scroll) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), t.scroll); await page.waitForTimeout(300); }
       const over = await page.evaluate(() => { const W = document.documentElement.clientWidth; const bad = []; for (const el of document.querySelectorAll('body *')) { const r = el.getBoundingClientRect(); if (r.width && r.right > W + 1 && getComputedStyle(el).position !== 'fixed') { bad.push((el.className && el.className.baseVal === undefined ? el.className : el.tagName).toString().slice(0, 60)); if (bad.length > 5) break; } } return { scrollW: document.documentElement.scrollWidth, W, bad }; });
       if (t.check) { const issues = await page.evaluate((sel) => {
         const roots = [...document.querySelectorAll(sel)]; const found = [];
+        if (!roots.length) return ['missing: nothing matches ' + sel];
+        if (!roots.some((r) => { const b = r.getBoundingClientRect(); return b.width > 0 && b.height > 0; })) return ['missing: ' + sel + ' is hidden (closed group, tab or details)'];
         const fixedUp = (el) => { for (let e = el; e && e !== document.body; e = e.parentElement) { if (getComputedStyle(e).position === 'fixed') return true; } return false; };
         const visible = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); const closedDetails = (() => { for (let e = el.parentElement; e; e = e.parentElement) { if (e.tagName === 'DETAILS' && !e.open && !el.closest('summary')) return true; } return false; })(); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.opacity !== '0' && !el.closest('.sr-only') && !closedDetails && !(el.tagName.toLowerCase() === 'svg' && cs.pointerEvents === 'none'); };
         const label = (el) => (el.tagName + '.' + (typeof el.className === 'string' ? el.className.split(' ')[0] : '') + ' "' + (el.textContent || '').trim().slice(0, 24) + '"');
@@ -332,7 +347,7 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
         }
         return [...new Set(found)].slice(0, 12);
       }, t.check); console.log('CHECK', w, t.name, issues.length ? JSON.stringify(issues) : 'clean'); }
-      if (t.el) { for (const [k, sel] of Object.entries(t.el)) { const loc = page.locator(sel).first(); if (await loc.count()) { await page.evaluate(() => document.querySelectorAll('.coach-slide,.coach-pop,[class*="coach"],[class*="toast"]').forEach((e) => { if (getComputedStyle(e).position === 'fixed') e.style.display = 'none'; })); await loc.screenshot({ path: `${out}/${t.name}-${k}-${w}.png` }).catch((e) => console.log('shot fail', k, e.message.slice(0, 80))); } } } else
+      if (t.el) { for (const [k, sel] of Object.entries(t.el)) { const loc = page.locator(sel).first(); if (await loc.count()) { await page.evaluate(() => document.querySelectorAll('.coach-slide,.coach-pop,[class*="coach"],[class*="toast"]').forEach((e) => { if (getComputedStyle(e).position === 'fixed') e.style.display = 'none'; })); await loc.screenshot({ path: `${out}/${t.name}-${k}-${w}.png` }).catch((e) => console.log('shot fail', k, e.message.slice(0, 600))); } } } else
       await page.screenshot({ path: `${out}/${t.name}-${w}.png`, fullPage: !!t.full });
       console.log(w, t.name, JSON.stringify(over));
     }

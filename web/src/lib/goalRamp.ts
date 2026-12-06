@@ -2,6 +2,12 @@
 // each week after, up to 50 a day. The daily goal = the sum over your mailboxes. 2 mailboxes in their 2nd week
 // = 40; a mailbox at 20 plus a new one at 10 last week = 30 + 20 = 50 this week; 4 mailboxes at full speed = 200.
 // Weeks run Monday to Sunday on your clock. `preferences.mailbox_ramp` keeps each mailbox's first week (its Monday).
+//
+// A step is earned, not given by the calendar (owner, Dec 7 2026: "I had it at 80 but failed to reach even 60 —
+// it asked me to set 100. It should have asked 80 again, since I never hit 80"): a mailbox moves up only after a
+// week with FULL_DAYS full days at its number; otherwise it repeats that week (its first week moves a week later).
+// And each mailbox's limit follows the daily goal (`mailboxLimits`): goal 80 on two mailboxes = 40 each — unless
+// you set that mailbox's number yourself (`preferences.mailbox_pins`), which stays until you let it follow again.
 
 export const RAMP_STEP = 10;
 export const RAMP_MAX = 50;
@@ -73,11 +79,114 @@ export function stampNew(starts: Record<string, string> | undefined, mailboxes: 
 }
 
 /** Ask when the goal isn't this week's number and they haven't said "keep mine" to this exact number this week. */
-export function shouldAsk(o: { goal: number; plan: RampPlan; skip?: { week?: string; total?: number } | null }): boolean {
+export function shouldAsk(o: { goal: number; plan: RampPlan; skip?: { week?: string; total?: number } | null; checked?: RampChecked | null }): boolean {
   // Never on a guess: a mailbox whose first week isn't saved yet would read as week 1 (Granit saw "50 → 20" for
-  // two week-2 mailboxes on the morning the ramp went live, before their start was written).
+  // two week-2 mailboxes on the morning the ramp went live, before their start was written) — nor before this
+  // week's steps are counted (the calendar alone would offer a step nobody earned).
   if (!o.plan.boxes.length || o.plan.unstamped > 0 || o.plan.total === o.goal) return false;
+  if (o.checked !== undefined && o.checked?.week !== o.plan.week) return false;
   return !(o.skip && o.skip.week === o.plan.week && o.skip.total === o.plan.total);
+}
+
+// ---- earned steps ------------------------------------------------------------------------------------------------
+/** Full days a week at its number before a mailbox moves up a step. */
+export const FULL_DAYS = 4;
+/** A full day at `level`: 90 % of it or more (36 of 40) — a reply you held back or a bounce doesn't cost the day. */
+export const fullAt = (level: number) => Math.max(1, Math.ceil(level * 0.9));
+/** Weeks back the CRM can still count; an older week no one checked counts as not full (no step without proof). */
+const LOOK_BACK = 8;
+export const addDays = (key: string, n: number) => toKey(toMs(key) + n * DAY);
+
+export type RampWeek = { level: number; days: number; held: boolean };
+/** The last check: the Monday it was done for, and how each mailbox did the week before it. */
+export type RampChecked = { week: string; last: Record<string, RampWeek> };
+
+/**
+ * Bring the ramp up to this week. For every week since the last check (only last week, the first time), each
+ * mailbox that had FULL_DAYS full days at its number that week moves on; any other repeats the week (its start
+ * moves a week later, so it stays at that number). A mailbox already at full speed stays there.
+ * `sent(mailbox, day)` = the emails it sent that day. null = already done this week.
+ */
+export function advanceRamp(starts: Record<string, string> | undefined, mailboxes: string[], today: string, checked: RampChecked | null | undefined, sent: (mailbox: string, day: string) => number): { starts: Record<string, string>; checked: RampChecked } | null {
+  const week = mondayOf(today);
+  if (checked?.week === week) return null;
+  const out = { ...(starts || {}) };
+  const from = checked && isDayKey(checked.week) && toMs(checked.week) < toMs(week) ? mondayOf(checked.week) : addDays(week, -7);
+  const lastWeek = addDays(week, -7);
+  const last: Record<string, RampWeek> = {};
+  const boxes = [...new Set(mailboxes.map((m) => m.trim().toLowerCase()).filter(Boolean))];
+  for (let w = from; toMs(w) < toMs(week); w = addDays(w, 7)) {
+    const known = (toMs(week) - toMs(w)) / (7 * DAY) <= LOOK_BACK;
+    for (const m of boxes) {
+      if (!isDayKey(out[m]) || toMs(mondayOf(out[m])) > toMs(w)) continue;
+      const level = perDay(weekOf(out[m], w));
+      let days = 0;
+      if (known) for (let d = 0; d < 7; d++) if (sent(m, addDays(w, d)) >= fullAt(level)) days++;
+      const held = level >= RAMP_MAX || days >= FULL_DAYS;
+      if (!held) out[m] = addDays(mondayOf(out[m]), 7);
+      if (w === lastWeek) last[m] = { level, days, held };
+    }
+  }
+  return { starts: out, checked: { week, last } };
+}
+
+/** The day to read ramp numbers on: a week the app hasn't checked yet keeps last week's numbers (no unearned step). */
+export function rampDay(today: string, checked: RampChecked | null | undefined): string {
+  return checked && isDayKey(checked.week) && toMs(checked.week) < toMs(mondayOf(today)) ? mondayOf(checked.week) : today;
+}
+
+export function readChecked(v: unknown): RampChecked | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  if (!isDayKey(o.week)) return undefined;
+  const last: Record<string, RampWeek> = {};
+  const raw = o.last && typeof o.last === "object" ? Object.entries(o.last as Record<string, unknown>).slice(0, 30) : [];
+  for (const [k, x] of raw) {
+    if (!/^[^\s@]{1,64}@[^\s@]{1,190}$/.test(k) || !x || typeof x !== "object") continue;
+    const r = x as Record<string, unknown>;
+    const level = Math.round(Number(r.level)), days = Math.round(Number(r.days));
+    if (Number.isFinite(level) && level >= 0 && level <= RAMP_MAX && Number.isFinite(days) && days >= 0 && days <= 7) last[k.toLowerCase()] = { level, days, held: r.held === true };
+  }
+  return { week: mondayOf(o.week as string), last };
+}
+
+// ---- each mailbox's limit -----------------------------------------------------------------------------------------
+export type BoxLimit = { mailbox: string; limit: number; pinned: boolean; level: number };
+
+/**
+ * The daily goal split over your mailboxes. A number you set on a mailbox stays (pinned, 0–50); the rest of the goal
+ * goes to the others in proportion to their ramp (50 + 10 with a goal of 30 → 25 + 5). A mailbox that follows the
+ * goal never goes past its ramp — that is what keeps it healthy: a goal above the ramp leaves them at the ramp (the
+ * Settings card says how many short), and only a number you set yourself goes higher.
+ */
+export function mailboxLimits(plan: RampPlan, goal: number, pins: Record<string, number> = {}): BoxLimit[] {
+  const out: BoxLimit[] = plan.boxes.map((b) => {
+    const pin = pins[b.mailbox];
+    return Number.isFinite(pin) ? { mailbox: b.mailbox, limit: Math.max(0, Math.min(RAMP_MAX, Math.round(pin))), pinned: true, level: b.perDay } : { mailbox: b.mailbox, limit: 0, pinned: false, level: b.perDay };
+  });
+  const free = out.filter((b) => !b.pinned);
+  if (!free.length) return out;
+  const rest = Math.max(0, Math.round(goal) - out.reduce((s, b) => s + (b.pinned ? b.limit : 0), 0));
+  const sum = free.reduce((s, b) => s + b.level, 0);
+  if (rest >= sum) { free.forEach((b) => { b.limit = b.level; }); return out; }
+  // Largest remainder: whole emails that add up to exactly the goal.
+  const raw = free.map((b) => (rest * b.level) / sum);
+  free.forEach((b, i) => { b.limit = Math.floor(raw[i]); });
+  let left = rest - free.reduce((s, b) => s + b.limit, 0);
+  const order = free.map((b, i) => ({ i, f: raw[i] - b.limit })).sort((a, z) => z.f - a.f || a.i - z.i);
+  for (const { i } of order) { if (left <= 0) break; if (free[i].limit < free[i].level) { free[i].limit++; left--; } }
+  return out;
+}
+
+/** Keeps only well-formed numbers you set on a mailbox (0–50), at most 30. */
+export function readPins(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [k, n] of Object.entries(v as Record<string, unknown>).slice(0, 30)) {
+    const x = Math.round(Number(n));
+    if (/^[^\s@]{1,64}@[^\s@]{1,190}$/.test(k) && Number.isFinite(x) && x >= 0 && x <= RAMP_MAX) out[k.toLowerCase()] = x;
+  }
+  return out;
 }
 
 /** Move a mailbox's ramp by whole weeks (Settings: it was already warm, or started later). Never past this week. */

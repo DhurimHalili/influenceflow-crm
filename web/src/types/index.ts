@@ -70,6 +70,10 @@ export interface WorkspacePreferences {
   notices?: Record<string, number>;
   /** Each mailbox's first week of the 10-a-day ramp (its Monday) — lib/goalRamp. */
   mailbox_ramp?: Record<string, string>;
+  /** The last week the ramp's steps were counted (lib/goalRamp advanceRamp) and how each mailbox did the week before. */
+  ramp_checked?: import("../lib/goalRamp").RampChecked;
+  /** A daily number you set on a mailbox yourself (0–50): it stops following the goal until you let it again. */
+  mailbox_pins?: Record<string, number>;
   /** Mailbox guard (lib/mailboxGuard): keep every mailbox at its daily limit; `gmail` = may also cancel emails you scheduled in Gmail. */
   mailbox_guard?: { on: boolean; gmail: boolean };
   /** People finder: the job titles to look for at brands, in YOUR order (#1 first), and how senior. */
