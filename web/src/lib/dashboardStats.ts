@@ -176,11 +176,11 @@ export function makeStats(all: DashInput) {
     switch (metric) {
       // Sent means sent: an email waiting (Gmail's Scheduled folder or Autopilot) is counted apart until it goes out.
       case "emails": sentRows((x) => email(x) && !x.scheduled); break;
-      case "e_first": sentRows((x) => email(x) && !x.scheduled && x.role === "first"); break;
+      case "e_first": sentRows((x) => email(x) && !x.scheduled && x.role === "first" && !x.autopilot); break;
       case "e_followups": sentRows((x) => email(x) && !x.scheduled && x.role === "followup" && !x.autopilot); break;
       case "e_autopilot": sentRows((x) => email(x) && !x.scheduled && !!x.autopilot); break;
-      case "e_answers": sentRows((x) => email(x) && !x.scheduled && x.role === "answer"); break;
-      case "e_newthreads": sentRows((x) => email(x) && !x.scheduled && x.role === "newthread"); break;
+      case "e_answers": sentRows((x) => email(x) && !x.scheduled && x.role === "answer" && !x.autopilot); break;
+      case "e_newthreads": sentRows((x) => email(x) && !x.scheduled && x.role === "newthread" && !x.autopilot); break;
       case "e_scheduled": sentRows((x) => email(x) && x.scheduled && !x.autopilot, true); break;
       case "w_autopilot": sentRows((x) => email(x) && x.scheduled && !!x.autopilot, true); break;
       case "waiting": sentRows((x) => email(x) && x.scheduled, true); break;
@@ -235,6 +235,7 @@ export function makeStats(all: DashInput) {
    * `waiting` = emails due to go out before the period ends (Gmail's Scheduled folder + Autopilot's queue),
    * shown apart — what they are, who sends them and when the next one goes.
    */
+  // Each email lands in exactly one part: an Autopilot email is "By Autopilot" whatever its role.
   function emailMix(view: View, s: number, e: number, horizon = e) {
     const part = (m: MetricKey) => count(m, view, s, e, horizon);
     const mix = { first: part("e_first"), followups: part("e_followups"), autopilot: part("e_autopilot"), answers: part("e_answers"), newthreads: part("e_newthreads") };

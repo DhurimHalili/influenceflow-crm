@@ -227,7 +227,7 @@ export function renderWeeklyEmail(r: WeeklyReport, opts: { backup?: BackupNote |
   ${r.mailboxes.length ? section(r.mailboxes.length > 1 ? "Which mailbox did what" : "Your mailbox", r.mailboxes.map((m) => mailboxCard(m, r.mailboxes.reduce((a, x) => a + x.emails.now, 0))).join("") + `<div style="font:500 11px/1.5 ${FONT};color:#9a96ab;margin-top:2px">Emails count for the mailbox that sent them, replies for the one they came into; negotiations and deals for the mailbox that first emailed that person or brand.</div>`, r.mailboxNote ? esc(r.mailboxNote) : "") : ""}
 
   ${section("Highlights", `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-      ${list("🎉 Wins", r.winNames, "No wins this week — next one's yours.", "#16a34a")}
+      ${list("🎉 Wins", r.winNames, "No wins this week.", "#16a34a")}
       ${list("💬 They replied", r.replyNames, "Quiet inbox this week.", "#0ea5e9")}
     </tr></table>${r.lost.now ? `<div style="font:500 12px/1.5 ${FONT};color:#7c7891;margin:6px 6px 0">Lost ${r.lost.now}: ${r.lostNames.map(esc).join(", ")}. It happens — reach back in a month.</div>` : ""}`)}
 

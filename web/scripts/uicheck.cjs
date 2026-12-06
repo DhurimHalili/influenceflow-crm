@@ -215,7 +215,13 @@ if (process.env.FIX && process.env.AUD) {
   if (process.env.AUD === 'many') for (const c of creators.slice(3, 6)) c.audience = { manual: mine, verified: kit(now - 2 * day, 'f-' + c.id, c.id + '.pdf') };
   files.push({ id: 'f1', creator_id: 'c1', path: 'u/c1/kit.pdf', filename: 'PixelForge_MediaKit_2027_FINAL_v3 (updated rates and audience).pdf', mime: 'application/pdf', size: 2400000, source: 'gmail', mailbox: 'dhurim@agency.com', received_at: iso(now - day), kind: 'media_kit', status: 'done', verdict: '', storage: 'bucket', url: '', ai_attempts: 1 }, { id: 'f2', creator_id: 'c2', path: 'u/c2/kit.pdf', filename: 'kit.pdf', mime: 'application/pdf', size: 800000, source: 'upload', mailbox: '', received_at: iso(now - 3 * day), kind: 'media_kit', status: 'done', verdict: '', storage: 'bucket', url: '', ai_attempts: 1 });
 }
-const tables = { inbound_leads: inbound, creator_files: files, creator_brands: creatorBrands, creator_web: creatorWeb, profiles: [profile], brands, brand_contacts: contacts, email_events: events, creators, brand_people: people, campaigns: [{ id: 'k1', user_id: U, brand_id: 'b8', name: 'Atlas Q1', status: 'active', agreed_payment: 12000, archived_at: null, created_at: iso(now - 5 * day), start_date: '', due_date: '', creator_ids: [] }], meetings: [], activities, followups: [] };
+// SPLIT=1: two mailboxes this week plus one email you logged by hand (no mailbox) — the "who sent it" split names it.
+const handLogged = [];
+if (process.env.SPLIT) {
+  events.push(ev('out', 0.2, 'b4', 'kai@vortexgear.com', 'tx1', { mailbox: 'dhurimi@agency.com' }), ev('out', 0.3, 'b9', 'mo@brightline.io', 'tx2', { mailbox: 'dhurimi@agency.com' }), ev('out', 0.25, 'b10', 'lee@quietfox.com', 'tx3'));
+  handLogged.push({ id: 'fh1', user_id: U, creator_id: null, brand_id: 'b3', contact_id: null, kind: 'followup', channel: 'email', note: '', at: iso(now - 0.1 * day) });
+}
+const tables = { inbound_leads: inbound, creator_files: files, creator_brands: creatorBrands, creator_web: creatorWeb, profiles: [profile], brands, brand_contacts: contacts, email_events: events, creators, brand_people: people, campaigns: [{ id: 'k1', user_id: U, brand_id: 'b8', name: 'Atlas Q1', status: 'active', agreed_payment: 12000, archived_at: null, created_at: iso(now - 5 * day), start_date: '', due_date: '', creator_ids: [] }], meetings: [], activities, followups: handLogged };
 
 (async () => {
   const browser = await chromium.launch();

@@ -122,4 +122,14 @@ eq("reply rate: first contacts in range who answered", st.replyRate("all", r.sta
   eq("the next one to go", mix.waiting.next, iso(t + 1 * H));
 }
 
+// One email, one part: an Autopilot email that opens a new thread (or answers) is "By Autopilot" only — never counted twice.
+{
+  const inRange = (at: string) => { const t = new Date(at).getTime(); return t >= r.start && t < r.end; };
+  const base = sent.find((x) => !x.scheduled && x.channel === "email" && inRange(x.at))!;
+  const one = [{ ...base, key: "ap-nt", role: "newthread" as const, autopilot: true }, { ...base, key: "ap-an", role: "answer" as const, autopilot: true }, { ...base, key: "ap-fi", role: "first" as const, autopilot: true }];
+  const S = makeStats({ sent: one, received: [], creators, brands, contacts: [], campaigns: [], activities: [] });
+  const mix = S.emailMix("all", r.start, r.end, r.horizon);
+  eq("Autopilot emails count once, as By Autopilot", [mix.total, mix.autopilot, mix.first, mix.answers, mix.newthreads, S.count("emails", "all", r.start, r.end, r.horizon)], [3, 3, 0, 0, 0, 3]);
+}
+
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all passed");
