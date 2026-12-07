@@ -19,7 +19,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { answerKind, lastQuestion, pairFit, questionKind, type QuestionKind } from "../../../web/src/lib/followupPairing.ts";
 import { answeredInThread, assignTemplates, autopilotPool, dayCap, firstOut, fillNeed, fillTemplate, minutesOf, pickWithin, readAutopilot, readTemplates, roomMap, ruleFit, shiftToZone, type Answer, type BoxDay, type Fit, type Ready, type Round, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
-import { mailboxLimits, rampDay, rampPlan, readChecked, readPins, readRamp } from "../../../web/src/lib/goalRamp.ts";
+import { mailboxLimits, rampDay, rampPlan, rampStarts, readChecked, readPins, readRamp } from "../../../web/src/lib/goalRamp.ts";
 import { readGuard } from "../../../web/src/lib/mailboxGuard.ts";
 import { followupState, rulesFrom, type FollowupState } from "../../../web/src/lib/followupEngine.ts";
 import { openBounces } from "../../../web/src/lib/bounces.ts";
@@ -338,8 +338,8 @@ export async function doneToday(admin: Admin, userId: string, tz: string, now: n
 const goalOf = (prefs: Record<string, unknown>) => { const n = Math.round(Number(prefs.daily_email_goal)); return Number.isFinite(n) && n >= 5 && n <= 500 ? n : 50; };
 
 /**
- * Each mailbox's day: its daily limit (your daily goal split over your mailboxes by their weekly ramp, or the number
- * you set on it — lib/goalRamp `mailboxLimits`; Settings → Daily goal), what it already used today (emails sent +
+ * Each mailbox's day: its daily limit (your daily goal split over your mailboxes, weighed by their ramp, up to 50 each,
+ * or the number you set on it — lib/goalRamp `mailboxLimits`; Settings → Daily goal), what it already used today (emails sent +
  * waiting in Gmail's Scheduled folder for today + Autopilot's waiting or sent ones the sync hasn't brought in yet) and
  * the room left. Autopilot never plans past the room. The goal is always split over ALL your sending mailboxes, even
  * when only one is asked about (one mailbox alone would otherwise get the whole goal).
@@ -352,7 +352,8 @@ export async function mailboxDays(admin: Admin, w: World, rows: Row[], now: numb
   const { data: all } = await admin.from("gmail_tokens").select("email, scopes").eq("user_id", w.userId).limit(5);
   const every = [...new Set([...((all || []) as Row[]).filter(canSend).map((r) => String(r.email || "").toLowerCase()).filter(Boolean), ...boxes])];
   // A week the app hasn't counted yet keeps last week's ramp (no step nobody earned).
-  const plan = rampPlan(readRamp(prefs.mailbox_ramp), every, rampDay(today, readChecked(prefs.ramp_checked)));
+  const checked = readChecked(prefs.ramp_checked);
+  const plan = rampPlan(rampStarts(readRamp(prefs.mailbox_ramp), checked), every, rampDay(today, checked));
   const limitOf = new Map(mailboxLimits(plan, goalOf(prefs), readPins(prefs.mailbox_pins)).map((b) => [b.mailbox, b.limit]));
   const start = dayStartIn(w.tz, now), end = dayEndIn(w.tz, now);
   const { data: out } = await admin.from("email_events").select("gmail_id, mailbox").eq("user_id", w.userId).eq("direction", "out").is("bounced_at", null).gte("at", iso(start)).lt("at", iso(end)).limit(5000);

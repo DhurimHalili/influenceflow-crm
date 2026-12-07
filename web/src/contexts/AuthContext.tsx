@@ -85,7 +85,7 @@ const friendly = (message: string, status?: number): AuthResult => {
 };
 
 /** A sign-in saved in this browser (Supabase's own storage), whether or not its access token is still fresh. */
-const hasStoredSession = () => {
+export const hasStoredSession = () => {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i) || "";

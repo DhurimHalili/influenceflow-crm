@@ -26,6 +26,69 @@
     <meta name="apple-mobile-web-app-title" content="InfluenceFlow" />
     <title>InfluenceFlow · Private</title>
     <script>
+      // The theme you last used here, before the first paint (lib/boot.ts rememberTheme): never a wrong-colour flash.
+      (function () {
+        try {
+          var t = localStorage.getItem('if.theme')
+          if (/^(agency|light|dark|honey|ocean|sauce)$/.test(t || '')) document.documentElement.setAttribute('data-theme', t)
+        } catch (e) {}
+      })()
+    </script>
+    <style>
+      /* Boot screen (lib/boot.ts): plain HTML + CSS so it paints before any script. One per theme, no app CSS needed. */
+      :root, [data-theme="agency"] { --b-bg: #f5f4f8; --b-ac: 112, 89, 232; --b-tx: #211f29; --b-mu: #7f7a89; }
+      [data-theme="light"] { --b-bg: #fbfcfd; --b-ac: 55, 94, 232; --b-tx: #17202a; --b-mu: #71808e; }
+      [data-theme="dark"] { --b-bg: #111116; --b-ac: 152, 132, 255; --b-tx: #f2f0f6; --b-mu: #918c9c; }
+      [data-theme="honey"] { --b-bg: #fbf6eb; --b-ac: 189, 121, 38; --b-tx: #392b1b; --b-mu: #8f785c; }
+      [data-theme="ocean"] { --b-bg: #eef7f7; --b-ac: 7, 142, 152; --b-tx: #102f38; --b-mu: #66848a; }
+      [data-theme="sauce"] { --b-bg: #fff4ea; --b-ac: 209, 34, 26; --b-tx: #2a0f0a; --b-mu: #8f5f4f; }
+      html { background: var(--b-bg); }
+      #boot { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; align-content: center; gap: 0; padding: 24px;
+        background: radial-gradient(circle at 50% 44%, rgba(var(--b-ac), .16), transparent 42%), radial-gradient(circle at 50% 120%, rgba(var(--b-ac), .10), transparent 50%), var(--b-bg);
+        color: var(--b-tx); font: 500 13px/1.4 "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif; transition: opacity .18s ease-out, transform .18s ease-out; }
+      #boot.boot-out { opacity: 0; transform: scale(1.015); pointer-events: none; }
+      /* Shown only if opening takes a moment: a quick open looks like nothing at all. */
+      #boot .boot-in { display: grid; justify-items: center; animation: boot-in .42s cubic-bezier(.2, .8, .2, 1) .14s both; }
+      .boot-stage { position: relative; width: 132px; height: 132px; display: grid; place-items: center; }
+      .boot-track, .boot-orbit { position: absolute; inset: 0; border-radius: 50%; }
+      .boot-track { box-shadow: inset 0 0 0 1.5px rgba(var(--b-ac), .14); }
+      .boot-orbit { background: conic-gradient(from 0deg, rgba(var(--b-ac), 0) 0 58%, rgba(var(--b-ac), .55) 86%, rgba(var(--b-ac), 1) 99%, rgba(var(--b-ac), 0) 100%);
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+        animation: boot-spin 1.15s linear infinite; }
+      .boot-orbit::after { content: ""; position: absolute; top: -3px; left: 50%; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: rgb(var(--b-ac)); box-shadow: 0 0 14px 3px rgba(var(--b-ac), .55); }
+      .boot-mark { position: relative; width: 76px; height: 76px; border-radius: 21px; overflow: hidden; display: grid; place-items: center;
+        background: linear-gradient(145deg, rgba(255, 255, 255, .30), rgba(255, 255, 255, 0) 52%, rgba(0, 0, 0, .26)), rgb(var(--b-ac));
+        box-shadow: 0 18px 42px rgba(var(--b-ac), .38), 0 2px 6px rgba(var(--b-ac), .3), inset 0 1px 0 rgba(255, 255, 255, .35); animation: boot-breathe 2.4s ease-in-out .6s infinite; }
+      .boot-mark::after { content: ""; position: absolute; inset: -40% auto -40% -60%; width: 46%; transform: skewX(-18deg); background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .42), transparent); animation: boot-shine 2.4s ease-in-out 1s infinite; }
+      .boot-mark svg { width: 64px; height: 64px; overflow: visible; }
+      .boot-mark .bm-line { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 80; stroke-dashoffset: 80; animation: boot-draw .62s cubic-bezier(.65, 0, .35, 1) .22s forwards; }
+      .boot-mark .bm-arm { stroke-opacity: .72; stroke-dasharray: 16; stroke-dashoffset: 16; animation-delay: .62s; animation-duration: .3s; }
+      .boot-mark .bm-dot { fill: #fff; transform-origin: 45.5px 45px; transform: scale(0); animation: boot-pop .4s cubic-bezier(.3, 1.6, .5, 1) .84s forwards, boot-twinkle 2.4s ease-in-out 1.6s infinite; }
+      .boot-word { margin: 22px 0 0; font: 800 15px/1 Manrope, "DM Sans", system-ui, sans-serif; letter-spacing: -.01em; color: var(--b-tx); }
+      .boot-bar { position: relative; width: 120px; height: 3px; margin-top: 14px; border-radius: 3px; overflow: hidden; background: rgba(var(--b-ac), .14); }
+      .boot-bar i { position: absolute; inset: 0 auto 0 0; width: 42%; border-radius: 3px; background: linear-gradient(90deg, rgba(var(--b-ac), 0), rgb(var(--b-ac))); animation: boot-glide 1.15s cubic-bezier(.45, 0, .2, 1) infinite; }
+      .boot-slow { margin: 16px 0 0; max-width: 260px; min-height: 2.8em; color: var(--b-mu); font-size: 12.5px; text-align: center; opacity: 0; animation: boot-fade .3s ease-out 6s forwards; }
+      @keyframes boot-in { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @keyframes boot-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+      @keyframes boot-shine { 0% { left: -60%; } 45%, 100% { left: 130%; } }
+      @keyframes boot-draw { to { stroke-dashoffset: 0; } }
+      @keyframes boot-pop { to { transform: scale(1); } }
+      @keyframes boot-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+      @keyframes boot-glide { 0% { transform: translateX(-100%); } 100% { transform: translateX(240%); } }
+      @keyframes boot-fade { to { opacity: 1; } }
+      @keyframes boot-show { to { visibility: visible; } }
+      @media (prefers-reduced-motion: reduce) {
+        #boot *, #boot *::after { animation: none !important; }
+        #boot .bm-line { stroke-dashoffset: 0; }
+        #boot .bm-dot { transform: none; }
+        .boot-orbit { opacity: 0; }
+        .boot-bar i { width: 100%; opacity: .5; }
+        /* Still told when it's slow — it just appears instead of fading. */
+        #boot .boot-slow { opacity: 1; visibility: hidden; animation: boot-show 0s linear 6s forwards !important; }
+      }
+    </style>
+    <script>
       (function () {
         // Anti-clickjacking: Pages can't send X-Frame-Options / frame-ancestors,
         // so a framed copy of the app blanks itself and breaks out instead.
@@ -38,6 +101,18 @@
     </script>
   </head>
   <body>
+    <div id="boot" role="status" aria-live="polite">
+      <div class="boot-in">
+        <div class="boot-stage">
+          <span class="boot-track"></span><span class="boot-orbit"></span>
+          <span class="boot-mark"><!--boot-logo: drawn from src/lib/logoArt.ts by vite.config.ts--></span>
+        </div>
+        <p class="boot-word">InfluenceFlow</p>
+        <span class="boot-bar" aria-hidden="true"><i></i></span>
+        <p class="boot-slow">Still opening — the connection is slow. Your saved work is safe on this device.</p>
+      </div>
+      <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Opening your workspace</span>
+    </div>
     <div id="root"></div>
     <noscript>Private workspace. JavaScript is needed to sign in.</noscript>
     <script type="module" src="/src/main.tsx"></script>

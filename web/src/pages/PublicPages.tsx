@@ -2,7 +2,8 @@ import { HelpGuide } from "./HelpGuide";
 import { ArrowRight, Check, Copy, Eye, EyeOff, LifeBuoy, LockKeyhole, Mail } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { useAuth } from "../contexts/AuthContext";
+import { hasStoredSession, useAuth } from "../contexts/AuthContext";
+import { BootScreen } from "../components/BootScreen";
 import { Button, Input, Logo } from "../components/ui";
 import { pwnedCount, pwnedMessage } from "../lib/pwned";
 import { takeSessionEnded } from "../lib/supabase";
@@ -84,7 +85,10 @@ function AuthPage({ mode, returnTo }: { mode: "login" | "signup"; returnTo?: str
   const [held, setHeld] = useState(false);
   // Signed out here because the session ended on the server (another device chose "Sign out everywhere", access changed…).
   const [ended] = useState(() => mode === "login" && takeSessionEnded());
-  if (!authLoading && user) return <Navigate to={recovery ? "/update-password" : ((location.state as { from?: { pathname?: string } } | null)?.from?.pathname || "/app")} replace />;
+  // A saved sign-in still opening (a phone coming back to the tab): the boot screen, never a flash of this form.
+  if (authLoading && hasStoredSession()) return <BootScreen />;
+  // Signed in: on to the CRM — the boot screen stays up while its code loads (the move waits for it; never a blank page).
+  if (!authLoading && user) return <><Navigate to={recovery ? "/update-password" : ((location.state as { from?: { pathname?: string } } | null)?.from?.pathname || "/app")} replace /><BootScreen /></>;
   const suggestion = emailSuggestion(email);
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(null);

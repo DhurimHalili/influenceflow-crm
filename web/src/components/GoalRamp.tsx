@@ -7,7 +7,7 @@ import { useToast } from "../contexts/ToastContext";
 import { useToday } from "../hooks/useChase";
 import { useMailboxOrder } from "../hooks/useOutreach";
 import { readGuard } from "../lib/mailboxGuard";
-import { addDays, advanceRamp, FULL_DAYS, fullAt, mailboxLimits, RAMP_MAX, RAMP_STEP, rampDay, rampPlan, readChecked, readPins, shiftStart, shouldAsk, stampNew, type RampChecked, type RampPlan } from "../lib/goalRamp";
+import { addDays, advanceRamp, FULL_DAYS, fullAt, mailboxLimits, RAMP_MAX, RAMP_STEP, rampDay, rampPlan, rampStarts, readChecked, readPins, readRamp, shiftStart, shouldAsk, stampNew, type RampChecked, type RampPlan } from "../lib/goalRamp";
 import { dateFmt } from "../lib/days";
 import { dayKeyIn, validZone } from "../lib/zones";
 import { freeStage, stageBusy, STAGE_FREE, takeStage } from "../lib/popupStage";
@@ -31,7 +31,8 @@ export function useGoalRamp(stamp = false) {
   const today = useMemo(() => dayKeyIn(zone, Date.now()), [zone, day]); // eslint-disable-line react-hooks/exhaustive-deps
   const boxes = useMemo(() => gmail.mailboxes.map((m) => m.email.toLowerCase()), [gmail.mailboxes]);
   // Until this week is counted, last week's levels stand (the server reads the same day: `rampDay`).
-  const plan = useMemo(() => rampPlan(prefs.mailbox_ramp, boxes, rampDay(today, readChecked(prefs.ramp_checked))), [prefs.mailbox_ramp, prefs.ramp_checked, boxes, today]);
+  const checkedNow = useMemo(() => readChecked(prefs.ramp_checked), [prefs.ramp_checked]);
+  const plan = useMemo(() => rampPlan(rampStarts(readRamp(prefs.mailbox_ramp), checkedNow), boxes, rampDay(today, checkedNow)), [prefs.mailbox_ramp, checkedNow, boxes, today]);
   const ready = hasSupabase && data.cloudLive && data.ready && !data.demoSeeded && gmail.loaded;
   // Emails each mailbox sent each day, on your clock (each email once; a bounce doesn't count).
   const sentByDay = useMemo(() => {
@@ -60,8 +61,10 @@ export function useGoalRamp(stamp = false) {
     const next = stampNew(prefs.mailbox_ramp, boxes, today, firstSeen);
     if (next) { data.updateProfile({ preferences: { ...prefs, mailbox_ramp: next } }); return; }
     // Every mailbox has its first week: count last week's full days — a step only for the ones that earned it.
-    const moved = advanceRamp(prefs.mailbox_ramp, boxes, today, prefs.ramp_checked ?? null, sent);
-    if (moved) data.updateProfile({ preferences: { ...prefs, mailbox_ramp: moved.starts, ramp_checked: moved.checked } });
+    // Only `ramp_checked` is written (the count and where it leaves each mailbox, in one key): a copy that missed it
+    // counts again from the same inputs and gets the same answer, never a second step back.
+    const counted = advanceRamp(readRamp(prefs.mailbox_ramp), boxes, today, readChecked(prefs.ramp_checked) ?? null, sent);
+    if (counted) data.updateProfile({ preferences: { ...prefs, ramp_checked: counted } });
   }, [stamp, ready, boxes, today, prefs.mailbox_ramp, prefs.ramp_checked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const goal = prefs.daily_email_goal || 50;
@@ -88,9 +91,13 @@ export function useGoalRamp(stamp = false) {
   const shift = (mailbox: string, weeks: number) => {
     const box = plan.boxes.find((b) => b.mailbox === mailbox);
     if (!box) return;
-    data.updateProfile({ preferences: { ...prefs, mailbox_ramp: { ...(prefs.mailbox_ramp || {}), [mailbox]: shiftStart(box.start, weeks, today) } } });
+    const start = shiftStart(box.start, weeks, today);
+    // Where the ramp stands lives in ramp_checked once it was counted; before that, in the stamped first week.
+    data.updateProfile({ preferences: checkedNow
+      ? { ...prefs, ramp_checked: { ...checkedNow, starts: { ...(checkedNow.starts || {}), [mailbox]: start } } }
+      : { ...prefs, mailbox_ramp: { ...(prefs.mailbox_ramp || {}), [mailbox]: start } } });
   };
-  const checked: RampChecked | null = prefs.ramp_checked ?? null;
+  const checked: RampChecked | null = checkedNow ?? null;
   return { plan, goal, ready, today, setGoal, keep, shift, pin, limits, fullSoFar, checked, ask: ready && shouldAsk({ goal, plan, skip: prefs.goal_skip, checked }) };
 }
 
@@ -208,7 +215,7 @@ function GoalRampPopup({ plan, from, checked, onClose, onChange, onKeep }: { pla
           <button ref={primary} type="button" className="gr-go" onClick={onChange}><Check size={16} aria-hidden="true" /> Change my goal to {plan.total}</button>
           <button type="button" className="gr-keep" onClick={onKeep}>Keep {from} this week</button>
         </div>
-        <p className="gr-foot">Your goal is split over your mailboxes by their ramp. Settings → Daily goal shows each one.</p>
+        <p className="gr-foot">Autopilot sends your goal, split over your mailboxes — up to {RAMP_MAX} each. Settings → Daily goal shows each one.</p>
       </div>
     </div>
   </div>;
@@ -216,7 +223,7 @@ function GoalRampPopup({ plan, from, checked, onClose, onChange, onKeep }: { pla
 
 /**
  * Settings → Daily goal: this week's ramp ("Use N"), and each mailbox's number today — it follows your daily goal
- * (split by the ramp) until you set it with − / +; "Follow goal" hands it back. Its ramp week moves under "Adjust".
+ * (split over the mailboxes, weighed by the ramp, up to 50 each) until you set it with − / +; "Follow goal" hands it back. Its ramp week moves under "Adjust".
  */
 export function GoalRampSettings() {
   const ramp = useGoalRamp();
@@ -233,8 +240,8 @@ export function GoalRampSettings() {
       {goal !== plan.total && <button type="button" className="btn btn-sm" onClick={() => { const before = goal; ramp.setGoal(plan.total); toast(`Daily goal is now ${plan.total}`, "success", { label: "Undo", run: () => ramp.setGoal(before) }); }}>Use {plan.total}</button>}
     </div>
     <p className="gr-split">{sum < goal
-      ? <>Your mailboxes send <b>{sum} a day</b> at most — {goal - sum} short of your goal of {goal}. {pinned ? "Raise one with + or" : "The ramp keeps them healthy: set one yourself with +, or"} lower the goal.</>
-      : <>Your goal of <b>{goal}</b> is split over your mailboxes by their ramp{pinned ? ", except the ones you set" : ""}. Set one yourself with − / +.</>}</p>
+      ? <>Your mailboxes send <b>{sum} a day</b> at most — {goal - sum} short of your goal of {goal}. {pinned ? "Raise one with +, add a mailbox or" : `${RAMP_MAX} a mailbox is the most — add a mailbox or`} lower the goal.</>
+      : <>Your goal of <b>{goal}</b> is split over your mailboxes{pinned ? ", except the ones you set" : ""}, up to {RAMP_MAX} each. Set one yourself with − / +.</>}</p>
     <ul className="gr-set-list">{limits.map((l) => {
       const b = plan.boxes.find((x) => x.mailbox === l.mailbox)!;
       const days = Math.min(FULL_DAYS, fullSoFar.get(l.mailbox) || 0);

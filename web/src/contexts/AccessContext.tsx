@@ -14,24 +14,40 @@ type AccessValue = Access & { loaded: boolean; isOwner: boolean; recheck: () => 
 
 const AccessContext = createContext<AccessValue | null>(null);
 
+// The last answer for this account on this device: the workspace opens on it at once and the check runs behind it
+// (owner, Dec 7 2026: coming back to the CRM on a phone should be instant). It only decides what the screen shows —
+// the database's own rules (RLS, approved members only) decide what can be read, so a stale "approved" opens nothing.
+const KNOWN = "if.access.";
+const known = (id: string | null | undefined): (Access & { loaded: boolean }) | null => {
+  if (!id) return null;
+  try {
+    const v = JSON.parse(localStorage.getItem(KNOWN + id) || "null") as Partial<Access> | null;
+    if (!v || !["approved", "pending", "revoked"].includes(String(v.access))) return null;
+    return { access: v.access as Access["access"], role: v.role === "owner" ? "owner" : "member", loaded: true };
+  } catch { return null; }
+};
+const remember = (id: string, a: Access) => { try { localStorage.setItem(KNOWN + id, JSON.stringify({ access: a.access, role: a.role })); } catch { /* storage off */ } };
+
 export function AccessProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const [state, setState] = useState<Access & { loaded: boolean }>({ access: "approved", role: "member", loaded: false });
+  const [state, setState] = useState<Access & { loaded: boolean }>(() => known(user?.id) || { access: "approved", role: "member", loaded: false });
   const recheck = useCallback(async () => {
     if (!hasSupabase || !user) return setState({ access: "approved", role: "member", loaded: true });
     const { data, error } = await supabase.from("profiles").select("access, role").eq("id", user.id).maybeSingle();
     // Can't tell (offline, or a database without the access columns yet): the
     // workspace opens and the database still decides what can be read.
-    if (error || !data) return setState({ access: "approved", role: "member", loaded: true });
+    if (error || !data) return setState((s) => (s.loaded ? s : { access: "approved", role: "member", loaded: true }));
     const row = data as { access?: string; role?: string };
-    setState({ access: row.access === "pending" || row.access === "revoked" ? row.access : "approved", role: row.role === "owner" ? "owner" : "member", loaded: true });
+    const next: Access = { access: row.access === "pending" || row.access === "revoked" ? row.access : "approved", role: row.role === "owner" ? "owner" : "member" };
+    remember(user.id, next);
+    setState({ ...next, loaded: true });
   }, [user]);
-  // Only a different account shows the loading screen; a re-check for the same
-  // person happens quietly behind what they're doing.
-  const checkedFor = useRef<string | null | undefined>(undefined);
+  // Only a different account (with no answer on this device yet) shows the loading screen; a re-check for the
+  // same person happens quietly behind what they're doing.
+  const checkedFor = useRef<string | null | undefined>(user?.id ?? null);
   useEffect(() => {
     const id = user?.id ?? null;
-    if (checkedFor.current !== id) setState((s) => ({ ...s, loaded: false }));
+    if (checkedFor.current !== id) setState(known(id) || { access: "approved", role: "member", loaded: false });
     checkedFor.current = id;
     void recheck();
   }, [recheck, user?.id]);

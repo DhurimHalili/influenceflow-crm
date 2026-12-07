@@ -14,7 +14,7 @@ import { useChase } from "../hooks/useChase";
 import { useWrongEmails } from "../components/Bounces";
 import { publishAutopilot, waitingRow } from "../lib/autopilotStore";
 import { useOutreach } from "../hooks/useOutreach";
-import { mailboxLimits, rampDay, rampPlan, readChecked, readPins, readRamp } from "../lib/goalRamp";
+import { mailboxLimits, rampDay, rampPlan, rampStarts, readChecked, readPins, readRamp } from "../lib/goalRamp";
 import type { BoxDay } from "../lib/autopilot";
 
 // Autopilot in the app: today's queue (read straight from the database, your
@@ -174,7 +174,8 @@ export function AutopilotProvider({ children }: { children: ReactNode }) {
       used.set(x.mailbox.toLowerCase(), (used.get(x.mailbox.toLowerCase()) || 0) + 1);
     }
     const placed = new Set(fits.placed.map((p) => p.id));
-    const plan = rampPlan(readRamp(prefs?.mailbox_ramp), sendBoxes, rampDay(todayKey, readChecked(prefs?.ramp_checked)));
+    const checked = readChecked(prefs?.ramp_checked);
+    const plan = rampPlan(rampStarts(readRamp(prefs?.mailbox_ramp), checked), sendBoxes, rampDay(todayKey, checked));
     return mailboxLimits(plan, prefs?.daily_email_goal || 50, readPins(prefs?.mailbox_pins)).map((b) => {
       const u = used.get(b.mailbox) || 0;
       return { mailbox: b.mailbox, limit: b.limit, used: u, room: Math.max(0, b.limit - u), ready: pool.ready.filter((r) => placed.has(r.id) && r.mailbox.toLowerCase() === b.mailbox).length };

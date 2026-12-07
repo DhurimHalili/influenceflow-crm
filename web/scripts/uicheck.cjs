@@ -126,6 +126,12 @@ if (process.env.FIX) {
     profile.preferences.mailbox_ramp = { 'dhurim@agency.com': back(3), 'dhurimi@agency.com': back(4), 'partnerships.and.sponsorships.team@mimibridge-creators.com': mon };
     profile.preferences.ramp_checked = { week: mon, last: { 'dhurim@agency.com': { level: 30, days: 4, held: true }, 'dhurimi@agency.com': { level: 40, days: 1, held: false } } };
     if (process.env.RAMP === 'pin') profile.preferences.mailbox_pins = { 'dhurimi@agency.com': 20 };
+    // RAMP=two: Dhurim's Monday (Dec 7 2026) — two mailboxes at ramp 30 after a repeated week, goal 80 → 40 + 40.
+    if (process.env.RAMP === 'two') {
+      profile.preferences.daily_email_goal = 80;
+      profile.preferences.mailbox_ramp = { 'dhurim@agency.com': back(4), 'dhurimi@agency.com': back(4) };
+      profile.preferences.ramp_checked = { week: mon, starts: { 'dhurim@agency.com': back(2), 'dhurimi@agency.com': back(2) }, last: { 'dhurim@agency.com': { level: 30, days: 1, held: false }, 'dhurimi@agency.com': { level: 30, days: 0, held: false } } };
+    }
   }
   const cr = (id, name, st, extra = {}) => ({ id, user_id: U, name, contact_email: `${id}@mail.com`, channel_link: `https://youtube.com/@${id}`, niche: 'Tech', avg_views: 42000, platform: 'YouTube', pipeline_status: st, on_roster: false, date_contacted: iso(now - 12 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 30 * day), updated_at: iso(now - day), status_updated_at: iso(now - 12 * day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'United States', ...extra });
   let ytN = 0;
@@ -245,7 +251,25 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
     // UA=ios / UA=android: a phone's browser (the mail-app chooser and phone-only paths); default = a computer.
     const UAS = { ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36' };
     const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1, ...(UAS[process.env.UA] ? { userAgent: UAS[process.env.UA] } : {}) });
-    await ctx.addInitScript(([tok, u]) => { localStorage.setItem('sb-fake-auth-token', JSON.stringify({ access_token: tok, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user: u })); }, [jwt, user]);
+    // SIGNEDOUT=1: nothing saved (the login page). EXPIRED=1: a saved sign-in whose access token ran out while the
+    // phone slept — the app must refresh it before opening (with LAG=ms, a phone network).
+    if (!process.env.SIGNEDOUT) await ctx.addInitScript(([tok, u, exp]) => { localStorage.setItem('sb-fake-auth-token', JSON.stringify({ access_token: tok, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: exp ? Math.floor(Date.now() / 1000) - 60 : Math.floor(Date.now() / 1000) + 86400, user: u })); }, [jwt, user, !!process.env.EXPIRED]);
+    // NEVER='sel,sel': a screen that must not appear even for a frame (Dec 7 2026: the login form flashed before the
+    // CRM on a phone). Watched from the first byte; printed as FLASH lines with when it showed. Also BOOT: when the
+    // boot screen left and the workspace was there.
+    if (process.env.NEVER) await ctx.addInitScript((sels) => {
+      const t0 = performance.now(); window.__flash = []; window.__boot = {};
+      const look = () => {
+        for (const sel of sels) if (!window.__flash.some((f) => f.sel === sel)) { const el = document.querySelector(sel); if (el && el.getClientRects().length) window.__flash.push({ sel, ms: Math.round(performance.now() - t0) }); }
+        if (!window.__boot.gone && document.readyState !== 'loading' && !document.getElementById('boot')) window.__boot.gone = Math.round(performance.now() - t0);
+        if (!window.__boot.shell && document.querySelector('.app-shell')) window.__boot.shell = Math.round(performance.now() - t0);
+        const r = document.getElementById('root'); const top = r && r.firstElementChild ? String(r.firstElementChild.className || r.firstElementChild.tagName).slice(0, 30) : '(empty)';
+        const on = (document.getElementById('boot') ? 'boot+' : '') + top + '@' + location.hash;
+        if (!window.__boot.steps) window.__boot.steps = [];
+        if (window.__boot.steps[window.__boot.steps.length - 1]?.[0] !== on) window.__boot.steps.push([on, Math.round(performance.now() - t0)]);
+      };
+      new MutationObserver(look).observe(document, { childList: true, subtree: true, attributes: true });
+    }, String(process.env.NEVER).split(','));
     // The night-fill warning depends on the time of day — it would cover every screenshot taken in the evening.
     await ctx.addInitScript(([u, day]) => { localStorage.setItem(`if.fillwarn.${u}.${day}`, 'off'); }, [U, new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Belgrade' }).format(new Date())]);
     // The AI prompt (Dec 3 2026): an answer pasted on Logitech; Onxmaps gets a cut-off answer for another brand with
@@ -260,6 +284,8 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       const p = url.pathname;
       const json = (body, status = 200, headers = {}) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'content-range': '0-0/0', ...headers }, body: JSON.stringify(body) });
       if (route.request().method() === 'OPTIONS') return json({});
+      if (process.env.LAG) await new Promise((r) => setTimeout(r, Number(process.env.LAG)));
+      if (p.startsWith('/auth/v1/token')) return json({ access_token: jwt, refresh_token: 'r2', token_type: 'bearer', expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user });
       if (p.startsWith('/auth/v1/user')) return json(user);
       if (p.startsWith('/auth/v1/')) return json({});
       if (p.endsWith('/rpc/outreach_scores') && process.env.SCORES) return json(scoresFixture());
@@ -277,7 +303,7 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       }
       if (p.startsWith('/functions/v1/')) {
         let body = {}; try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* */ }
-        if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }, ...(process.env.RAMP ? ['dhurimi@agency.com', 'partnerships.and.sponsorships.team@mimibridge-creators.com'].map((email, i) => ({ id: 'm' + (i + 2), email, canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 0 })) : [])], maxMailboxes: 5, ai: true });
+        if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }, ...(process.env.RAMP ? ['dhurimi@agency.com', 'partnerships.and.sponsorships.team@mimibridge-creators.com'].slice(0, process.env.RAMP === 'two' ? 1 : 2).map((email, i) => ({ id: 'm' + (i + 2), email, canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 0 })) : [])], maxMailboxes: 5, ai: true });
         // The reply sheet (MailSheet): what you answer, with a long message and a long subject.
         if (process.env.FIX && p.endsWith('/brand-match')) {
           if (body.action === 'ai_spend') return json(spendReport);
@@ -303,6 +329,7 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       for (const k of [].concat(t.press || [])) { await page.keyboard.press(k); await page.waitForTimeout(200); }
       // probe: a JS expression read after the clicks (waitMs first) — proves behaviour, not just layout.
       if (t.waitMs) await page.waitForTimeout(t.waitMs);
+      if (process.env.NEVER) console.log('FLASH', w, t.name, JSON.stringify(await page.evaluate(() => ({ seen: window.__flash, boot: window.__boot })).catch(() => null)));
       // A target that isn't on screen is a failure, never 'clean' (Dec 2026: a settings check passed with nothing rendered).
       if (t.check) await page.waitForSelector(t.check, { state: 'attached', timeout: 5000 }).catch(() => {});
       if (t.probe) { console.log('PROBE', w, t.name, JSON.stringify(await page.evaluate(t.probe).catch((e) => 'probe error ' + e.message.slice(0, 80)))); }
@@ -326,6 +353,8 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
             { const ma = A.closest('[role="menu"]'), mb = B.closest('[role="menu"]'); if ((ma || mb) && ma !== mb) continue; }
             // A brand person's place in the email order sits on their avatar's corner on purpose (like the avatar badge).
             { const fa = A.closest('.bpl-face'); if (fa && fa === B.closest('.bpl-face') && (A.closest('.bpl-rank') || B.closest('.bpl-rank'))) continue; }
+            // A password box's show/hide eye sits inside the box on purpose (the input reserves room for it on the right).
+            { const pa = A.closest('.password-input'); if (pa && pa === B.closest('.password-input')) continue; }
             // A chart's own svg spans its legend on purpose (Recharts reserves the space); its labels are checked apart below.
             { const wa = A.closest('.recharts-wrapper'); if (wa && wa === B.closest('.recharts-wrapper')) continue; }
             // Each line box on its own: a phrase that wraps is two boxes, not one box spanning both lines.

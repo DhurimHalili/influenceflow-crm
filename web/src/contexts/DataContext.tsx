@@ -14,6 +14,7 @@ import { socialKey } from "../lib/socials";
 import { mergeBriefs } from "../lib/brandBrief";
 import { mergeSocialLists } from "../lib/socials";
 import { withDealMath } from "../lib/deal";
+import { rememberTheme } from "../lib/boot";
 
 type NewCreator = Omit<Creator, "id" | "user_id" | "created_at" | "status_updated_at" | "archived_at" | "on_roster" | "followup_count" | "last_followup_at" | "lost_reason" | "lost_at" | "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label"> &
   Partial<Pick<Creator, "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label">>;
@@ -228,6 +229,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // push a blank slate over real rows (the multi-user wipe scenario).
   const [hydrated, setHydrated] = useState(false);
   const hydratedRef = useRef(false);
+  // This device's saved copy was read (or the cloud's arrived): its theme is yours, not the blank default.
+  const themeKnown = useRef(false);
   const userRef = useRef(userId);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -341,6 +344,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     } catch {
       deletedRef.current = {};
     }
+    themeKnown.current = localOk;
     setRawData(local);
     // Base: the stored one, else — when nothing was pending — this copy
     // (it matched the cloud last time). Pending edits with no base can't be
@@ -417,8 +421,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         // Storage full or unavailable: cloud remains the source of truth.
       }
     }
-    document.documentElement.dataset.theme = data.profile.theme;
-  }, [data, ready, storageKey]);
+    // Not before your theme is known: a blank placeholder would flash the default theme over the one you use.
+    if (ready && (themeKnown.current || hydrated)) { document.documentElement.dataset.theme = data.profile.theme; rememberTheme(data.profile.theme); }
+  }, [data, ready, hydrated, storageKey]);
 
   // Save: one write in flight at a time (an older snapshot can never land
   // after a newer one), the newest state queued behind it, automatic retry
