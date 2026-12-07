@@ -126,6 +126,12 @@ if (process.env.FIX) {
     profile.preferences.mailbox_ramp = { 'dhurim@agency.com': back(3), 'dhurimi@agency.com': back(4), 'partnerships.and.sponsorships.team@mimibridge-creators.com': mon };
     profile.preferences.ramp_checked = { week: mon, last: { 'dhurim@agency.com': { level: 30, days: 4, held: true }, 'dhurimi@agency.com': { level: 40, days: 1, held: false } } };
     if (process.env.RAMP === 'pin') profile.preferences.mailbox_pins = { 'dhurimi@agency.com': 20 };
+    // RAMP=two: Dhurim's Monday (Dec 7 2026) — two mailboxes at ramp 30 after a repeated week, goal 80 → 40 + 40.
+    if (process.env.RAMP === 'two') {
+      profile.preferences.daily_email_goal = 80;
+      profile.preferences.mailbox_ramp = { 'dhurim@agency.com': back(4), 'dhurimi@agency.com': back(4) };
+      profile.preferences.ramp_checked = { week: mon, starts: { 'dhurim@agency.com': back(2), 'dhurimi@agency.com': back(2) }, last: { 'dhurim@agency.com': { level: 30, days: 1, held: false }, 'dhurimi@agency.com': { level: 30, days: 0, held: false } } };
+    }
   }
   const cr = (id, name, st, extra = {}) => ({ id, user_id: U, name, contact_email: `${id}@mail.com`, channel_link: `https://youtube.com/@${id}`, niche: 'Tech', avg_views: 42000, platform: 'YouTube', pipeline_status: st, on_roster: false, date_contacted: iso(now - 12 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 30 * day), updated_at: iso(now - day), status_updated_at: iso(now - 12 * day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'United States', ...extra });
   let ytN = 0;
@@ -277,7 +283,7 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       }
       if (p.startsWith('/functions/v1/')) {
         let body = {}; try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* */ }
-        if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }, ...(process.env.RAMP ? ['dhurimi@agency.com', 'partnerships.and.sponsorships.team@mimibridge-creators.com'].map((email, i) => ({ id: 'm' + (i + 2), email, canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 0 })) : [])], maxMailboxes: 5, ai: true });
+        if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }, ...(process.env.RAMP ? ['dhurimi@agency.com', 'partnerships.and.sponsorships.team@mimibridge-creators.com'].slice(0, process.env.RAMP === 'two' ? 1 : 2).map((email, i) => ({ id: 'm' + (i + 2), email, canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 0 })) : [])], maxMailboxes: 5, ai: true });
         // The reply sheet (MailSheet): what you answer, with a long message and a long subject.
         if (process.env.FIX && p.endsWith('/brand-match')) {
           if (body.action === 'ai_spend') return json(spendReport);

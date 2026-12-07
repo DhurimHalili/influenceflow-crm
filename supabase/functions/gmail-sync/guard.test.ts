@@ -34,7 +34,7 @@ const NOW = Date.UTC(2026, 10, 19, 12, 0); // 13:00 in Belgrade
 const iso = (ms: number) => new Date(ms).toISOString();
 const H = 3600_000;
 const BOX = "b@x.com";
-const prefs = { timezone: "Europe/Belgrade", mailbox_ramp: { [BOX]: "2026-11-09" } }; // week 2 → 20 a day
+const prefs = { timezone: "Europe/Belgrade", daily_email_goal: 20, mailbox_ramp: { [BOX]: "2026-11-09" } }; // one mailbox, goal 20 → 20 a day
 const rows = [{ id: "r1", user_id: "u1", email: BOX, scopes: "gmail.modify" }];
 
 // 19 sent today + one Gmail follow-up and one Gmail new email scheduled for later, + 2 Autopilot rows = 23 of 20.

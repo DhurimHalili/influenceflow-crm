@@ -169,7 +169,7 @@ const firstAt = NOW - 7 * 86400_000;
   const two = [...rows, { id: "r2", user_id: "u1", email: "second@agency.com", scopes: rows[0].scopes }];
   const events = [...Array.from({ length: 18 }, (_, i) => ({ gmail_id: `m${i}`, mailbox: "me@agency.com" })), ...Array.from({ length: 16 }, (_, i) => ({ gmail_id: `s${i}`, mailbox: "second@agency.com" }))];
   const queue = [{ mailbox: "second@agency.com", status: "pending", gmail_id: "" }, { mailbox: "me@agency.com", status: "sent", gmail_id: "m3" }];
-  const w = world([], { prefs: { timezone: tz, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
+  const w = world([], { prefs: { timezone: tz, daily_email_goal: 40, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
   const days = await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), w, two, NOW);
   eq("room per mailbox (a sent Autopilot email the sync already has counts once)", days.map((d) => [d.mailbox, d.limit, d.used, d.room]), [["me@agency.com", 20, 18, 2], ["second@agency.com", 20, 17, 3]]);
   const ready = [...Array.from({ length: 6 }, (_, i) => ({ id: `a${i}`, mailbox: "me@agency.com" })), ...Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, mailbox: "second@agency.com" }))];
@@ -182,9 +182,12 @@ const firstAt = NOW - 7 * 86400_000;
   const one = await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue, gmail_tokens: two }), w30, [two[1]], NOW);
   eq("asked about one mailbox, the goal is still split over all of them", one.map((d) => [d.mailbox, d.limit]), [["second@agency.com", 15]]);
   const wPin = world([], { prefs: { timezone: tz, daily_email_goal: 30, mailbox_pins: { "me@agency.com": 5 }, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
-  eq("a number you set stays; the other takes the rest (up to its ramp)", (await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), wPin, two, NOW)).map((d) => d.limit), [5, 20]);
-  const wNotCounted = world([], { prefs: { timezone: tz, daily_email_goal: 100, ramp_checked: { week: "2026-11-09", last: {} }, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
-  eq("a week the app hasn't counted keeps last week's ramp (10, not 20)", (await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), wNotCounted, two, NOW)).map((d) => d.limit), [10, 10]);
+  eq("a number you set stays; the other takes the rest of the goal", (await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), wPin, two, NOW)).map((d) => d.limit), [5, 25]);
+  // Owner, Dec 7 2026: "Granit is going for 100 — make sure both his mailboxes are 50. The auto depends on the goal."
+  const w100 = world([], { prefs: { timezone: tz, daily_email_goal: 100, ramp_checked: { week: "2026-11-09", last: {} }, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
+  eq("goal 100 on two mailboxes → 50 each, whatever week the ramp is in", (await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), w100, two, NOW)).map((d) => d.limit), [50, 50]);
+  const w500 = world([], { prefs: { timezone: tz, daily_email_goal: 500, mailbox_ramp: { "me@agency.com": "2026-11-09", "second@agency.com": "2026-11-09" } } as World["prefs"] });
+  eq("never past 50 a mailbox", (await mailboxDays(fakeDb({ email_events: events, autosend_queue: queue }), w500, two, NOW)).map((d) => d.limit), [50, 50]);
 }
 
 // 12. The fill never doubles anyone: only people with a real follow-up due and nothing waiting for them.
@@ -206,12 +209,12 @@ const firstAt = NOW - 7 * 86400_000;
   eq("…and nothing once the waiting ones reach the goal", fillNeed({ goal: 50, doneToday: 3, pendingToday: 47, autoToday: 47, cap: 50, available: 40 }).allowed, 0);
 }
 
-// 13. The mailbox reached its daily limit since this was planned (10 already today in week 1): it doesn't go.
+// 13. The mailbox reached its daily limit since this was planned (goal 10, 10 already today): it doesn't go.
 {
   const sent: string[] = [];
   const full = Array.from({ length: 10 }, (_, i) => ({ gmail_id: `d${i}`, mailbox: "me@agency.com" }));
   const dbFull = fakeDb({ autosend_queue: [{ status: "sending", gmail_id: "", mailbox: "me@agency.com" }], email_events: full, gmail_tokens: [] });
-  const res = await sendOne(dbFull, kitWith([mine("g1", firstAt)], sent), q, rows, world([out("g1", firstAt)]), NOW);
+  const res = await sendOne(dbFull, kitWith([mine("g1", firstAt)], sent), q, rows, world([out("g1", firstAt)], { prefs: { timezone: tz, daily_email_goal: 10 } as World["prefs"] }), NOW);
   eq("mailbox at its limit → not sent (mailbox_full)", [res.status, res.reason, sent.length], ["cancelled", "mailbox_full", 0]);
   const off = await sendOne(dbFull, kitWith([mine("g1", firstAt)], []), q, rows, world([out("g1", firstAt)], { prefs: { timezone: tz, mailbox_guard: { on: false } } as World["prefs"] }), NOW);
   eq("…unless the guard is switched off", off.status, "sent");
