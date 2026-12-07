@@ -842,7 +842,8 @@ var CREATOR_HEADERS = {
 	draft_subject: "Draft subject",
 	notes: "Notes",
 	added_on: "Added on",
-	archived: "Archived"
+	archived: "Archived",
+	benched: "On the Bench since"
 };
 var SOCIAL_COLUMN_KEYS = [
 	["instagram", "Instagram"],
@@ -892,7 +893,8 @@ var creatorRow = (item, weights) => ({
 	draft_subject: item.draft_subject || "",
 	notes: item.notes || "",
 	added_on: day(item.created_at),
-	archived: item.archived_at ? "yes" : ""
+	archived: item.archived_at ? "yes" : "",
+	benched: day(item.benched_at)
 });
 [...RATE_FIELDS.map((f) => `rate_${f.key}`)];
 var BRAND_HEADERS = {
