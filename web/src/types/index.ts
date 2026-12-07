@@ -402,6 +402,10 @@ export interface Creator {
   /** Business days before the "start a new thread" reminder (null = follow-up rules). */
   new_thread_gap?: number | null;
   archived_at: string | null;
+  /** On the Bench since (null = in your pipeline). Below your criteria for now: hidden, never chased — lib/bench.ts. */
+  benched_at?: string | null;
+  /** The Bench stay: status and criteria when benched, what you've seen since, earlier stays (lib/bench.ts readBench). */
+  bench?: import("../lib/bench").BenchInfo | null;
   created_at: string;
 }
 

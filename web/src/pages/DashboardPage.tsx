@@ -8,6 +8,8 @@ import { KeysStrip } from "../components/KeysStrip";
 import { Button, EmptyState, Metric, PageHeader } from "../components/ui";
 import { DuplicateAlert } from "../components/Duplicates";
 import { useAudienceAsks } from "../hooks/useAudienceAsks";
+import { useBench } from "../components/Bench";
+import { movedOnBench } from "../lib/bench";
 import { DayStrip } from "../components/DayBrief";
 import { useChase } from "../hooks/useChase";
 import { useGmail } from "../contexts/GmailContext";
@@ -16,7 +18,7 @@ import { OutreachBoard } from "../components/OutreachBoard";
 import { TeamBoard } from "../components/Team";
 import { computePayout, profitOf } from "../lib/deal";
 import { flagFor } from "../lib/followupEngine";
-import { currencySymbol, dateLabel, daysAgoLabel, daysSince, dueLabel, isOverdue, isPastDay, isTodayDay, money, relativeTime, timeLabel } from "../lib/utils";
+import { compact as compactViews, currencySymbol, dateLabel, daysAgoLabel, daysSince, dueLabel, isOverdue, isPastDay, isTodayDay, money, relativeTime, timeLabel } from "../lib/utils";
 import { ENTITY_STATUSES, STATUS_LABELS } from "../types";
 
 // One line a day, so the dashboard greets you with something to aim at.
@@ -130,6 +132,7 @@ export default function DashboardPage() {
   // One entry per record, most urgent reason first: overdue > due today >
   // stale lead (no movement in 7+ days with a next action set).
   const audienceAsks = useAudienceAsks();
+  const bench = useBench();
   const attention = (() => {
     const out: { id: string; type: string; title: string; detail: string; to: string; urgent: boolean; rank: number }[] = [];
     const seen = new Set<string>();
@@ -141,11 +144,14 @@ export default function DashboardPage() {
     owed.filter((item) => item.invoice_due && isPastDay(item.invoice_due)).forEach((item) => push({ id: `inv-${item.id}`, type: `Invoice · ${dueLabel(item.invoice_due)}`, title: item.name, detail: `${data.brands.find((b) => b.id === item.brand_id)?.name || "Brand"} owes ${money(item.agreed_payment)}`, to: `/app/campaigns?id=${item.id}&billing=1`, urgent: true, rank: 0 }));
     // Someone reached out to you: reply fast, the longest-waiting first.
     [...creators.map((c) => ({ ...c, kind: "Influencer", to: `/app/influencers/${c.id}` })), ...brands.map((b) => ({ ...b, kind: "Brand", to: `/app/brands/${b.id}` }))]
-      .filter((item) => item.pipeline_status === "inbound")
+      .filter((item) => item.pipeline_status === "inbound" && !("benched_at" in item && item.benched_at))
       .sort((a, b) => (a.date_contacted || a.status_updated_at || "").localeCompare(b.date_contacted || b.status_updated_at || ""))
       .forEach((item) => { const waited = daysSince(item.date_contacted || item.status_updated_at) || 0; push({ id: `in-${item.id}`, type: `Inbound ${item.kind.toLowerCase()} · ${waited ? `waiting ${daysAgoLabel(item.date_contacted || item.status_updated_at).replace(" ago", "")}` : "came in today"}`, title: item.name, detail: item.next_action || "Reached out to you — reply while they're warm", to: item.to, urgent: waited >= 1, rank: 0 }); });
     // A newer media kit while your own audience numbers are on file: yes or no, on their profile.
     audienceAsks.forEach(({ creator, review }) => push({ id: `aud-${creator.id}`, type: `Influencer · New ${review.snap.kind === "stats_screenshot" ? "stats screenshot" : "media kit"} to OK`, title: creator.name, detail: `Their numbers from ${dateLabel(review.snap.at)} differ from yours — use theirs or keep yours`, to: `/app/influencers/${creator.id}#audience`, urgent: false, rank: 1.5 }));
+    // The Bench: a status that moved while they sat there, and anyone who climbed back over your bar.
+    bench.moved.forEach((c) => { const m = movedOnBench(c); if (m) push({ id: `bm-${c.id}`, type: "Influencer · Moved while on the Bench", title: c.name, detail: `${STATUS_LABELS[m.from]} → ${STATUS_LABELS[m.to]} — bring them back or keep them benched`, to: `/app/influencers/${c.id}`, urgent: m.to === "roster" || m.to === "signed", rank: 1.3 }); });
+    bench.benched.filter((c) => bench.hits.has(c.id)).forEach((c) => { const h = bench.hits.get(c.id)!; push({ id: `bh-${c.id}`, type: `Influencer · ${h.level === "fits" ? "Hit your criteria" : "Hit your view floor"}`, title: c.name, detail: `${compactViews(h.views)} avg views now${h.was && h.was !== h.views ? ` (was ${compactViews(h.was)})` : ""} — bring them back from the Bench or keep them there`, to: `/app/influencers/${c.id}`, urgent: false, rank: 1.4 }); });
     campaigns.filter((item) => item.status === "active" && isOverdue(item.due_date)).forEach((item) => push({ id: item.id, type: "Campaign overdue", title: item.name, detail: `Was due ${dateLabel(item.due_date)}`, to: `/app/campaigns?id=${item.id}`, urgent: true, rank: 0 }));
     const actionables = [
       ...creators.map((c) => ({ ...c, kind: "Influencer", to: `/app/influencers/${c.id}` })),
@@ -163,7 +169,7 @@ export default function DashboardPage() {
     chase.reply.forEach((item) => push({ id: `re-${item.id}`, type: `${item.type === "creator" ? "Influencer" : "Brand"} · Reply needed`, title: item.name, detail: flagFor(item.state)?.long || "", to: item.type === "creator" ? `/app/influencers/${item.id}` : `/app/brands/${item.id}`, urgent: item.state.kind === "reply-needed" && item.state.days >= 1, rank: 0.6 }));
     chase.managed.forEach((item) => push({ id: `mg-${item.id}`, type: `${item.type === "creator" ? "Influencer" : "Brand"} · Managed — DM them`, title: item.name, detail: flagFor(item.state)?.long || "", to: item.type === "creator" ? `/app/influencers/${item.id}` : `/app/brands/${item.id}`, urgent: false, rank: 2.5 }));
     chase.reach.forEach((item) => push({ id: `rb-${item.id}`, type: `${item.type === "creator" ? "Influencer" : "Brand"} · Try again (said no)`, title: item.name, detail: flagFor(item.state)?.long || "", to: item.type === "creator" ? `/app/influencers/${item.id}` : `/app/brands/${item.id}`, urgent: false, rank: 2.6 }));
-    actionables.filter((item) => item.next_action && !item.next_action_date && !["signed", "denied"].includes(item.pipeline_status) && Date.now() - new Date(item.status_updated_at || item.created_at).getTime() > 7 * 86400000).forEach((item) => push({ id: item.id, type: `${item.kind} · No movement 7+ days`, title: item.name, detail: item.next_action!, to: item.to, urgent: false, rank: 3 }));
+    actionables.filter((item) => item.next_action && !item.next_action_date && !["signed", "denied"].includes(item.pipeline_status) && !("benched_at" in item && item.benched_at) && Date.now() - new Date(item.status_updated_at || item.created_at).getTime() > 7 * 86400000).forEach((item) => push({ id: item.id, type: `${item.kind} · No movement 7+ days`, title: item.name, detail: item.next_action!, to: item.to, urgent: false, rank: 3 }));
     return out.sort((a, b) => a.rank - b.rank);
   })();
 

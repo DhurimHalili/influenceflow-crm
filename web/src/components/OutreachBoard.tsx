@@ -12,6 +12,14 @@ import { sendsAt } from "../lib/followupEngine";
 import { dateLabel, relativeTime, stampLabel, timeLabel } from "../lib/utils";
 import { Tabs } from "./ui";
 import { useStatsData } from "../hooks/useStatsData";
+import { benchedWhen } from "../lib/bench";
+import { BenchGlyph } from "./Bench";
+import type { Creator } from "../types";
+
+/** Influencers who sit, or once sat, on the Bench — by id, for the "Bench email" tags. */
+const benchPeopleOf = (creators: Creator[]) => new Map(creators.filter((c) => c.benched_at || c.bench?.past?.length).map((c) => [c.id, c]));
+const PROFILE = "/app/influencers/";
+const benchRow = (people: Map<string, Creator>, r: Row) => { if (!people.size || !r.to.startsWith(PROFILE)) return false; const c = people.get(r.to.slice(PROFILE.length)); return !!c && benchedWhen(c, r.at); };
 
 // The outreach scoreboard: what you sent and what came back, for everyone or
 // for one side (influencers / brands), over a range you pick. Every number
@@ -139,6 +147,9 @@ export function OutreachBoard() {
 
   // "Emails sent" is the total; the mix shows what those emails were, and the parts add up to it.
   const mix = stats.emailMix(view, range.start, range.end, range.horizon);
+  // Emails to influencers on the Bench count like any other; this line just says how many there were.
+  const benchPeople = useMemo(() => benchPeopleOf(data.creators), [data.creators]);
+  const benchSent = useMemo(() => (benchPeople.size ? stats.rows("emails", view, range.start, range.end, range.horizon).filter((r) => benchRow(benchPeople, r)).length : 0), [benchPeople, stats, view, range.start, range.end, range.horizon]);
   const emailsDelta = range.compare ? mix.total - stats.emailMix(view, range.prevStart, range.prevEnd).total : null;
   const PARTS: { key: MetricKey; n: number; label: string; hint: string; tone: string }[] = [
     { key: "e_first", n: mix.first, label: "New conversations", hint: "First email to someone", tone: "first" },
@@ -206,7 +217,7 @@ export function OutreachBoard() {
       <div className={`ob-total${open?.metric === "emails" && open.view === view ? " on" : ""}`}>
         <button type="button" className="ob-total-main" onClick={() => setOpen((cur) => (cur && cur.metric === "emails" && cur.view === view && cur.start === range.start ? null : { metric: "emails", view, start: range.start, end: range.end, horizon: range.horizon, title: `Emails sent${view === "creator" ? " · influencers" : view === "brand" ? " · brands" : ""}` }))} aria-label={`Emails sent: ${mix.total}. Show every email`}>
           <span className="ob-total-label"><span className="ob-ico"><Mail size={15} /></span><span><small>Emails sent</small><em>Only emails that went out · {box ? box : mailboxes.length > 1 ? `${mailboxes.length} mailboxes` : "all mailboxes"}</em></span></span>
-          <span className="ob-total-row"><strong>{mix.total.toLocaleString("en-US")}</strong>{emailsDelta !== null && <em className={emailsDelta === 0 ? "delta-flat" : emailsDelta > 0 ? "delta-up" : "delta-down"}>{emailsDelta === 0 ? `— ${range.prevLabel}` : `${emailsDelta > 0 ? "+" : ""}${emailsDelta} ${range.prevLabel}`}</em>}</span>
+          <span className="ob-total-row"><strong>{mix.total.toLocaleString("en-US")}</strong>{emailsDelta !== null && <em className={emailsDelta === 0 ? "delta-flat" : emailsDelta > 0 ? "delta-up" : "delta-down"}>{emailsDelta === 0 ? `— ${range.prevLabel}` : `${emailsDelta > 0 ? "+" : ""}${emailsDelta} ${range.prevLabel}`}</em>}{benchSent > 0 && <em className="ob-bench-sent" title="Emails to influencers while they sat on the Bench — counted in the total like any other"><BenchGlyph size={11} /> {benchSent.toLocaleString("en-US")} to the Bench</em>}</span>
         </button>
         <div className="ob-mix-bar" role="img" aria-label={parts.map((p) => `${p.n} ${p.label.toLowerCase()}`).join(", ")}>{mix.total ? PARTS.filter((p) => p.n > 0).map((p) => <i key={p.key} className={`mix-${p.tone}`} style={{ flexGrow: p.n }} />) : <i className="mix-empty" />}</div>
         <div className="ob-mix">{parts.map((p) => {
@@ -328,12 +339,14 @@ function MailboxSplit({ rows, byHand, prevLabel, onPick }: { rows: SplitRow[]; b
 
 function Ledger({ open, rows, onClose }: { open: NonNullable<Open>; rows: Row[]; onClose: () => void }) {
   const [all, setAll] = useState(false);
+  const data = useData();
+  const benchPeople = useMemo(() => benchPeopleOf(data.creators), [data.creators]);
   const shown = all ? rows : rows.slice(0, 12);
   return <div className="ob-ledger" role="region" aria-label={open.title}>
     <div className="ob-ledger-head"><strong>{open.title}</strong><span>{rows.length} {rows.length === 1 ? "item" : "items"}</span><button type="button" onClick={onClose} aria-label="Close the list"><X size={14} /></button></div>
     {rows.length ? <ol>{shown.map((r) => <li key={r.key}>
       {r.to ? <Link to={r.to}><b>{r.name}</b></Link> : <b className="ob-gone-name" title="Deleted — still counted in your numbers">{r.name}</b>}
-      <span className={`ob-tag tag-${r.segment}`}>{r.tag}</span>
+      <span className={`ob-tag tag-${r.segment}`}>{r.tag}{benchRow(benchPeople, r) && <i className="ob-bench" title="While they sat on the Bench — still counted"><BenchGlyph size={10} /> Bench</i>}</span>
       <time dateTime={r.at} title={stampLabel(r.at)}>{sameDay(r.at) ? timeLabel(r.at) : stampLabel(r.at).split(" · ")[0]}</time>
       {r.sub && <small>{r.sub}</small>}
     </li>)}</ol> : <p className="ob-empty">Nothing here for this range.</p>}

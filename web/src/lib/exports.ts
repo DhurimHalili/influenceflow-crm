@@ -32,7 +32,7 @@ export const CREATOR_HEADERS: Record<string, string> = {
   ...RATE_HEADERS,
   priority: "Priority", pipeline_status: "Status", date_contacted: "Date contacted", followups: "Follow-ups", last_followup: "Last follow-up",
   next_action: "Next action", action_due: "Action due", lost_reason: "Lost reason", draft_subject: "Draft subject",
-  notes: "Notes", added_on: "Added on", archived: "Archived",
+  notes: "Notes", added_on: "Added on", archived: "Archived", benched: "On the Bench since",
 };
 
 // One column per big network (first profile on it), everything else in
@@ -59,7 +59,7 @@ export const creatorRow = (item: Creator, weights?: RatingWeights | null) => ({
   ...Object.fromEntries(RATE_FIELDS.map((f) => [`rate_${f.key}`, item.rates?.[f.key] || ""])),
   priority: priorityLabel(item.priority), pipeline_status: statusLabel(item.pipeline_status), date_contacted: day(item.date_contacted), followups: item.followup_count || 0, last_followup: day(item.last_followup_at),
   next_action: item.next_action || "", action_due: day(item.next_action_date), lost_reason: item.lost_reason || "", draft_subject: item.draft_subject || "",
-  notes: item.notes || "", added_on: day(item.created_at), archived: item.archived_at ? "yes" : "",
+  notes: item.notes || "", added_on: day(item.created_at), archived: item.archived_at ? "yes" : "", benched: day(item.benched_at),
 });
 
 // What you can hand a brand: audience, performance and prices — no emails,

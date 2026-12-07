@@ -67,7 +67,7 @@ export type World = {
   brandWorld?: BrandWorld;
 };
 
-const CREATOR_COLS = "id, name, country, youtube, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, primary_thread, primary_thread_at, new_thread_gap, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, contact_email, team";
+const CREATOR_COLS = "id, name, country, youtube, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, primary_thread, primary_thread_at, new_thread_gap, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, contact_email, team, benched_at";
 const EVENT_COLS = "gmail_id, thread_id, direction, entity_type, entity_id, at, mailbox, scheduled, reply_kind, message_key, in_reply_to, subject, counterpart, gone";
 
 /** The member's follow-up rules, read the same way as the app (`rulesFrom`). */
@@ -406,6 +406,8 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
   }
   const c = w.creators.find((x) => x.id === q.creator_id);
   if (!c) return "status";
+  // Moved to the Bench after it was queued: the Bench is never chased (web/src/lib/bench.ts).
+  if ((c as Creator & { benched_at?: string | null }).benched_at) return "bench";
   const mine = w.events.filter((e) => e.entity_id === q.creator_id);
   // They answered in this thread, or since it began (an older "no" belongs to the old conversation — a thread you
   // started after it is Autopilot's until they answer it).
@@ -511,7 +513,7 @@ const REASON_TEXT: Record<string, string> = {
   no_answer: "its words didn't answer the question in your last email (add an answer in Settings → Follow-up templates)",
   brands_off: "brand follow-ups were switched off in Autopilot",
   replied: "they replied", you_followed_up: "you followed up yourself", scheduled_in_gmail: "you scheduled one in Gmail", goal_met: "your goal was already met",
-  day_over: "the day ended before it could go", mailbox_full: "the mailbox reached its daily limit", their_night: "it was too late in their day", their_off_hours: "it was outside their working hours", status: "they're no longer Contacted / No reply", gone: "the conversation is gone from Gmail", fill_off: "the night fill was switched off",
+  day_over: "the day ended before it could go", mailbox_full: "the mailbox reached its daily limit", their_night: "it was too late in their day", their_off_hours: "it was outside their working hours", status: "they're no longer Contacted / No reply", bench: "you moved them to the Bench", gone: "the conversation is gone from Gmail", fill_off: "the night fill was switched off",
 };
 
 /** Apply what happened to a queued row (and log it on the influencer's timeline). */
@@ -688,7 +690,7 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
   const waiting = (data || []) as { id: string; creator_id: string; thread_id: string; created_at: string; round: number }[];
   if (!waiting.length) return brandsDone;
   const ids = Array.from(new Set(waiting.map((w) => w.creator_id)));
-  const notLive = new Set<string>(), manual = new Map<string, string>();
+  const notLive = new Set<string>(), benched = new Set<string>(), manual = new Map<string, string>();
   const answers = new Map<string, Answer[]>();
   const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
   type Out = { entity_id: string; gmail_id: string; scheduled: boolean; at: string; created_at: string };
@@ -698,8 +700,8 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
     for (const e of (ins || []) as { entity_id: string; reply_kind: string | null; thread_id: string | null; at: string }[]) if ((e.reply_kind || "") !== "auto") add(e.entity_id, { at: e.at, thread: e.thread_id || "" });
     const { data: fu } = await admin.from("followups").select("creator_id, kind, at").eq("user_id", userId).in("creator_id", part).limit(2000);
     for (const f of (fu || []) as { creator_id: string; kind: string; at: string }[]) if (f.kind === "reply") add(f.creator_id, { at: f.at, thread: "" }); else manual.set(f.creator_id, f.at > (manual.get(f.creator_id) || "") ? f.at : manual.get(f.creator_id) || "");
-    const { data: cs } = await admin.from("creators").select("id, pipeline_status, archived_at").eq("user_id", userId).in("id", part);
-    for (const c of (cs || []) as { id: string; pipeline_status: string; archived_at: string | null }[]) if (c.archived_at || !["contacted", "no_reply"].includes(c.pipeline_status)) notLive.add(c.id);
+    const { data: cs } = await admin.from("creators").select("id, pipeline_status, archived_at, benched_at").eq("user_id", userId).in("id", part);
+    for (const c of (cs || []) as { id: string; pipeline_status: string; archived_at: string | null; benched_at?: string | null }[]) { if (c.archived_at || (!c.benched_at && !["contacted", "no_reply"].includes(c.pipeline_status))) notLive.add(c.id); else if (c.benched_at) benched.add(c.id); }
     // Your own emails to them since the oldest waiting row was queued: ONE query per batch (it was one per row, every sync).
     const since = waiting.filter((w) => part.includes(w.creator_id)).map((w) => w.created_at).sort()[0];
     const { data: outs } = await admin.from("email_events").select("entity_id, gmail_id, scheduled, at, created_at").eq("user_id", userId).eq("direction", "out").in("entity_id", part).or(`at.gt."${since}",created_at.gt."${since}"`).limit(2000);
@@ -709,7 +711,7 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
   const starts = await threadStarts(admin, userId, waiting.filter((q) => (answers.get(q.creator_id) || []).some((a) => a.thread !== q.thread_id)).map((q) => q.thread_id));
   let n = 0;
   for (const q of waiting) {
-    let reason = notLive.has(q.creator_id) ? "status" : answeredInThread(answers.get(q.creator_id) || [], q.thread_id, starts.get(q.thread_id) || "") ? "replied" : "";
+    let reason = benched.has(q.creator_id) ? "bench" : notLive.has(q.creator_id) ? "status" : answeredInThread(answers.get(q.creator_id) || [], q.thread_id, starts.get(q.thread_id) || "") ? "replied" : "";
     if (!reason && (manual.get(q.creator_id) || "") > q.created_at) reason = "you_followed_up";
     if (!reason) {
       // An email you wrote them yourself — sent, or waiting in Gmail's Scheduled folder — since this was queued.
