@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite'
+import { LOGO } from './src/lib/logoArt.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -28,6 +29,19 @@ function versionFile(): Plugin {
         res.setHeader('Cache-Control', 'no-store')
         res.end(JSON.stringify({ version: BUILD_ID, builtAt: BUILT_AT }))
       })
+    },
+  }
+}
+
+// The boot screen in index.html paints before any script loads, so its mark is plain SVG — drawn here from the one
+// logo source (src/lib/logoArt.ts), never a hand copy that could drift.
+function bootLogo(): Plugin {
+  const mark = `<svg viewBox="0 0 ${LOGO.view} ${LOGO.view}" aria-hidden="true"><g transform="${LOGO.lean}"><path class="bm-line" stroke-width="${LOGO.stroke}" d="${LOGO.stem}" /><path class="bm-line bm-arm" stroke-width="${LOGO.stroke}" d="${LOGO.arm}" /></g><circle class="bm-dot" cx="${LOGO.spark.cx}" cy="${LOGO.spark.cy}" r="${LOGO.spark.r}" /></svg>`
+  return {
+    name: 'influenceflow-boot-logo',
+    transformIndexHtml(html) {
+      if (!html.includes('<!--boot-logo')) throw new Error('index.html lost the boot-logo marker')
+      return html.replace(/<!--boot-logo[^>]*-->/, mark)
     },
   }
 }
@@ -79,7 +93,7 @@ function contentSecurityPolicy(): Plugin {
 
 // GitHub Pages project site: https://dhurimhalili.github.io/influenceflow-crm/
 export default defineConfig({
-  plugins: [react(), versionFile(), contentSecurityPolicy()],
+  plugins: [react(), versionFile(), bootLogo(), contentSecurityPolicy()],
   base: '/influenceflow-crm/',
   // Pure modules shared with the edge functions (negotiation rules) live in supabase/functions/_shared.
   server: { fs: { allow: [searchForWorkspaceRoot(process.cwd()), path.resolve(__dirname, '../supabase/functions/_shared')] } },

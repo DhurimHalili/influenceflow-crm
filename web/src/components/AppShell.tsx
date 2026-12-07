@@ -29,6 +29,7 @@ import { KeysNoticeLayer } from "./KeysNotice";
 import { SauceDropLayer } from "./SauceDrop";
 import { FillWarnLayer } from "./FillWarn";
 import { GoalRampLayer } from "./GoalRamp";
+import { BootScreen } from "./BootScreen";
 import { BounceLayer } from "./Bounces";
 import { AudienceLayer } from "./AudienceAsk";
 import { SauceTicker } from "./SauceTicker";
@@ -91,7 +92,7 @@ function WorkspaceGate({ children }: { children: React.ReactNode }) {
     const t = window.setTimeout(() => setGaveUp(true), 12_000);
     return () => window.clearTimeout(t);
   }, [waiting]);
-  if (waiting && !gaveUp) return <div className="loading-screen" role="status"><LogoMark size={40} /><span>Opening your workspace</span></div>;
+  if (waiting && !gaveUp) return <BootScreen />;
   return <>{children}</>;
 }
 

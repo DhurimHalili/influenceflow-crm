@@ -251,7 +251,25 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
     // UA=ios / UA=android: a phone's browser (the mail-app chooser and phone-only paths); default = a computer.
     const UAS = { ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36' };
     const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1, ...(UAS[process.env.UA] ? { userAgent: UAS[process.env.UA] } : {}) });
-    await ctx.addInitScript(([tok, u]) => { localStorage.setItem('sb-fake-auth-token', JSON.stringify({ access_token: tok, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user: u })); }, [jwt, user]);
+    // SIGNEDOUT=1: nothing saved (the login page). EXPIRED=1: a saved sign-in whose access token ran out while the
+    // phone slept — the app must refresh it before opening (with LAG=ms, a phone network).
+    if (!process.env.SIGNEDOUT) await ctx.addInitScript(([tok, u, exp]) => { localStorage.setItem('sb-fake-auth-token', JSON.stringify({ access_token: tok, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: exp ? Math.floor(Date.now() / 1000) - 60 : Math.floor(Date.now() / 1000) + 86400, user: u })); }, [jwt, user, !!process.env.EXPIRED]);
+    // NEVER='sel,sel': a screen that must not appear even for a frame (Dec 7 2026: the login form flashed before the
+    // CRM on a phone). Watched from the first byte; printed as FLASH lines with when it showed. Also BOOT: when the
+    // boot screen left and the workspace was there.
+    if (process.env.NEVER) await ctx.addInitScript((sels) => {
+      const t0 = performance.now(); window.__flash = []; window.__boot = {};
+      const look = () => {
+        for (const sel of sels) if (!window.__flash.some((f) => f.sel === sel)) { const el = document.querySelector(sel); if (el && el.getClientRects().length) window.__flash.push({ sel, ms: Math.round(performance.now() - t0) }); }
+        if (!window.__boot.gone && document.readyState !== 'loading' && !document.getElementById('boot')) window.__boot.gone = Math.round(performance.now() - t0);
+        if (!window.__boot.shell && document.querySelector('.app-shell')) window.__boot.shell = Math.round(performance.now() - t0);
+        const r = document.getElementById('root'); const top = r && r.firstElementChild ? String(r.firstElementChild.className || r.firstElementChild.tagName).slice(0, 30) : '(empty)';
+        const on = (document.getElementById('boot') ? 'boot+' : '') + top + '@' + location.hash;
+        if (!window.__boot.steps) window.__boot.steps = [];
+        if (window.__boot.steps[window.__boot.steps.length - 1]?.[0] !== on) window.__boot.steps.push([on, Math.round(performance.now() - t0)]);
+      };
+      new MutationObserver(look).observe(document, { childList: true, subtree: true, attributes: true });
+    }, String(process.env.NEVER).split(','));
     // The night-fill warning depends on the time of day — it would cover every screenshot taken in the evening.
     await ctx.addInitScript(([u, day]) => { localStorage.setItem(`if.fillwarn.${u}.${day}`, 'off'); }, [U, new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Belgrade' }).format(new Date())]);
     // The AI prompt (Dec 3 2026): an answer pasted on Logitech; Onxmaps gets a cut-off answer for another brand with
@@ -266,6 +284,8 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       const p = url.pathname;
       const json = (body, status = 200, headers = {}) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'content-range': '0-0/0', ...headers }, body: JSON.stringify(body) });
       if (route.request().method() === 'OPTIONS') return json({});
+      if (process.env.LAG) await new Promise((r) => setTimeout(r, Number(process.env.LAG)));
+      if (p.startsWith('/auth/v1/token')) return json({ access_token: jwt, refresh_token: 'r2', token_type: 'bearer', expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user });
       if (p.startsWith('/auth/v1/user')) return json(user);
       if (p.startsWith('/auth/v1/')) return json({});
       if (p.endsWith('/rpc/outreach_scores') && process.env.SCORES) return json(scoresFixture());
@@ -309,6 +329,7 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       for (const k of [].concat(t.press || [])) { await page.keyboard.press(k); await page.waitForTimeout(200); }
       // probe: a JS expression read after the clicks (waitMs first) — proves behaviour, not just layout.
       if (t.waitMs) await page.waitForTimeout(t.waitMs);
+      if (process.env.NEVER) console.log('FLASH', w, t.name, JSON.stringify(await page.evaluate(() => ({ seen: window.__flash, boot: window.__boot })).catch(() => null)));
       // A target that isn't on screen is a failure, never 'clean' (Dec 2026: a settings check passed with nothing rendered).
       if (t.check) await page.waitForSelector(t.check, { state: 'attached', timeout: 5000 }).catch(() => {});
       if (t.probe) { console.log('PROBE', w, t.name, JSON.stringify(await page.evaluate(t.probe).catch((e) => 'probe error ' + e.message.slice(0, 80)))); }
@@ -332,6 +353,8 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
             { const ma = A.closest('[role="menu"]'), mb = B.closest('[role="menu"]'); if ((ma || mb) && ma !== mb) continue; }
             // A brand person's place in the email order sits on their avatar's corner on purpose (like the avatar badge).
             { const fa = A.closest('.bpl-face'); if (fa && fa === B.closest('.bpl-face') && (A.closest('.bpl-rank') || B.closest('.bpl-rank'))) continue; }
+            // A password box's show/hide eye sits inside the box on purpose (the input reserves room for it on the right).
+            { const pa = A.closest('.password-input'); if (pa && pa === B.closest('.password-input')) continue; }
             // A chart's own svg spans its legend on purpose (Recharts reserves the space); its labels are checked apart below.
             { const wa = A.closest('.recharts-wrapper'); if (wa && wa === B.closest('.recharts-wrapper')) continue; }
             // Each line box on its own: a phrase that wraps is two boxes, not one box spanning both lines.

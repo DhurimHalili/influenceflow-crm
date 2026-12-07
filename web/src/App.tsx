@@ -1,7 +1,8 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { HashRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { LogoMark } from "./components/ui";
-import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { BootScreen } from "./components/BootScreen";
+import { settle } from "./lib/boot";
+import { AuthProvider, hasStoredSession, useAuth } from "./contexts/AuthContext";
 import { DataProvider } from "./contexts/DataContext";
 import { ToastProvider } from "./contexts/ToastContext";
 import { UpdateWatcher } from "./components/UpdateWatcher";
@@ -38,14 +39,10 @@ const SettingsPage = lazy(() => import("./pages/WorkspacePages").then((module) =
 const ThemesPage = lazy(() => import("./pages/WorkspacePages").then((module) => ({ default: module.ThemesPage })));
 const DeletedPage = lazy(() => import("./pages/WorkspacePages").then((module) => ({ default: module.DeletedPage })));
 
-function LoadingScreen() {
-  return <div className="loading-screen"><LogoMark size={40} /><span>Opening your workspace</span></div>;
-}
-
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
-  if (loading) return <LoadingScreen />;
+  if (loading) return <BootScreen />;
   // Signed out on a protected page: redirect to /login, and render the login
   // form right here too — if the redirect ever races another navigation
   // (e.g. a URL opened the instant sign-out finishes) the page is never blank.
@@ -57,9 +54,22 @@ function RequireAuth({ children }: { children: ReactNode }) {
 /** Private circle: only approved members get past this point. */
 function AccessGate({ children }: { children: ReactNode }) {
   const { loaded, access } = useAccess();
-  if (!loaded) return <LoadingScreen />;
+  if (!loaded) return <BootScreen />;
   if (access !== "approved") return <AccessWaiting />;
   return children;
+}
+
+/** After React's first commit (not when render() is called — it commits later): if no wait holds the boot screen
+ *  (signed out → the login form), it steps aside. Every hold is counted by then (layout effects run first). */
+function BootSettle() {
+  useEffect(() => settle(), []);
+  return null;
+}
+
+/** The bare address: signed in on this device → straight into the CRM, the boot screen staying up while it goes. */
+function Home() {
+  if (!hasStoredSession()) return <Navigate to="/login" replace />;
+  return <><Navigate to="/app" replace /><BootScreen /></>;
 }
 
 function NotFound() {
@@ -69,6 +79,7 @@ function NotFound() {
 export default function App() {
   return (
     <HashRouter>
+      <BootSettle />
       <AuthProvider>
         <ToastProvider>
           <DataProvider>
@@ -78,10 +89,10 @@ export default function App() {
             <MatchProvider>
             <HelperProvider>
             <UpdateWatcher />
-            <Suspense fallback={<LoadingScreen />}>
+            <Suspense fallback={<BootScreen />}>
               <Routes>
                 {/* A private CRM has no public pages: anything outside the app goes to sign-in. */}
-                <Route path="/" element={<Navigate to="/login" replace />} />
+                <Route path="/" element={<Home />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/signup" element={<SignupPage />} />
                 <Route path="/forgot-password" element={<ForgotPasswordPage />} />
