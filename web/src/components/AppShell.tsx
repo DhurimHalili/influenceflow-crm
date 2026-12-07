@@ -32,6 +32,7 @@ import { GoalRampLayer } from "./GoalRamp";
 import { BootScreen } from "./BootScreen";
 import { BounceLayer } from "./Bounces";
 import { AudienceLayer } from "./AudienceAsk";
+import { BenchGlyph, BenchLayer, openBenchBulk, useBench } from "./Bench";
 import { SauceTicker } from "./SauceTicker";
 import { YouTubeProgress } from "./YouTubeStats";
 import { isPastDay, isTodayDay, LOSS_REASONS } from "../lib/utils";
@@ -127,6 +128,7 @@ function Shell() {
   const { user, signOut } = useAuth();
   const data = useData();
   const chase = useChase();
+  const bench = useBench();
   // The weekly report counts days in your time zone: remember it once the workspace is loaded.
   const zoneMissing = data.cloudLive && !data.profile.preferences.timezone;
   useEffect(() => { if (zoneMissing) data.updateProfile({ preferences: { ...data.profile.preferences, timezone: browserZone() } }); }, [zoneMissing]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -331,7 +333,7 @@ function Shell() {
       return others.some((v) => (v || "").toLowerCase().includes(term)) ? 3 : -1;
     };
     const scored: { r: number; item: SearchResult }[] = [];
-    data.creators.forEach((item) => { if (item.archived_at) return; const r = rank(item.name, [item.contact_email, item.niche, item.channel_link, ...(item.socials || []).map((social) => social.handle)]); if (r >= 0) scored.push({ r, item: { id: item.id, type: "Influencer", title: item.name, subtitle: `${item.platform} / ${item.contact_email || item.niche}`, to: `/app/influencers/${item.id}` } }); });
+    data.creators.forEach((item) => { if (item.archived_at) return; const r = rank(item.name, [item.contact_email, item.niche, item.channel_link, ...(item.socials || []).map((social) => social.handle)]); if (r >= 0) scored.push({ r, item: { id: item.id, type: "Influencer", title: item.name, subtitle: `${item.benched_at ? "On the Bench · " : ""}${item.platform} / ${item.contact_email || item.niche}`, to: `/app/influencers/${item.id}` } }); });
     // A brand is found by its people's addresses too (it has people, not one email).
     const mails = new Map<string, string[]>();
     for (const c of data.contacts) if (c.email) { const l = mails.get(c.brand_id); if (l) l.push(c.email); else mails.set(c.brand_id, [c.email]); }
@@ -415,7 +417,7 @@ function Shell() {
 
       <Modal open={commandOpen} onClose={() => setCommandOpen(false)} title="Command center" description="Jump anywhere or start a new workflow.">
         <div className="command-list">
-          {[{ label: "Add influencer", to: "/app/influencers?new=1", icon: Users }, { label: "Add brand", to: "/app/brands?new=1", icon: Building2 }, { label: "New inbound brand", to: "/app/brands?new=inbound", icon: Inbox }, { label: "New inbound influencer", to: "/app/influencers?new=inbound", icon: Inbox }, { label: "Create campaign", to: "/app/campaigns?new=1", icon: BarChart3 }, { label: "Schedule meeting", to: "/app/calendar?new=1", icon: CalendarDays }, { label: "Search workspace", action: () => setSearchOpen(true), icon: Search }, { label: excel.busy ? "Building the Excel file…" : "Download the CRM as Excel", action: () => void excel.run(), icon: Sheet }, { label: "Settings", to: "/app/settings", icon: Settings }, { label: "Keyboard shortcuts", action: () => setShortcutsOpen(true), icon: Keyboard }, { label: "Sign out", action: () => setSignOutOpen(true), icon: LogOut }].map((command) => <button key={command.label} onClick={() => { setCommandOpen(false); if (command.to) navigate(command.to); else command.action?.(); }}><command.icon size={17} /><span>{command.label}</span><ChevronRight size={15} /></button>)}
+          {[{ label: "Add influencer", to: "/app/influencers?new=1", icon: Users }, { label: "Add brand", to: "/app/brands?new=1", icon: Building2 }, { label: "New inbound brand", to: "/app/brands?new=inbound", icon: Inbox }, { label: "New inbound influencer", to: "/app/influencers?new=inbound", icon: Inbox }, { label: "Create campaign", to: "/app/campaigns?new=1", icon: BarChart3 }, { label: "Schedule meeting", to: "/app/calendar?new=1", icon: CalendarDays }, ...(bench.below.length ? [{ label: `Bench everyone below criteria (${bench.below.length})`, action: () => openBenchBulk("bench"), icon: BenchGlyph as unknown as typeof Search }] : []), ...(bench.benched.length ? [{ label: `Bring everyone back from the Bench (${bench.benched.length})`, action: () => openBenchBulk("back"), icon: BenchGlyph as unknown as typeof Search }, { label: `Open the Bench (${bench.benched.length})`, to: "/app/influencers?bench=1", icon: BenchGlyph as unknown as typeof Search }] : []), { label: "Search workspace", action: () => setSearchOpen(true), icon: Search }, { label: excel.busy ? "Building the Excel file…" : "Download the CRM as Excel", action: () => void excel.run(), icon: Sheet }, { label: "Settings", to: "/app/settings", icon: Settings }, { label: "Keyboard shortcuts", action: () => setShortcutsOpen(true), icon: Keyboard }, { label: "Sign out", action: () => setSignOutOpen(true), icon: LogOut }].map((command) => <button key={command.label} onClick={() => { setCommandOpen(false); if (command.to) navigate(command.to); else command.action?.(); }}><command.icon size={17} /><span>{command.label}</span><ChevronRight size={15} /></button>)}
         </div>
       </Modal>
 
@@ -465,6 +467,7 @@ function Shell() {
     <GoalRampLayer />
     <BounceLayer />
     <AudienceLayer />
+    <BenchLayer />
     <FillWarnLayer />
     <YouTubeProgress />
     </div>

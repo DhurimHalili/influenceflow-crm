@@ -2,13 +2,15 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { labelOf, type EntityStatus } from "../types";
 import { StatusBadge } from "./ui";
+import { BenchMark } from "./Bench";
 
 // The pipeline board, shared by Influencers and Brands. Every stage always has
 // a column (Denied and No reply included, even when empty), and a strip of
 // stage pills above the board jumps to any column — so a stage past the edge
 // of the screen is never hidden behind a scroll you didn't know was there.
 
-export type Stage = { status: EntityStatus; count: number };
+/** bench = more of this stage resting on the Bench (hidden from the board; the small mark beside the count). */
+export type Stage = { status: EntityStatus; count: number; bench?: number };
 
 export function KanbanBoard({ stages, renderColumn, kind = "creator" }: { stages: Stage[]; renderColumn: (status: EntityStatus) => ReactNode; kind?: "creator" | "brand" }) {
   const lab = (s: EntityStatus) => labelOf(s, kind);
@@ -54,16 +56,16 @@ export function KanbanBoard({ stages, renderColumn, kind = "creator" }: { stages
 
   return <div className="kanban-wrap">
     <nav className="kanban-nav" aria-label="Jump to a stage">
-      {stages.map((s) => <button type="button" key={s.status} className={`kanban-pill${inView.has(s.status) ? " in-view" : ""}${s.count ? "" : " empty"}`} onClick={() => jump(s.status)} aria-label={`${lab(s.status)}: ${s.count}`}>
-        <i className={`kp-dot status-${s.status}`} />{lab(s.status)}<b>{s.count}</b>
+      {stages.map((s) => <button type="button" key={s.status} className={`kanban-pill${inView.has(s.status) ? " in-view" : ""}${s.count ? "" : " empty"}`} onClick={() => jump(s.status)} aria-label={`${lab(s.status)}: ${s.count}${s.bench ? `, ${s.bench} more on the Bench` : ""}`}>
+        <i className={`kp-dot status-${s.status}`} />{lab(s.status)}<b>{s.count}</b><BenchMark count={s.bench || 0} />
       </button>)}
     </nav>
     <div className={`kanban-scroller${edges.left ? " more-left" : ""}${edges.right ? " more-right" : ""}`}>
       {edges.left && <button type="button" className="kanban-edge left" onClick={() => page(-1)} aria-label="Scroll to earlier stages"><ChevronLeft size={18} /></button>}
       <div className="kanban-board" ref={board} onScroll={measure}>
-        {stages.map((s) => <section key={s.status} className="kanban-column" data-status={s.status} tabIndex={-1} aria-label={`${lab(s.status)} (${s.count})`}>
-          <header><StatusBadge status={s.status} /><span>{s.count}</span></header>
-          <div>{s.count ? renderColumn(s.status) : <p className="kanban-empty">No one here</p>}</div>
+        {stages.map((s) => <section key={s.status} className="kanban-column" data-status={s.status} tabIndex={-1} aria-label={`${lab(s.status)} (${s.count}${s.bench ? `, ${s.bench} more on the Bench` : ""})`}>
+          <header><StatusBadge status={s.status} /><span className="kanban-count">{s.count}<BenchMark count={s.bench || 0} /></span></header>
+          <div>{s.count ? renderColumn(s.status) : <p className="kanban-empty">{s.bench ? `${s.bench === 1 ? "The one here is" : `All ${s.bench} here are`} on the Bench` : "No one here"}</p>}</div>
         </section>)}
       </div>
       {edges.right && <button type="button" className="kanban-edge right" onClick={() => page(1)} aria-label="Scroll to later stages"><ChevronRight size={18} /></button>}

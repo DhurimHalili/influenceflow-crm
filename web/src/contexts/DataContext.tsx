@@ -745,6 +745,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
               ...(stampContact ? { date_contacted: today() } : {}),
               ...(resetContact ? { date_contacted: null } : {}),
               ...(clearLoss ? { lost_reason: "", lost_at: null } : {}),
+              // On the Bench and you moved them yourself: you've seen this status (no "moved while on the Bench" popup).
+              ...(statusChanged && item.benched_at && value.bench === undefined ? { bench: { ...(item.bench || {}), seen: value.pipeline_status } } : {}),
             }
           : item,
       );

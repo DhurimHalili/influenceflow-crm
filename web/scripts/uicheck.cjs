@@ -185,6 +185,29 @@ if (process.env.FIX) {
   events.push({ ...ev('out', 3, 'c4', 'c4@mail.com', 'th-c4'), entity_type: 'creator', subject: 'You are on our roster' }, { ...ev('in', 2.9, 'c4', 'c4@mail.com', 'th-c4'), entity_type: 'creator', subject: 'Re: You are on our roster', snippet: 'Sounds good, look forward to working with you. Speak soon, Joel Sent from Outlook for iOS' });
   // Mid-deal, the same kind of sign-off: React or reply + Mark answered.
   events.push({ ...ev('in', 2, 'c2', 'c2@mail.com', 'th-c2'), entity_type: 'creator', subject: 'Re: Brand deals for you?', snippet: 'Amazing, looking forward to the collab! Sam' });
+  // BENCH=1 (Dec 7 2026): the Bench — benched today / 3 days / 5 weeks, one on the Roster (the stage-count mark), one
+  // who hit your criteria (long name), one Gmail moved to Roster while benched (the popup), one who wrote back (Reply
+  // needed shows in the pipeline), and an email sent to the Bench. BENCH=quiet: the same, minus the popup.
+  // BENCH=empty: only someone below criteria, nobody benched (the empty Bench).
+  if (process.env.BENCH) {
+    const bench = (daysAgo, status, level, views, extra = {}) => ({ benched_at: iso(now - daysAgo * day), bench: { at: iso(now - daysAgo * day), status, seen: status, level, views, how: 'hand', ...extra } });
+    // Own channel links (yt() numbers its links like the c1–c6 profiles' own, which would read as duplicates).
+    const low = (views, er = 3.1) => { const y = yt('Tech', 'PC hardware', []); const h = 'bench' + y.youtube.channel_id.slice(-6) + views; return { ...y, socials: [{ ...y.socials[0], url: 'https://youtube.com/@' + h, handle: h }], channel_link: 'https://youtube.com/@' + h, avg_views: views, engagement_rate: er }; };
+    profile.preferences.daily_email_goal = 20; // the week's goal already matches the ramp: no goal popup over the screens
+    creators.push(cr('c13', 'Low Views Larry', 'contacted', low(12400)));
+    if (process.env.BENCH !== 'empty') {
+      creators.push(
+        cr('c7', 'Mash IT', 'replied', { ...low(37255), ...bench(0.2, 'replied', 'hard', 37255, { how: 'restored' }) }),
+        cr('c8', 'Tech Fowler', 'new', { ...low(32718), date_contacted: null, ...bench(3, 'new', 'hard', 32718) }),
+        cr('c9', '128KB', 'roster', { ...low(40585), ...bench(10, 'roster', 'hard', 40585) }),
+        cr('c10', 'Hardware Haven Weekly — Deep Dives, Teardowns and Long-Form Repair Marathons', 'negotiating', { ...low(61200, 2.4), ...bench(36, 'negotiating', 'hard', 38900) }),
+        cr('c12', 'Quiet Bits', 'contacted', { ...low(21000), ...bench(8, 'contacted', 'hard', 21000) }),
+      );
+      if (process.env.BENCH !== 'quiet') creators.push(cr('c11', 'Gadget Grove', 'roster', { ...low(28000), status_source: 'gmail', status_updated_at: iso(now - 0.3 * day), ...bench(5, 'negotiating', 'hard', 28000) }));
+      events.push({ ...ev('out', 6, 'c12', 'c12@mail.com', 'th-c12'), entity_type: 'creator', subject: 'Brand deals for you?' }, { ...ev('in', 1, 'c12', 'c12@mail.com', 'th-c12'), entity_type: 'creator', subject: 'Re: Brand deals for you?', snippet: 'What would the rate be?' });
+      events.push({ ...ev('out', 1, 'c8', 'c8@mail.com', 'th-c8'), entity_type: 'creator', subject: 'Quick idea for your channel' });
+    }
+  }
 }
 // The AI prompt's answer (Dec 3 2026), as copied from Gemini — edge data: someone already saved (fills a LinkedIn),
 // a 200-character title, a long reason, a masked LinkedIn name, both kinds of Undecided, an email from the company's
@@ -353,6 +376,8 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
             { const ma = A.closest('[role="menu"]'), mb = B.closest('[role="menu"]'); if ((ma || mb) && ma !== mb) continue; }
             // A brand person's place in the email order sits on their avatar's corner on purpose (like the avatar badge).
             { const fa = A.closest('.bpl-face'); if (fa && fa === B.closest('.bpl-face') && (A.closest('.bpl-rank') || B.closest('.bpl-rank'))) continue; }
+            // The board's scroll arrows float over the column the scroller cuts off at its edge, on purpose (a scroll hint, like a menu).
+            if (A.closest('.kanban-edge') || B.closest('.kanban-edge')) continue;
             // A password box's show/hide eye sits inside the box on purpose (the input reserves room for it on the right).
             { const pa = A.closest('.password-input'); if (pa && pa === B.closest('.password-input')) continue; }
             // A chart's own svg spans its legend on purpose (Recharts reserves the space); its labels are checked apart below.

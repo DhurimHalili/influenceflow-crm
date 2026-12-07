@@ -1,0 +1,161 @@
+/* The Bench (components/Bench.tsx): influencers under your criteria, parked off the pipeline.
+   One identity in every theme — a dusk indigo that is quieter than each theme's accent — and one
+   "comeback" look (green into indigo) for anyone who hits your criteria while benched. */
+
+:root, [data-theme="agency"] { --bench-ink: #3f4a7a; --bench-wash: #edeff8; --bench-line: #c5cae6; --bench-glow: #6f7dff; --bench-deep: #262b4d; --bench-go: #1f7560; --bench-go-ink: #fff; }
+[data-theme="light"] { --bench-ink: #3b4672; --bench-wash: #eef0f7; --bench-line: #cbd0e6; --bench-glow: #6b7bff; --bench-deep: #252c4c; --bench-go: #137157; --bench-go-ink: #fff; }
+[data-theme="dark"] { --bench-ink: #bcc3f5; --bench-wash: #1f2236; --bench-line: #3c4168; --bench-glow: #8c99ff; --bench-deep: #2b3160; --bench-go: #5fc4a7; --bench-go-ink: #08201a; }
+[data-theme="honey"] { --bench-ink: #414a7a; --bench-wash: #eeeef4; --bench-line: #cdcfe2; --bench-glow: #6d79f0; --bench-deep: #2a2f52; --bench-go: #3d6f43; --bench-go-ink: #fff; }
+[data-theme="ocean"] { --bench-ink: #384576; --bench-wash: #e9edf7; --bench-line: #c4cbe5; --bench-glow: #6878f5; --bench-deep: #23305a; --bench-go: #12705e; --bench-go-ink: #fff; }
+[data-theme="sauce"] { --bench-ink: #42447a; --bench-wash: #f0eef6; --bench-line: #d2cee5; --bench-glow: #7270f0; --bench-deep: #2c2a52; --bench-go: #2f7a2b; --bench-go-ink: #fff; }
+
+/* ——— Small pieces: the tag, the stage-count mark, the one-tap button ——— */
+.bench-tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; background: var(--bench-wash); box-shadow: inset 0 0 0 1px var(--bench-line); color: var(--bench-ink); font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap; flex: none; }
+.cc-id > .bench-tag, .kanban-item > .bench-tag { display: inline-flex; justify-self: start; align-self: start; width: max-content; max-width: 100%; }
+.cc-id > .bench-tag { margin-top: 5px; color: var(--bench-ink); }
+.bench-tag em { font-style: normal; font-weight: 600; opacity: .8; }
+
+.bench-mark { display: inline-flex; align-items: center; gap: 2px; height: 16px; margin-left: 4px; padding: 0 5px 0 4px; border-radius: 999px; background: var(--bench-wash); color: var(--bench-ink); font: 800 10px/1 "Manrope", sans-serif; font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; flex: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bench-glow) 60%, transparent), 0 0 9px color-mix(in srgb, var(--bench-glow) 50%, transparent); }
+.kanban-count { display: inline-flex; align-items: center; }
+.kanban-pill .bench-mark { margin-left: -3px; }
+
+.bench-btn { display: inline-grid; place-items: center; flex: none; width: 28px; height: 26px; padding: 0; border: 1px dashed var(--bench-line); border-radius: 8px; background: transparent; color: var(--bench-ink); font: inherit; cursor: pointer; transition: background-color .15s ease-out, border-color .15s ease-out; }
+.bench-btn.with-label { display: inline-flex; align-items: center; gap: 5px; width: auto; padding: 0 9px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.bench-btn:hover { border-style: solid; border-color: var(--bench-ink); background: var(--bench-wash); }
+.bench-btn:focus-visible, .bench-hit-go:focus-visible, .bench-hit-keep:focus-visible, .qchip-bench:focus-visible { outline: 2px solid var(--bench-glow); outline-offset: 2px; }
+.crit-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.kanban-item .kb-foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.kanban-item .kb-foot select { flex: 1 1 auto; width: auto; min-width: 0; margin-top: 0; }
+.kanban-item .kb-foot .bench-btn { height: 28px; }
+.icon-btn.bench-icon-btn { color: var(--bench-ink); }
+.icon-btn.bench-icon-btn:hover { border-color: var(--bench-line); background: var(--bench-wash); }
+
+/* ——— The quick chip: quiet until you're on the Bench ——— */
+.qchip.qchip-bench { border-style: dashed; border-color: var(--bench-line); color: var(--bench-ink); }
+.qchip.qchip-bench svg { color: var(--bench-ink); }
+.qchip.qchip-bench b { background: var(--bench-wash); color: var(--bench-ink); }
+.quick-chips .qchip.qchip-bench.on { border-style: solid; border-color: var(--bench-ink); background: var(--bench-wash); color: var(--bench-ink); }
+.quick-chips .qchip.qchip-bench.on b { background: var(--bench-ink); color: var(--surface-solid); }
+.qchip-hit { padding: 1px 6px; border-radius: 999px; background: var(--bench-go); color: var(--bench-go-ink); font-size: 10.5px; font-style: normal; font-weight: 750; }
+
+/* ——— Benched cards and rows: washed and dashed, so they never pass for your pipeline ——— */
+.creator-card.is-benched, .kanban-item.is-benched { border-style: dashed; border-color: var(--bench-line); background: var(--bench-wash); box-shadow: none; }
+.data-table tbody tr.is-benched > td { background: color-mix(in srgb, var(--bench-wash) 75%, transparent); }
+.data-table tbody tr.is-benched > td:first-child { box-shadow: inset 3px 0 0 var(--bench-line); }
+.entity-page.is-bench .data-table-wrap { border-color: var(--bench-line); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bench-glow) 10%, transparent); }
+.entity-page.is-bench .data-table thead th { background: var(--bench-wash); color: var(--bench-ink); }
+.entity-page.is-bench .page-header h1 { color: var(--bench-ink); }
+.entity-page.is-bench .kanban-column > div { border-color: var(--bench-line); background: color-mix(in srgb, var(--bench-wash) 60%, transparent); }
+
+/* A divider with nothing before it (only the Bench chip showing) is noise. */
+.quick-chips > .qchip-sep:first-child, .quick-chips > .qchip-sep + .qchip-sep { display: none; }
+
+/* ——— Bench mode bar: the dusk band that says where you are ——— */
+.bench-bar, .bench-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; }
+.bench-bar { margin: -8px 0 18px; padding: 14px 16px; border-radius: 16px; color: #fff;
+  background: radial-gradient(120% 170% at 0% 0%, color-mix(in srgb, var(--bench-glow) 42%, transparent), transparent 58%), linear-gradient(120deg, var(--bench-deep), color-mix(in srgb, var(--bench-deep) 72%, var(--bench-glow)));
+  box-shadow: 0 14px 34px color-mix(in srgb, var(--bench-deep) 30%, transparent); animation: bench-in .18s ease-out both; }
+.bench-bar-ico { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: rgba(255, 255, 255, .13); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
+.bench-bar-text { display: grid; gap: 3px; flex: 1 1 260px; min-width: 0; }
+.bench-bar-text b { font: 800 14.5px/1.3 "Manrope", sans-serif; }
+.bench-bar-text span { font-size: 12.5px; line-height: 1.45; }
+.bench-bar .bench-bar-text span { color: rgba(255, 255, 255, .84); }
+.bench-bar .btn { flex: none; border-color: rgba(255, 255, 255, .34); background: rgba(255, 255, 255, .14); color: #fff; }
+.bench-bar .btn:hover { background: rgba(255, 255, 255, .22); }
+.bench-bar .btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.bench-bar-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 14px; flex: none; max-width: 100%; margin-left: auto; }
+.bench-bar-link { height: 32px; padding: 0 2px; border: 0; background: none; color: rgba(255, 255, 255, .9); font-family: inherit; font-size: 12.5px; font-weight: 700; white-space: nowrap; cursor: pointer;
+  text-decoration: underline; text-decoration-color: rgba(255, 255, 255, .4); text-underline-offset: 3px; transition: color .15s ease-out, text-decoration-color .15s ease-out; }
+.bench-bar-link:hover { color: #fff; text-decoration-color: #fff; }
+.bench-bar-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
+
+/* Profile strip: the same message, light. */
+.bench-profile { margin: 0 0 16px; padding: 12px 14px; border: 1px dashed var(--bench-line); border-radius: 14px; background: var(--bench-wash); color: var(--bench-ink); container-type: inline-size; }
+.bench-profile .bench-bar-ico { background: var(--surface-solid); box-shadow: inset 0 0 0 1px var(--bench-line); }
+.bench-profile .bench-bar-text span { color: var(--text-soft); }
+.bench-profile .btn { flex: none; }
+.bench-profile.hit { display: block; padding: 0; border: 0; background: none; }
+
+/* ——— Hit your criteria: the card that stands out ——— */
+@property --bench-spin { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.creator-card.is-hit, .kanban-item.is-hit { border: 2px solid transparent; border-style: solid;
+  background: linear-gradient(var(--surface-solid), var(--surface-solid)) padding-box, conic-gradient(from var(--bench-spin), var(--bench-go), var(--bench-glow), #f2b84b, var(--bench-go)) border-box;
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--bench-go) 18%, transparent); animation: bench-spin 5s linear infinite; }
+.data-table tbody tr.is-hit > td { background: color-mix(in srgb, var(--bench-go) 7%, var(--surface-solid)); border-bottom: 0; }
+.data-table tbody tr.is-hit > td:first-child { box-shadow: inset 3px 0 0 var(--bench-go); }
+.data-table tbody tr.bench-hit-tr > td { height: auto; padding: 0 12px 12px; background: color-mix(in srgb, var(--bench-go) 7%, var(--surface-solid)); }
+.bench-hit-cq { container-type: inline-size; min-width: 0; }
+.data-table tbody tr.bench-hit-tr:hover { background: none; }
+
+.bench-hit { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "ico text" "acts acts"; align-items: center; gap: 9px 10px; padding: 10px 11px; border-radius: 12px; margin: 8px 0 0;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--bench-go) 13%, var(--surface-solid)), color-mix(in srgb, var(--bench-glow) 11%, var(--surface-solid)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bench-go) 32%, transparent); text-align: left; }
+.creator-card .bench-hit { margin: 0; }
+.bench-hit-ico { grid-area: ico; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: var(--bench-go); color: var(--bench-go-ink); box-shadow: 0 6px 14px color-mix(in srgb, var(--bench-go) 32%, transparent); }
+.bench-hit-text { grid-area: text; display: grid; gap: 2px; min-width: 0; }
+.bench-hit-text b { color: color-mix(in srgb, var(--bench-go) 72%, var(--text)); font: 800 13px/1.25 "Manrope", sans-serif; }
+.bench-hit-text span { color: var(--text-soft); font-size: 12px; line-height: 1.35; }
+.bench-hit-acts { grid-area: acts; display: flex; flex-wrap: wrap; gap: 6px; }
+.bench-hit-go, .bench-hit-keep { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; padding: 0 12px; border-radius: 9px; font-family: inherit; font-size: 12.5px; font-weight: 750; line-height: 1; white-space: nowrap; cursor: pointer; transition: filter .15s ease-out, background-color .15s ease-out; }
+.bench-hit-go { flex: 1 1 auto; border: 0; background: var(--bench-go); color: var(--bench-go-ink); }
+.bench-hit-go:hover { filter: brightness(1.08); }
+.bench-hit-keep { flex: 0 1 auto; border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--text-soft); font-weight: 650; }
+.bench-hit-keep:hover { color: var(--text); border-color: var(--bench-line); }
+@container (min-width: 520px) {
+  .bench-hit.wide { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ico text acts"; margin: 0; }
+  .bench-hit.wide .bench-hit-go { flex: none; }
+}
+
+/* ——— Popups: a status moved, or an email bounced, while they sat on the Bench ——— */
+.bp.bench-pop { box-shadow: 0 40px 110px color-mix(in srgb, var(--bench-deep) 55%, transparent), 0 0 0 1px color-mix(in srgb, var(--bench-glow) 40%, transparent); }
+.bench-pop-stage { position: relative; display: grid; place-items: center; height: 150px; overflow: hidden; color: #fff;
+  background: radial-gradient(90% 120% at 80% 0%, color-mix(in srgb, var(--bench-glow) 50%, transparent), transparent 60%), linear-gradient(160deg, var(--bench-deep), #12142a); }
+.bench-pop-seat { position: absolute; left: 50%; bottom: 14px; translate: -50% 0; opacity: .3; }
+.bench-pop-move { display: inline-flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px; background: rgba(255, 255, 255, .94); color: #1b1d2c; box-shadow: 0 14px 30px rgba(0, 0, 0, .35); animation: bench-rise .35s cubic-bezier(.2, .8, .2, 1) .1s both; }
+.bench-pop-move > i { display: grid; place-items: center; color: #4a5180; }
+.bench-pop-move.bounce { color: #a4243c; font: 800 14px/1 "Manrope", sans-serif; }
+.bench-pop .bp-x { left: auto; right: 12px; }
+.bench-eyebrow { background: var(--bench-wash); color: var(--bench-ink); }
+.bp-go.bench-go { background: var(--bench-deep); box-shadow: 0 12px 26px color-mix(in srgb, var(--bench-deep) 35%, transparent); }
+[data-theme="dark"] .bp-go.bench-go { background: var(--bench-glow); color: #0f1120; }
+.bench-pop .bp-go:focus-visible, .bench-pop .bp-later:focus-visible, .bench-pop .bp-x:focus-visible { outline-color: var(--bench-glow); }
+
+/* ——— Quick actions: everyone below criteria, or everyone back ——— */
+.bench-bulk { display: grid; gap: 10px; margin-bottom: 4px; }
+.bench-bulk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12.5px; }
+.bench-bulk-note { margin: 0; padding: 9px 11px; border-radius: 10px; background: var(--bench-wash); color: var(--bench-ink); font-size: 12.5px; line-height: 1.45; }
+.bench-bulk-list { max-height: min(46vh, 420px); margin: 0; padding: 0; overflow: auto; list-style: none; border: 1px solid var(--line); border-radius: 12px; overscroll-behavior: contain; }
+.bench-bulk-list li + li { border-top: 1px solid var(--line); }
+.bench-bulk-list label { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; }
+.bench-bulk-list label.on { background: color-mix(in srgb, var(--bench-wash) 65%, transparent); }
+.bench-bulk-list input { width: 16px; height: 16px; accent-color: var(--bench-ink); }
+.bench-bulk-name { display: grid; gap: 1px; min-width: 0; }
+.bench-bulk-name strong { overflow: hidden; color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.bench-bulk-name small { color: var(--muted); font-size: 11.5px; }
+@media (max-width: 520px) {
+  .bench-bulk-list label { grid-template-columns: auto auto minmax(0, 1fr); }
+  .bench-bulk-list label .status-badge { grid-column: 3; justify-self: start; }
+}
+
+/* ——— Outreach: emails to the Bench still count; they just say so ——— */
+.ob-tag .ob-bench { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, currentColor 30%, transparent); color: var(--bench-ink); font-style: normal; }
+.ob-bench-sent { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--bench-wash); color: var(--bench-ink); font-size: 11.5px; font-style: normal; font-weight: 700; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .bench-btn { width: 34px; height: 32px; }
+  .bench-btn.with-label { height: 32px; }
+  .bench-hit-go, .bench-hit-keep { height: 36px; }
+  .bench-bar { margin-top: -4px; }
+  .bench-bar .btn, .bench-profile .btn { flex: 1 1 100%; justify-content: center; }
+  .bench-bar-acts { flex: 1 1 100%; justify-content: space-between; }
+  .bench-bar-link { height: 36px; }
+}
+
+@keyframes bench-spin { to { --bench-spin: 360deg; } }
+@keyframes bench-in { from { opacity: 0; translate: 0 -4px; } }
+@keyframes bench-rise { from { opacity: 0; translate: 0 8px; } }
+@media (prefers-reduced-motion: reduce) {
+  .creator-card.is-hit, .kanban-item.is-hit, .bench-bar, .bench-pop-move { animation: none; }
+  .bench-btn, .bench-hit-go, .bench-hit-keep, .bench-bar-link { transition: none; }
+}

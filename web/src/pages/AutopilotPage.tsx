@@ -37,7 +37,7 @@ const ORIGIN: Record<QueueItem["origin"], string> = { batch: "You started it", f
 const REASON: Record<string, string> = {
   no_answer: "Its words didn't answer your last email's question — not sent",
   replied: "They replied — cancelled", you_followed_up: "You followed up yourself", scheduled_in_gmail: "You scheduled one in Gmail", goal_met: "Goal already met",
-  day_over: "The day ended first", mailbox_full: "Mailbox reached its daily limit — taken back", their_night: "Too late in their day", status: "No longer Contacted / No reply", gone: "Conversation gone from Gmail", fill_off: "Night fill switched off",
+  day_over: "The day ended first", mailbox_full: "Mailbox reached its daily limit — taken back", their_night: "Too late in their day", status: "No longer Contacted / No reply", bench: "Moved to the Bench", gone: "Conversation gone from Gmail", fill_off: "Night fill switched off",
   by_you: "Cancelled by you", mailbox: "Mailbox can't send — reconnect it", mailbox_limit: "Mailbox hit its daily limit", no_recipient: "Couldn't tell who to send to", interrupted: "Interrupted — not sent", gmail_busy: "Gmail was busy", access: "Account not approved",
 };
 const HELD: Record<HoldWhy, { title: string; fix?: { to: string; label: string } }> = {

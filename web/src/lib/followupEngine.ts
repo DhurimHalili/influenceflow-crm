@@ -81,7 +81,8 @@ export type FollowupState = ({ thread?: ThreadInfo; who?: string; others?: Owed[
   /** covered = someone else at the same brand answered: no need to chase this person (by = who, at = when). */
   /** away = their out-of-office says when they're back (until), and maybe who to write meanwhile (by = that address). */
   /** nice = signed / roster and their last word was a warm sign-off ("Sounds good, look forward to it"): nothing owed, a 👍 or a line is a nice touch. */
-  | { kind: "idle"; reason: "no-contact" | "paused" | "closed" | "snoozed" | "covered" | "away"; touches: Touch[]; until?: string; cancel?: Touch; by?: string; at?: string; nice?: Touch }
+  /** bench = on the Bench (lib/bench.ts): never chased, only a message of theirs you owe an answer to still shows. */
+  | { kind: "idle"; reason: "no-contact" | "paused" | "closed" | "snoozed" | "covered" | "away" | "bench"; touches: Touch[]; until?: string; cancel?: Touch; by?: string; at?: string; nice?: Touch }
   /** won = they are Signed / on your roster; agreed = that message is the one that closed the price (confirm it). */
   /** ack = their message only acknowledges ("Sounds good, looking forward") — a short line or a 👍 reaction is enough. */
   | { kind: "reply-needed"; since: string; days: number; touches: Touch[]; last: Touch; cancel?: Touch; won?: boolean; agreed?: boolean; ack?: boolean }
@@ -241,7 +242,7 @@ export function rulesFrom(value: unknown): FollowupRules {
 
 // ----- timeline ------------------------------------------------------------------
 
-type Target = { type: "creator" | "brand"; lane?: boolean; record: Pick<Creator, "id" | "pipeline_status" | "date_contacted" | "archived_at"> & { status_source?: string; followup_snooze_until?: string | null; contact_channel?: string; email_followups?: boolean; lost_at?: string | null; lost_reason?: string; status_updated_at?: string; primary_thread?: string; primary_thread_at?: string | null; new_thread_gap?: number | null } };
+type Target = { type: "creator" | "brand"; lane?: boolean; record: Pick<Creator, "id" | "pipeline_status" | "date_contacted" | "archived_at"> & { status_source?: string; followup_snooze_until?: string | null; contact_channel?: string; email_followups?: boolean; lost_at?: string | null; lost_reason?: string; status_updated_at?: string; primary_thread?: string; primary_thread_at?: string | null; new_thread_gap?: number | null; benched_at?: string | null } };
 
 /** Which thread reminders follow (an influencer, or one person at a brand — each person has their own threads). Marks the others quiet. */
 function threadView(target: Target, touches: Touch[]): ThreadInfo | undefined {
@@ -379,6 +380,14 @@ function owedReply(touches: Touch[], now: Date): { owed: Touch | null; nice: Tou
 }
 
 export function followupState(target: Target, followups: Followup[], events: EmailEvent[], rules: FollowupRules, now = new Date()): FollowupState {
+  const state = chaseState(target, followups, events, rules, now);
+  // On the Bench: nothing is chased (no follow-up, new thread, try-again, Autopilot) — but their message still waits
+  // for your answer, and a scheduled email that crossed their reply is still worth cancelling.
+  if (target.type !== "creator" || !target.record.benched_at || target.record.archived_at || state.kind === "reply-needed") return state;
+  return { kind: "idle", reason: "bench", touches: state.touches, ...(state.cancel ? { cancel: state.cancel } : {}), ...(state.thread ? { thread: state.thread } : {}) };
+}
+
+function chaseState(target: Target, followups: Followup[], events: EmailEvent[], rules: FollowupRules, now: Date): FollowupState {
   const touches = timeline(target, followups, events);
   const status = target.record.pipeline_status;
   // A crossed follow-up still waiting in Gmail: the one thing worth doing right away.
