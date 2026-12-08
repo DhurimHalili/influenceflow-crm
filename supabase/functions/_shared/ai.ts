@@ -2,6 +2,8 @@ import Anthropic from "npm:@anthropic-ai/sdk";
 import { RATE_KEYS, type RateKey } from "./negotiation.ts";
 import { decide } from "./clef.ts";
 import { cred } from "./keyring.ts";
+import { ageOf } from "../../../web/src/lib/audience.ts";
+import { findCountry } from "../../../web/src/lib/countries.ts";
 import { geminiFreeKeys, geminiPaidKey, geminiTries, noteSpend, SPEND_TASKS, type SpendTask } from "./aiSpend.ts";
 
 // AI reads what rules can't: what a media kit, rate card or stats screenshot
@@ -655,8 +657,9 @@ const audienceFrom = (v: unknown): AudienceFacts => {
   if (!female && male) female = Math.round((100 - male) * 100) / 100;
   if (female && !male) male = Math.round((100 - female) * 100) / 100;
   return {
-    topCountries: shares(list(a.top_countries, (i) => (str(i.country, 60) && num(i.pct, 100) ? { country: str(i.country, 60), pct: num(i.pct, 100) } : null))).slice(0, 8),
-    ageRanges: shares(list(a.age_ranges, (i) => (/^\d{2}\s*[-–+]\s*\d{0,2}\+?$/.test(str(i.range, 12)) && num(i.pct, 100) ? { range: str(i.range, 12), pct: num(i.pct, 100) } : null))).slice(0, 8),
+    // Kits come in the creator's language: "Estados Unidos" is saved as "United States", "65 anos ou mais" as "65+".
+    topCountries: shares(list(a.top_countries, (i) => (str(i.country, 60) && num(i.pct, 100) ? { country: findCountry(str(i.country, 60))?.name || str(i.country, 60), pct: num(i.pct, 100) } : null))).slice(0, 8),
+    ageRanges: shares(list(a.age_ranges, (i) => { const range = ageOf(str(i.range, 40)); return range && num(i.pct, 100) ? { range, pct: num(i.pct, 100) } : null; })).slice(0, 8),
     genderFemalePct: female,
     genderMalePct: male,
     avgViews: num(a.avg_views, 2_000_000_000),
@@ -682,7 +685,7 @@ Rate keys: video = integrated sponsor segment inside a video (up to ~90 s); exte
 - stated_rates: prices the creator puts forward as THEIR price in THEIR OWN WORDS in this message — their rate, or a lower price they now propose after the agency's offer (a counter-offer). Never the agency's offer repeated back, never a deposit, a product's value, a past deal with someone else, or a number not written in this message. When they name no format and the agency's offer was for one format, use that format.
 - stated_quote: the exact sentence from the message that states the price (copied word for word, empty when stated_rates is empty).
 - final_agreement: agreed=true ONLY if the creator clearly accepts a specific price in this message (e.g. "ok, 2,500 for the integration works", or a clear yes to the exact amount the agency offered — then use the offer's format). Counter-offers, conditions ("yes, if…"), questions and "let me think" are not agreements. quote = the exact accepting sentence.
-- audience_claims: audience numbers the creator states in this message (countries %, ages %, female %, average views, followers per platform, engagement %). Leave empty when not stated.
+- audience_claims: audience numbers the creator states in this message (countries %, ages %, female %, average views, followers per platform, engagement %), in English whatever the email's language (country names in English, ages as "18-24" / "65+", a decimal comma is a decimal). Leave empty when not stated.
 Use 0 / empty arrays when something is not stated. confidence is 0..1.` },
     untrusted("email", `Subject: ${input.subject}\n\n${input.body}`),
   ], schema, 1500, "low", undefined, "prices");
@@ -729,7 +732,9 @@ export async function readAttachment(input: { creator: string; handles: string[]
 - kind: media_kit (a creator's own kit with audience/stats), rate_card (their price list), stats_screenshot (an analytics screenshot from YouTube Studio, TikTok, Instagram insights…), or other (anything else: contracts, invoices, random images, memes, product photos).
 - belongs_to_creator: yes only if the name/handle shown matches this creator.
 - rates: prices shown in the file (video = integration up to ~90 s, extended = integration of 2+ minutes, bundle = several formats for one price, a "dedicated short" is short).
-- audience: audience stats shown in the file (countries %, age ranges %, female %, male %, average views, followers per platform, engagement %). Copy every number EXACTLY as printed, keeping its decimals (58.6 stays 58.6, never 59 or 60). Country and age shares must be the share of the audience, not ranks, views or other columns. Read each value from its own row — never shift a number to the neighbouring label. Use 0 / empty when not shown or not legible.
+- audience: audience stats shown in the file (countries %, age ranges %, female %, male %, average views, followers per platform, engagement %). Copy every number EXACTLY as printed, keeping its decimals (58.6 stays 58.6, never 59 or 60; a decimal comma is a decimal: 40,1 = 40.1 and "322 116" = 322116).
+  The file may be in any language (Portuguese, Spanish, German, French…): answer in English. Country names as their English name (Estados Unidos → United States, Alemanha → Germany, Reino Unido → United Kingdom, Polónia → Poland). Age ranges as "18-24" or "65+" (13–17 anos → 13-17, 65 anos ou mais → 65+). Feminino / Femenino / Weiblich / Féminin = female; Masculino / Männlich / Masculin = male; "user-specified" / "Especificado pelo utilizador" is neither.
+  YouTube Studio tables: country, age and gender shares are the "Views" / "Visualizações" percentage of each row (not watch time, not average view duration, not average percentage viewed). Country and age shares must be the share of the audience, not ranks, views or other columns. Read each value from its own row — never shift a number to the neighbouring label. Use 0 / empty when not shown or not legible.
 - summary: one short sentence describing what the file is.` },
     media,
   ], schema, 1500, "high", undefined, "kits");

@@ -7,7 +7,7 @@ export type Country = { code: string; name: string; aliases: string[] };
 
 // Names people commonly type instead of the listed one.
 const ALIASES: Record<string, string[]> = {
-  US: ["usa", "america", "united states of america"],
+  US: ["usa", "us", "america", "united states of america", "eua", "e.u.a.", "ee.uu.", "ee. uu.", "eeuu", "etats-unis"],
   GB: ["uk", "england", "great britain", "britain", "scotland", "wales"],
   AE: ["uae", "dubai", "emirates"],
   CZ: ["czech republic"],
@@ -50,14 +50,39 @@ const rank = (country: Country, q: string): number | null => {
 export function searchCountries(query: string): Country[] {
   const q = fold(query);
   if (!q) return COUNTRIES;
-  return COUNTRIES.map((country) => ({ country, score: rank(country, q) }))
+  // Typed in another language ("Alemanha", "Allemagne"): that country first.
+  const found = COUNTRIES.map((country) => ({ country, score: rank(country, q) }))
     .filter((item): item is { country: Country; score: number } => item.score !== null)
     .sort((a, b) => a.score - b.score || a.country.name.localeCompare(b.country.name))
     .map((item) => item.country);
+  const other = q.length > 2 ? localNames().get(q) : undefined;
+  return other ? [other, ...found.filter((c) => c !== other)] : found;
 }
 
-/** The listed country for a stored value, matched case- and accent-insensitively. */
+// Country names in other languages, from the browser's / server's own list (Intl.DisplayNames — nothing shipped
+// in the bundle). Media kits and YouTube Studio screenshots arrive in the creator's language: "Estados Unidos",
+// "Alemanha", "Polónia", "Vereinigtes Königreich", "Royaume-Uni", "Соединенные Штаты" all mean one country.
+const LOCALES = ["pt", "pt-PT", "es", "fr", "de", "it", "nl", "pl", "tr", "ru", "uk", "sv", "da", "nb", "fi", "cs", "sk", "hu", "ro", "el", "id", "ms", "vi", "th", "ja", "ko", "zh", "zh-Hant", "ar", "he", "hi", "hr", "sr", "sl", "bg", "lt", "lv", "et", "fil", "ca"];
+let local: Map<string, Country> | null = null;
+const localNames = () => {
+  if (local) return local;
+  local = new Map();
+  for (const lang of LOCALES) {
+    let names: Intl.DisplayNames;
+    try { names = new Intl.DisplayNames([lang], { type: "region", fallback: "none" }); } catch { continue; }
+    for (const country of COUNTRIES) {
+      let name: string | undefined;
+      try { name = names.of(country.code); } catch { name = undefined; }
+      const key = name ? fold(name) : "";
+      if (key && !local.has(key)) local.set(key, country);
+    }
+  }
+  return local;
+};
+
+/** The listed country for a stored value, matched case- and accent-insensitively — in English or the creator's language. */
 export const findCountry = (value: string | undefined) => {
   const q = fold(value || "");
-  return q ? COUNTRIES.find((country) => fold(country.name) === q || country.aliases.some((alias) => fold(alias) === q)) : undefined;
+  if (!q) return undefined;
+  return COUNTRIES.find((country) => fold(country.name) === q || country.aliases.some((alias) => fold(alias) === q)) || localNames().get(q);
 };

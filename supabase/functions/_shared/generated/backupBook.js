@@ -399,8 +399,15 @@ var RAW = "AF:Afghanistan|AL:Albania|DZ:Algeria|AD:Andorra|AO:Angola|AG:Antigua 
 var ALIASES = {
 	US: [
 		"usa",
+		"us",
 		"america",
-		"united states of america"
+		"united states of america",
+		"eua",
+		"e.u.a.",
+		"ee.uu.",
+		"ee. uu.",
+		"eeuu",
+		"etats-unis"
 	],
 	GB: [
 		"uk",

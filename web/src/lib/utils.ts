@@ -33,6 +33,8 @@ export const dateLabel = (value?: string | null) => {
   if (!d) return "Not set";
   return dateFmt({ month: "short", day: "numeric", year: "numeric" }).format(d);
 };
+/** dateLabel that never breaks over two lines ("Dec" / "7, 2026") — for dates inside running text. */
+export const dateKeep = (value?: string | null) => dateLabel(value).replace(/ /g, "\u00a0");
 
 export const shortDate = (value?: string | null) => {
   const d = parseDay(value);

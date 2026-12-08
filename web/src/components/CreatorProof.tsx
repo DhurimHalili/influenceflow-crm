@@ -7,7 +7,7 @@ import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
 import { applyNextLive, approveKit, compareAudience, declineKit, hasNumbers, removeMine, restoreMine, reviewOf, saveManual, wantTheirs, type AudienceDraft } from "../lib/audience";
 import { hasSupabase, supabase } from "../lib/supabase";
-import { dateLabel, relativeTime } from "../lib/utils";
+import { dateKeep, relativeTime } from "../lib/utils";
 import type { Creator, CreatorAudience, CreatorFile, ManualAudience } from "../types";
 import { AudienceCard } from "./AudienceCard";
 import { AudienceEditor, type StartFrom } from "./AudienceEditor";
@@ -208,7 +208,7 @@ export function AudienceProof({ creator }: { creator: Creator }) {
     {review && !review.declined && !waitingForKit && mine && <div className="aud-review" role="region" aria-label="New audience to review">
       <div className="aud-review-head">
         <span className="aud-review-icon" aria-hidden="true"><Sparkles size={17} /></span>
-        <div><b>{creator.name} sent a new {kitWord(review.snap.kind)}</b><small>{kitName} · {dateLabel(review.snap.at)} · your numbers stay until you choose</small></div>
+        <div><b>{creator.name} sent a new {kitWord(review.snap.kind)}</b><small>{kitName} · {dateKeep(review.snap.at)} · your numbers stay until you choose</small></div>
       </div>
       {diff.length > 0 && <div className="aud-diff" role="table" aria-label="Your numbers next to theirs">
         <div role="row" className="aud-diff-head"><span role="columnheader">What changes</span><span role="columnheader">Yours</span><span role="columnheader">Their kit</span></div>
@@ -217,15 +217,15 @@ export function AudienceProof({ creator }: { creator: Creator }) {
       {peek && <AudienceCard snap={review.snap} variant="verified" />}
       <div className="aud-review-actions"><Button size="sm" onClick={useTheirs}><Check size={14} /> Use theirs</Button><Button size="sm" variant="secondary" onClick={keepMine}>Keep mine</Button><button type="button" className="aed-link" aria-expanded={peek} onClick={() => setPeek((v) => !v)}>{peek ? "Hide their kit" : "See their whole kit"}</button></div>
     </div>}
-    {review?.declined && !waitingForKit && <p className="aud-line"><Undo2 size={13} aria-hidden="true" /><span>You kept your numbers over their {kitWord(review.snap.kind)} of {dateLabel(review.snap.at)}.</span><button type="button" className="aed-link" onClick={useTheirs}>Use theirs instead</button></p>}
+    {review?.declined && !waitingForKit && <p className="aud-line"><Undo2 size={13} aria-hidden="true" /><span>You kept your numbers over their {kitWord(review.snap.kind)} of {dateKeep(review.snap.at)}.</span><button type="button" className="aed-link" onClick={useTheirs}>Use theirs instead</button></p>}
     {waitingForKit && <p className="aud-line is-wait"><Hourglass size={13} aria-hidden="true" /><span>You asked for their numbers — the next kit found replaces yours.</span><button type="button" className="aed-link" onClick={cancelWait}>Keep mine instead</button></p>}
-    {!mine && a.replaced && <p className="aud-line"><RotateCcw size={13} aria-hidden="true" /><span>{verified ? `Their ${kitWord(verified.kind)} replaced your numbers` : "Your numbers are put away"} on {dateLabel(a.replaced.replaced_at)}.</span><button type="button" className="aed-link" onClick={bringBack}>Bring mine back</button></p>}
+    {!mine && a.replaced && <p className="aud-line"><RotateCcw size={13} aria-hidden="true" /><span>{verified ? `Their ${kitWord(verified.kind)} replaced your numbers` : "Your numbers are put away"} on {dateKeep(a.replaced.replaced_at)}.</span><button type="button" className="aed-link" onClick={bringBack}>Bring mine back</button></p>}
 
     {mine ? <div className="aud-stack">
       <AudienceCard snap={mine} variant="mine" actions={<><Button size="sm" variant="secondary" onClick={() => setEditing("mine")}><PenLine size={13} /> Edit</Button><button type="button" className="icon-btn" title={verified ? `Stop using yours — show their ${kitWord(verified.kind)}` : "Put your numbers away"} aria-label="Stop using your numbers" onClick={stopMine}><Undo2 size={14} /></button></>} />
       {(verified || claimed) && <div className="aud-theirs">
-        <button type="button" className="aud-theirs-toggle" aria-expanded={showTheirs} onClick={() => setShowTheirs((v) => !v)}><span>{[verified && `Their ${kitWord(verified.kind)} · ${dateLabel(verified.at)}`, claimed && `their email · ${dateLabel(claimed.at)}`].filter(Boolean).join(" · ")}</span><em>{showTheirs ? "Hide" : "Compare"}</em></button>
-        {showTheirs && <div className="aud-grid">{verified && <AudienceCard snap={verified} variant="verified" sub={`Not in use — your numbers win · ${dateLabel(verified.at)}`} />}{claimed && <AudienceCard snap={claimed} variant="claimed" />}</div>}
+        <button type="button" className="aud-theirs-toggle" aria-expanded={showTheirs} onClick={() => setShowTheirs((v) => !v)}><span>{[verified && `Their ${kitWord(verified.kind)} · ${dateKeep(verified.at)}`, claimed && `their email · ${dateKeep(claimed.at)}`].filter(Boolean).join(" · ")}</span><em>{showTheirs ? "Hide" : "Compare"}</em></button>
+        {showTheirs && <div className="aud-grid">{verified && <AudienceCard snap={verified} variant="verified" sub={`Not in use — your numbers win · ${dateKeep(verified.at)}`} />}{claimed && <AudienceCard snap={claimed} variant="claimed" />}</div>}
       </div>}
     </div>
       : verified || claimed ? <div className="aud-grid">{verified && <AudienceCard snap={verified} variant="verified" actions={<Button size="sm" variant="ghost" onClick={() => setEditing("verified")}><PenLine size={13} /> Edit</Button>} />}{claimed && <AudienceCard snap={claimed} variant="claimed" actions={<Button size="sm" variant="ghost" onClick={() => setEditing("claimed")}><PenLine size={13} /> Make mine</Button>} />}</div>

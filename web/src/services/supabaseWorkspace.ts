@@ -4,6 +4,8 @@ import { supabase } from "../lib/supabase";
 import { blankWorkspace } from "../lib/seed";
 import { normalizePreferences, normalizeRates } from "../lib/prefs";
 import { readPlan } from "../lib/reachPlan";
+import { ageLabel } from "../lib/audience";
+import { findCountry } from "../lib/countries";
 import { threadPicksFrom } from "../lib/followupEngine";
 import { PLATFORMS, type Activity, type AudienceSnapshot, type CreatorAudience, type EmailEvent, type Brand, type BrandContact, type Campaign, type Creator, type Followup, type Meeting, type Platform, type Profile, type RecordGhost, type TeamMember, type WorkspaceData } from "../types";
 import { asPlatform, detectPlatform, normalizeSocials, socialsWithChannel } from "../lib/socials";
@@ -78,8 +80,9 @@ const snapshot = (v: unknown): AudienceSnapshot | undefined => {
   const a = v as Record<string, unknown>;
   const list = <T,>(x: unknown, map: (i: Record<string, unknown>) => T | null) => (Array.isArray(x) ? x : []).map((i) => map((i || {}) as Record<string, unknown>)).filter((i): i is T => !!i);
   return {
-    top_countries: list(a.top_countries, (i) => (text(i.country) ? { country: text(i.country).slice(0, 60), pct: num(i.pct) } : null)).slice(0, 8),
-    age_ranges: list(a.age_ranges, (i) => (text(i.range) ? { range: text(i.range).slice(0, 12), pct: num(i.pct) } : null)).slice(0, 8),
+    // A kit read before Dec 8 2026 may hold its own language ("Estados Unidos", "65 anos ou mais"): shown in English.
+    top_countries: list(a.top_countries, (i) => (text(i.country) ? { country: (findCountry(text(i.country))?.name || text(i.country)).slice(0, 60), pct: num(i.pct) } : null)).slice(0, 8),
+    age_ranges: list(a.age_ranges, (i) => (text(i.range) ? { range: ageLabel(text(i.range).slice(0, 40)), pct: num(i.pct) } : null)).slice(0, 8),
     gender_female_pct: num(a.gender_female_pct),
     gender_male_pct: num(a.gender_male_pct),
     avg_views: num(a.avg_views),
@@ -88,6 +91,7 @@ const snapshot = (v: unknown): AudienceSnapshot | undefined => {
     at: text(a.at),
     file_id: text(a.file_id) || undefined,
     filename: text(a.filename) || undefined,
+    ...(Array.isArray(a.files) && a.files.length ? { files: a.files.filter((f): f is string => typeof f === "string").map((f) => f.slice(0, 120)).slice(-8) } : {}),
     kind: text(a.kind) || undefined,
     subject: text(a.subject) || undefined,
   };
