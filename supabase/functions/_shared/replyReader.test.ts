@@ -13,6 +13,16 @@ check("management auto-decline (real toptechtubers mail)", classifyIncoming({ fr
 check("same text from the creator's own address = auto no", classifyIncoming({ subject: "Re: On fire?", text: "Hi there, We're not interested in this opportunity at present. Please note we do not follow up on rejection emails." }), "managed_no");
 check("out of office header", classifyIncoming({ headers: { "Auto-Submitted": "auto-replied" }, subject: "Re: collab", text: "I'm away until Monday." }), "auto");
 check("out of office subject", classifyIncoming({ subject: "Automatic reply: A real clash?", text: "Thanks for your email. I am currently on vacation." }), "auto");
+// Out-of-office by its words when no header says so (owner, Dec 8 2026).
+check("OOO subject: Out of Office", classifyIncoming({ subject: "Out of Office: Collab", text: "Thanks for your note." }), "auto");
+check("OOO subject: OOO for Holiday (real)", classifyIncoming({ subject: "OOO for Holiday Re: got busted?", text: "Hi there, Our team is honoring a holiday break and will be away from the office. We will be checking email sporadically during this time." }), "auto");
+check("OOO body: I am currently OOO (real)", classifyIncoming({ subject: "Re: that restoration?", text: "Hi, Thank you for your email. I am currently OOO and will return Monday Thank you for your patience, and I will respond as soon as possible upon my return." }), "auto");
+check("OOO body: parental leave", classifyIncoming({ subject: "Re: x", text: "I'm on parental leave and will be back January 2027." }), "auto");
+check("OOO body: limited access", classifyIncoming({ subject: "Re: x", text: "I'm travelling with limited access to email." }), "auto");
+check("OOO subjects in other languages", ["Automatische Antwort: x", "Respuesta automática: x", "Risposta automatica: x", "Automaattinen vastaus: x", "Autosvar: x", "Automatyczna odpowiedź: x", "Automatická odpověď: x", "Otomatik yanıt: x", "Автоматический ответ: x", "自动回复: x", "자동 회신: x", "Abwesenheitsnotiz: x"].map((subject) => classifyIncoming({ subject, text: "Danke." })), Array(12).fill("auto"));
+check("a subject that only mentions an office is not auto", classifyIncoming({ subject: "Re: Office chair review", text: "Sounds good, send details." }), "");
+check("a real yes that mentions travelling is a reply", classifyIncoming({ subject: "Re: x", text: "I'm traveling until Monday but yes, I'm interested — send details." }), "");
+check("an OOO that declines stays managed_no", classifyIncoming({ subject: "Automatic reply: x", text: "I'm away. We're not interested in this opportunity at present." }), "managed_no");
 check("manager says yes", classifyIncoming({ fromOther: true, text: "Hi, I manage Weenie's partnerships — happy to chat, here is the media kit." }), "team");
 check("creator yes", classifyIncoming({ text: "Yes, I would be interested. On Thu, Oct 29, 2026 at 4:28 PM Dhurim Halili <dhurimi@mimibridge.com> wrote: Hey Weenie, not interested? no worries" }), "");
 check("creator personal no", classifyIncoming({ text: "Thanks for reaching out but I'm not interested right now." }), "no");

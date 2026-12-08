@@ -42,7 +42,7 @@ export type BenchView = {
   moved: Creator[];
   /** Benched ids your pipeline shows anyway: they hit your criteria, or you owe them a reply, or a scheduled email needs cancelling. */
   surfaces: Set<string>;
-  /** Per status, the benched ones your pipeline hides (the small mark beside each stage count). */
+  /** Per status, everyone of that status on the Bench — shown or not (the small mark beside a stage count, never inside it). */
   hidden: Map<EntityStatus, number>;
   /** In your pipeline and under your view floor: what "Bench everyone below criteria" moves. */
   below: Creator[];
@@ -67,7 +67,7 @@ const computeBench = shared((creators: Creator[], criteria: YouTubeCriteria, cha
     if (movedOnBench(c)) moved.push(c);
     const state = chase.get(c.id)?.state;
     if (hits.has(c.id) || state?.kind === "reply-needed" || !!state?.cancel) surfaces.add(c.id);
-    else hidden.set(c.pipeline_status, (hidden.get(c.pipeline_status) || 0) + 1);
+    hidden.set(c.pipeline_status, (hidden.get(c.pipeline_status) || 0) + 1);
   }
   return { benched, hits, moved, surfaces, hidden, below };
 });
@@ -147,10 +147,10 @@ export function BenchTag({ creator }: { creator: Creator }) {
   return <span className="bench-tag" title={`On the Bench since ${dateLabel(creator.benched_at || "")} — no follow-ups, new threads or Autopilot. Replies still reach you.`}><BenchGlyph size={11} /> Bench<em> · {age}</em></span>;
 }
 
-/** The small mark beside a stage count: how many more of that stage sit on the Bench. */
+/** The small mark beside a stage count: how many of that stage sit on the Bench (never inside the count). */
 export function BenchMark({ count }: { count: number }) {
   if (!count) return null;
-  return <i className="bench-mark" aria-hidden="true" title={`${count} more on the Bench`}><BenchGlyph size={9} strokeWidth={2.6} />{count}</i>;
+  return <i className="bench-mark" aria-hidden="true" title={`Plus ${count} on the Bench`}><BenchGlyph size={9} strokeWidth={2.6} />{count}</i>;
 }
 
 const hitWords = (hit: BenchHit) => (hit.level === "fits" ? "Hit your criteria" : "Hit your view floor");

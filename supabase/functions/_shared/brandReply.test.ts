@@ -1,4 +1,5 @@
 import { backOn, brandClosedBy, noReason, readBrandReply } from "./brandReply.ts";
+import { classifyIncoming } from "./replyReader.ts";
 
 let fail = 0;
 const check = (name: string, got: unknown, want: unknown) => { const g = JSON.stringify(got), w = JSON.stringify(want); if (g !== w) { fail++; console.error(`✗ ${name}\n  got  ${g}\n  want ${w}`); } else console.log(`✓ ${name}`); };
@@ -9,6 +10,21 @@ const intent = (text: string, extra: Record<string, unknown> = {}) => r(text, ex
 const polestar = r("I'm on parental leave and will be back January 2027. In the mean time, please contact Riikka Lindström (riikka.lindstrom@polestar.com). Regards, Mette Pasanen", { kind: "auto", from: "mette.pasanen@polestar.com" });
 check("Polestar: away until Jan 2027, write Riikka", [polestar.intent, polestar.until, polestar.to], ["away", "2027-01-01", "riikka.lindstrom@polestar.com"]);
 check("Rivian: automatic acknowledgement is nothing yet", intent("Thank you for reaching out to Rivian Partnerships! We've received your information and will review your request. If an opportunity arises for us to partner together, we'll reach out.", { kind: "auto", from: "partnerships@rivian.com" }), "");
+
+// Out-of-office with no auto header (owner, Dec 8 2026): never a redirect or any other reply — "away", not counted.
+const noHeader = (subject: string, text: string) => { const kind = classifyIncoming({ subject, text, brand: true }); const read = readBrandReply({ text, subject, kind, from: "mette.pasanen@polestar.com", sentAt: "2026-11-24T07:47:17Z" }); return [kind, read.intent]; };
+check("Polestar without its header: auto + away, never a redirect", noHeader("Automaattinen vastaus: EV Polestar Efficiency", "I'm on parental leave and will be back January 2027. In the mean time, please contact Riikka Lindström (riikka.lindstrom@polestar.com). Regards, Mette Pasanen"), ["auto", "away"]);
+check("plain Re: subject, OOO words + stand-in", noHeader("Re: Partnership", "Thank you for your email. I am currently out of the office until 5 January with limited access to email. For urgent matters please contact jane@acme.com."), ["auto", "away"]);
+check("German", noHeader("Automatische Antwort: Partnership", "Vielen Dank für Ihre Nachricht. Ich bin bis zum 7. Januar nicht im Büro."), ["auto", "away"]);
+check("Swedish subject", noHeader("Autosvar: Partnership", "Hej! Jag är på semester till och med 4 januari."), ["auto", "away"]);
+check("Dutch", noHeader("Automatisch antwoord: Partnership", "Ik ben tot en met 3 januari afwezig."), ["auto", "away"]);
+check("French", noHeader("Réponse automatique : Partnership", "Je suis absente jusqu'au 6 janvier."), ["auto", "away"]);
+check("Spanish", noHeader("Respuesta automática: Partnership", "Estoy fuera de la oficina hasta el 8 de enero."), ["auto", "away"]);
+check("Japanese subject", noHeader("自動返信: Partnership", "Thank you for your message."), ["auto", ""]);
+check("a ticket acknowledgement is auto, not away", noHeader("Re: Partnership", "We've received your request and will get back to you within 5 business days."), ["auto", ""]);
+check("real answer that mentions travelling stays a reply (interest)", noHeader("Re: Partnership", "I'm travelling until Monday, but this sounds interesting — send over some options."), ["", "interested"]);
+check("real answer: back from holiday, yes", noHeader("Re: Partnership", "Sorry for the slow reply, I was out of office last week. Yes, let's set up a call."), ["", "interested"]);
+check("a no written while away is still a no", noHeader("Re: Partnership", "Thanks, but we don't work with influencers."), ["", "no_brand"]);
 
 // Interest
 check("asks for options", intent("Hi! This sounds interesting. Could you send over some options for creators in gaming?"), "interested");

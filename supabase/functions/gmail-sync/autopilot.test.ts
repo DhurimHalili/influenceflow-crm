@@ -95,6 +95,22 @@ const firstAt = NOW - 7 * 86400_000;
   const res = await sendOne(db(), kitWith([mine("g1", firstAt), theirs("o1", firstAt + 60_000, [H("Auto-Submitted", "auto-replied")])], sent), q, rows, world([out("g1", firstAt)]), NOW);
   eq("out-of-office only → still sent", [res.status, sent.length], ["sent", 1]);
 }
+// 3b. An out-of-office with no auto header (owner, Dec 8 2026): read by its words like the sync does — still goes.
+// A real answer that mentions being away is still an answer: nothing is sent.
+{
+  const words = (id: string, subject: string, snippet: string): Msg => ({ ...theirs(id, firstAt + 60_000), snippet, payload: { headers: [H("From", "Sam <sam@creator.com>"), H("To", "me@agency.com"), H("Subject", subject), H("Message-ID", `<${id}@creator.com>`)] } });
+  for (const [label, subject, snippet] of [
+    ["Finnish subject", "Automaattinen vastaus: Collab", "I&#39;m on parental leave and will be back January 2027. In the mean time, please contact Riikka."],
+    ["English words only", "Re: Collab", "Thank you for your email. I am currently out of the office with limited access to email and will respond upon my return."],
+  ]) {
+    const sent: string[] = [];
+    const res = await sendOne(db(), kitWith([mine("g1", firstAt), words("o2", subject, snippet)], sent), q, rows, world([out("g1", firstAt)]), NOW);
+    eq(`out-of-office by its words (${label}) → still sent`, [res.status, sent.length], ["sent", 1]);
+  }
+  const sent: string[] = [];
+  const res = await sendOne(db(), kitWith([mine("g1", firstAt), words("r2", "Re: Collab", "I'm travelling until Monday, but yes — send me the rates and we can book a call.")], sent), q, rows, world([out("g1", firstAt)]), NOW);
+  eq("a real answer that mentions travelling → cancelled, nothing sent", [res.status, res.reason, sent.length], ["cancelled", "replied", 0]);
+}
 // 4. The CRM already knows they replied (any thread): cancelled before Gmail is even asked.
 {
   const sent: string[] = [];

@@ -28,7 +28,7 @@ import { awakeAt, hash, planTimes, type PlanItem } from "../../../web/src/lib/sm
 import { dayEndIn, dayKeyIn, dayStartIn, localMinute, offsetMin, validZone } from "../../../web/src/lib/zones.ts";
 import { rankFollowups, QuotaExhausted } from "../_shared/ai.ts";
 import { asMember } from "../_shared/keyring.ts";
-import { bodyOf, headerOf, htmlToText, isMine, pickSendAs, pickTarget, quoteAttr, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, type Msg, type SendAs } from "../_shared/replyDraft.ts";
+import { bodyOf, headerOf, htmlToText, isAutoReply, isMine, pickSendAs, pickTarget, quoteAttr, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import type { Creator, EmailEvent, Followup, FollowupRules } from "../../../web/src/lib/autopilot.ts";
 import { brandPoolOf, brandQueued, brandReason, cancelBrandOnReply, loadBrandWorld, threadStarts, type BrandWorld } from "./brandAutopilot.ts";
 
@@ -450,15 +450,14 @@ export async function sendOne(admin: Admin, kit: Kit, q: QueueRow, rows: Row[], 
   if (sentToday >= SEND_LIMIT) return { status: "failed", reason: "mailbox_limit" };
   try {
     const token = await kit.token(row);
-    const H = ["From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References", "Auto-Submitted", "X-Autoreply", "X-Autorespond"];
+    const H = ["From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References", "Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence"];
     const thread = await kit.call<{ messages?: Msg[] }>(token, `/threads/${q.thread_id}?format=metadata&${H.map((h) => `metadataHeaders=${h}`).join("&")}`).catch((e) => (kit.gmailError(e)?.status === 404 ? null : Promise.reject(e)));
     if (!thread?.messages?.length) return { status: "cancelled", reason: "gone" };
     const sendAs = (await kit.call<{ sendAs?: SendAs[] }>(token, "/settings/sendAs").catch(() => null))?.sendAs || [];
     const own = new Set([...rows.map(mailboxOf), ...sendAs.map((s) => (s.sendAsEmail || "").toLowerCase())].filter(Boolean));
     const real = thread.messages.filter((m) => { const l = m.labelIds || []; return !l.includes("DRAFT") && !l.includes("TRASH"); });
-    // Anything from their side in the thread — except an out-of-office — is an answer.
-    const auto = (m: Msg) => { const a = headerOf(m, "Auto-Submitted").toLowerCase(); return (!!a && a !== "no") || !!headerOf(m, "X-Autoreply") || !!headerOf(m, "X-Autorespond"); };
-    if (real.some((m) => !isMine(m, own) && !auto(m))) return { status: "cancelled", reason: "replied" };
+    // Anything from their side in the thread — except an out-of-office / autoresponder (the sync's own rule) — is an answer.
+    if (real.some((m) => !isMine(m, own) && !isAutoReply(m))) return { status: "cancelled", reason: "replied" };
     const { latest } = pickTarget(real, now);
     // The email we follow up must be one this mailbox really sent (Gmail's SENT label). A message that only
     // CLAIMS to be from you in its From line never picks who gets your follow-up or what it quotes.

@@ -273,13 +273,15 @@ const linkedStatus = params.get("status");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.creators, live, benchMode, matches, query, followFilter, critFilter, criteria, sort, weights, chase, dups.byId, wrong, bench.hits]);
-  // Per stage: the benched ones this view would show if they weren't on the Bench (the small mark beside each count).
+  // Per stage: everyone of that stage on the Bench under this view (the small mark beside each count) — including the
+  // ones still shown because you owe them a reply or they hit your criteria. A stage count never includes anyone
+  // on the Bench (owner, Dec 8 2026 — Granit benched Oli on Roster while a reply was owed: Roster said 17, not 16 + 1).
   const benchHidden = useMemo(() => {
     const out = new Map<EntityStatus, number>();
     if (benchMode) return out;
-    for (const c of bench.benched) if (!bench.surfaces.has(c.id) && matches(c) && matchesCreatorQuery(c, query)) out.set(c.pipeline_status, (out.get(c.pipeline_status) || 0) + 1);
+    for (const c of bench.benched) if (matches(c) && matchesCreatorQuery(c, query)) out.set(c.pipeline_status, (out.get(c.pipeline_status) || 0) + 1);
     return out;
-  }, [benchMode, bench.benched, bench.surfaces, matches, query]);
+  }, [benchMode, bench.benched, matches, query]);
   const benchHere = bench.benched.filter((c) => inBox(c.id));
   const benchHits = benchHere.filter((c) => bench.hits.has(c.id)).length;
   // First rows at once, the rest right after — and the scroll position comes back once all are in.
@@ -476,8 +478,12 @@ function CreatorKanban({ creators, boxOrder, setStatus, benchMode, hidden, hits 
   const criteria = useCriteria();
   const chase = useChase();
   // Every stage gets a column; roster creators show under Roster, never under Signed (a brand stage).
-  // The count is the cards you can see; the small Bench mark beside it is how many more of that stage rest on the Bench.
-  const stages = ENTITY_STATUSES.filter((status) => status !== "signed" || creators.some((item) => item.pipeline_status === "signed")).map((status) => ({ status, count: creators.filter((item) => item.pipeline_status === status).length, bench: benchMode ? 0 : hidden.get(status) || 0 }));
+  // The count is the people of that stage in your pipeline; the small Bench mark beside it is that stage's people on
+  // the Bench (a benched card still shown — a reply owed, a criteria hit — counts there, not in the number).
+  const stages = ENTITY_STATUSES.filter((status) => status !== "signed" || creators.some((item) => item.pipeline_status === "signed")).map((status) => {
+    const cards = creators.filter((item) => item.pipeline_status === status);
+    return { status, cards: cards.length, count: benchMode ? cards.length : cards.filter((item) => !isBenched(item)).length, bench: benchMode ? 0 : hidden.get(status) || 0 };
+  });
   return <KanbanBoard stages={stages} renderColumn={(stage) => creators.filter((item) => item.pipeline_status === stage).map((item) => { const benched = isBenched(item); const hit = hits.get(item.id); const v = verdictOf(item, criteria); return <article className={`kanban-item ${item.priority !== "none" ? item.priority : ""}${benched ? " is-benched" : ""}${hit ? " is-hit" : ""}`} key={item.id}><Link to={`/app/influencers/${item.id}`}><div><Avatar name={item.name} path={item.avatar_path} size="sm" /><strong>{item.name}</strong></div><p>{item.niche || "No niche"} / {item.platform}</p><span className={`kb-perf crit-${v.level}`}><b className={missed(v, "views") ? "crit-miss" : ""}>{compact(item.avg_views)} avg views</b><em className={missed(v, "er") ? "crit-miss" : ""}>{item.engagement_rate}% ER</em></span>{hasNoContact(item) && <NoContactMark />}<CriteriaChip verdict={v} /><FollowFlag state={apWaiting.has(item.id) ? undefined : chase.byId.get(item.id)?.state} compact /><NoTag entry={chase.no.get(item.id)} /><MailboxTag box={chase.boxes.get(item.id)} order={boxOrder} /></Link><BounceTag id={item.id} /><AutopilotTag id={item.id} />{dups.byId.has(item.id) && <DupTag kind="creator" id={item.id} strong={!!dups.byId.get(item.id)?.strong} />}<BenchTag creator={item} />{hit && <BenchHitBar creator={item} hit={hit} />}<div className="kb-foot"><select value={item.pipeline_status} onChange={(event) => setStatus(item.id, event.target.value)} aria-label={`Status for ${item.name}`}><StatusOptions benched={benched} /></select>{v.level === "hard" && !benched && !benchMode && <BenchButton creator={item} />}</div></article>; })} />;
 }
 

@@ -19,6 +19,15 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--bench-glow) 60%, transparent), 0 0 9px color-mix(in srgb, var(--bench-glow) 50%, transparent); }
 .kanban-count { display: inline-flex; align-items: center; }
 .kanban-pill .bench-mark { margin-left: -3px; }
+/* Dashboard pipeline: the mark gets its own column, so every count stays right-aligned in one line of digits. */
+.funnel-list { grid-template-columns: 115px minmax(0, 1fr) auto auto; }
+.funnel-list:not(:has(.bench-mark)) { grid-template-columns: 115px minmax(0, 1fr) auto; }
+.funnel-list button { grid-column: 1 / -1; grid-template-columns: subgrid; }
+.funnel-list button > strong { justify-self: end; min-width: 20px; text-align: right; font-variant-numeric: tabular-nums; }
+.funnel-bench { display: flex; }
+.funnel-bench .bench-mark { margin-left: 0; }
+.funnel-list:not(:has(.bench-mark)) .funnel-bench { display: none; }
+.pipeline-summary strong .bench-mark { margin-left: 6px; vertical-align: 4px; }
 
 .bench-btn { display: inline-grid; place-items: center; flex: none; width: 28px; height: 26px; padding: 0; border: 1px dashed var(--bench-line); border-radius: 8px; background: transparent; color: var(--bench-ink); font: inherit; cursor: pointer; transition: background-color .15s ease-out, border-color .15s ease-out; }
 .bench-btn.with-label { display: inline-flex; align-items: center; gap: 5px; width: auto; padding: 0 9px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }

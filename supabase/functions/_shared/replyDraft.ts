@@ -4,9 +4,11 @@
 // Pure: no network, no Deno. gmail-sync does the reading and writing.
 import { addressList } from "./addresses.ts";
 import { dropBlocks, dropComments } from "./htmlText.ts";
+import { decodeEntities } from "./leadScanner.ts";
+import { looksAutomated } from "./replyReader.ts";
 
 export type Part = { mimeType?: string; body?: { data?: string; size?: number }; parts?: Part[]; headers?: { name: string; value: string }[] };
-export type Msg = { id: string; threadId?: string; labelIds?: string[]; internalDate?: string; payload?: Part };
+export type Msg = { id: string; threadId?: string; labelIds?: string[]; internalDate?: string; snippet?: string; payload?: Part };
 export type SendAs = { sendAsEmail?: string; displayName?: string; signature?: string; isPrimary?: boolean; isDefault?: boolean };
 
 export const headerOf = (m: Msg, name: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";
@@ -14,10 +16,12 @@ export const headerOf = (m: Msg, name: string) => m.payload?.headers?.find((h) =
 /** Addresses in a header, lowercased ("Sam <SAM@x.com>, b@y.com" → [sam@x.com, b@y.com]); never a display name. */
 export { addressList };
 
-const AUTO = (m: Msg) => {
-  const auto = headerOf(m, "Auto-Submitted").toLowerCase();
-  return (!!auto && auto !== "no") || !!headerOf(m, "X-Autoreply") || !!headerOf(m, "X-Autorespond");
-};
+/**
+ * An autoresponder (out-of-office, "we received your request"), read by the sync's own rule — headers, then the
+ * subject and Gmail's preview — so Autopilot and Reply never treat as an answer what the CRM doesn't (owner, Dec 8 2026).
+ */
+export const isAutoReply = (m: Msg) => looksAutomated({ headers: Object.fromEntries((m.payload?.headers || []).map((h) => [h.name, h.value])), subject: headerOf(m, "Subject"), text: decodeEntities(m.snippet || "") });
+const AUTO = isAutoReply;
 /** Still waiting in Gmail's Scheduled folder (or dated ahead): not something to answer. */
 const pending = (m: Msg, now: number) => {
   const l = m.labelIds || [];

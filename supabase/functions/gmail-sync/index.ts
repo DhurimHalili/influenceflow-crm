@@ -1039,7 +1039,7 @@ async function cancelScheduledSend(admin: Admin, userId: string, rows: TokenRow[
 
 // ----- reply from a profile ---------------------------------------------------------
 
-const THREAD_HEADERS = ["From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References", "Auto-Submitted", "X-Autoreply", "X-Autorespond"];
+const THREAD_HEADERS = ["From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "References", "Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence"];
 type DraftResult = { ok: true; url: string; mailbox: string; reused: boolean; template: boolean } | { error: string; status: number; code?: string; url?: string; mailbox?: string };
 
 // Your reply template (Settings → Reply template), filled for this record — "" when it's off, empty,

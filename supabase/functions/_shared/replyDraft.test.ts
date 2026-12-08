@@ -28,6 +28,8 @@ eq("a binned message is skipped", pickTarget([first, theirs, binned], NOW).lates
 const auto = msg("o", T(5), ["INBOX"], { From: "sam@creator.com", "Auto-Submitted": "auto-replied" });
 eq("an autoresponder is skipped when there's a real message", pickTarget([first, auto], NOW).latest?.id, "a");
 eq("an autoresponder alone is still answered", pickTarget([auto], NOW).latest?.id, "o");
+const oooWords = { ...msg("p", T(4), ["INBOX"], { From: "sam@creator.com", Subject: "Out of Office: Collab?" }), snippet: "I&#39;m away until Monday." };
+eq("an out-of-office by its subject (no header) is skipped too", pickTarget([first, oooWords], NOW).latest?.id, "a");
 const draft = msg("d", T(2), ["DRAFT"], { From: "me@agency.com" });
 eq("your draft there is reused, never a second one", pickTarget([first, theirs, draft], NOW).draft?.id, "d");
 eq("a binned draft isn't reused", pickTarget([first, msg("x", T(2), ["DRAFT", "TRASH"], {})], NOW).draft, undefined);

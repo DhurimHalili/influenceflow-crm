@@ -8,8 +8,8 @@ import { KeysStrip } from "../components/KeysStrip";
 import { Button, EmptyState, Metric, PageHeader } from "../components/ui";
 import { DuplicateAlert } from "../components/Duplicates";
 import { useAudienceAsks } from "../hooks/useAudienceAsks";
-import { useBench } from "../components/Bench";
-import { movedOnBench } from "../lib/bench";
+import { BenchMark, useBench } from "../components/Bench";
+import { isBenched, movedOnBench } from "../lib/bench";
 import { DayStrip } from "../components/DayBrief";
 import { useChase } from "../hooks/useChase";
 import { useGmail } from "../contexts/GmailContext";
@@ -19,7 +19,7 @@ import { TeamBoard } from "../components/Team";
 import { computePayout, profitOf } from "../lib/deal";
 import { flagFor } from "../lib/followupEngine";
 import { compact as compactViews, currencySymbol, dateLabel, daysAgoLabel, daysSince, dueLabel, isOverdue, isPastDay, isTodayDay, money, relativeTime, timeLabel } from "../lib/utils";
-import { ENTITY_STATUSES, STATUS_LABELS } from "../types";
+import { ENTITY_STATUSES, STATUS_LABELS, type Creator } from "../types";
 
 // One line a day, so the dashboard greets you with something to aim at.
 const NUDGES = [
@@ -102,7 +102,12 @@ export default function DashboardPage() {
     ...creators.filter((c) => c.next_action_date && isTodayDay(c.next_action_date)).map((c) => ({ id: c.id, name: c.name, action: c.next_action || "Follow up", to: `/app/influencers/${c.id}`, type: "creator" as const })),
     ...brands.filter((b) => b.next_action_date && isTodayDay(b.next_action_date)).map((b) => ({ id: b.id, name: b.name, action: b.next_action || "Follow up", to: `/app/brands/${b.id}`, type: "brand" as const })),
   ];
-  const funnel = ENTITY_STATUSES.map((status, index) => ({ name: STATUS_LABELS[status], value: creators.filter((item) => item.pipeline_status === status).length, fill: funnelColors[index] }));
+  // Your pipeline never counts anyone on the Bench: each stage is the live people plus a Bench mark for that stage's
+  // benched ones (owner, Dec 8 2026 — "5 on Roster, one benched → 4 plus the bench mark 1", the same as the board).
+  const live = creators.filter((item) => !isBenched(item));
+  const funnel = ENTITY_STATUSES.map((status, index) => ({ status, name: STATUS_LABELS[status], value: live.filter((item) => item.pipeline_status === status).length, bench: creators.length - live.length ? creators.filter((item) => item.pipeline_status === status && isBenched(item)).length : 0, fill: funnelColors[index] }));
+  const ready = (list: Creator[]) => list.filter((item) => item.pipeline_status === "roster" || item.pipeline_status === "signed").length;
+  const liveReady = ready(live);
   // Real pipeline velocity: last 6 calendar months bucketed from the user's
   // own campaigns by creation month. No placeholders — a workspace without
   // campaigns honestly renders a flat $0k line.
@@ -199,8 +204,8 @@ export default function DashboardPage() {
       <section className="dashboard-primary-grid">
         <div className="dash-panel pipeline-panel">
           <div className="panel-heading"><div><span>Relationship pipeline</span><h2>From prospect to partner</h2></div><Link to="/app/influencers">View all <ArrowUpRight size={14} /></Link></div>
-          <div className="pipeline-summary"><div><strong>{creators.length}</strong><span>Influencers</span></div><div><strong>{creators.filter((item) => ["roster", "signed"].includes(item.pipeline_status)).length}</strong><span>Roster ready</span></div><div><strong>{creators.length ? Math.round(creators.filter((item) => ["roster", "signed"].includes(item.pipeline_status)).length / creators.length * 100) : 0}%</strong><span>Conversion</span></div></div>
-          <div className="funnel-list">{funnel.map((stage) => <button key={stage.name} onClick={() => navigate(`/app/influencers?status=${stage.name.toLowerCase().replace(" ", "_")}`)}><span className="funnel-label"><i style={{ background: stage.fill }} />{stage.name}</span><span className="funnel-bar"><i style={{ width: `${Math.max(stage.value / Math.max(...funnel.map((item) => item.value), 1) * 100, stage.value ? 8 : 0)}%`, background: stage.fill }} /></span><strong>{stage.value}</strong></button>)}</div>
+          <div className="pipeline-summary"><div><strong>{live.length}<BenchMark count={creators.length - live.length} /></strong><span>Influencers</span></div><div><strong>{liveReady}<BenchMark count={ready(creators) - liveReady} /></strong><span>Roster ready</span></div><div><strong>{live.length ? Math.round(liveReady / live.length * 100) : 0}%</strong><span>Conversion</span></div></div>
+          <div className="funnel-list">{funnel.map((stage) => <button key={stage.status} onClick={() => navigate(`/app/influencers?status=${stage.status}`)} aria-label={`${stage.name}: ${stage.value}${stage.bench ? `, plus ${stage.bench} on the Bench` : ""}`}><span className="funnel-label"><i style={{ background: stage.fill }} />{stage.name}</span><span className="funnel-bar"><i style={{ width: `${Math.max(stage.value / Math.max(...funnel.map((item) => item.value), 1) * 100, stage.value ? 8 : 0)}%`, background: stage.fill }} /></span><strong>{stage.value}</strong><span className="funnel-bench"><BenchMark count={stage.bench} /></span></button>)}</div>
         </div>
         <div className="dash-panel today-panel">
           <div className="panel-heading"><div><span>Today</span><h2>Your agenda</h2></div><Link to="/app/calendar">Calendar <ArrowUpRight size={14} /></Link></div>
