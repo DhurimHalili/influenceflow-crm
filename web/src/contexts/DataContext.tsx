@@ -1016,6 +1016,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
                   ...(resetContact ? { date_contacted: null } : {}),
                   ...(clearLoss ? { lost_reason: "", lost_at: null } : {}),
                   ...(newEmail ? { email_added_at: value.email?.trim() ? new Date().toISOString() : null } : {}),
+                  // Your choice wins over older mail: Gmail only moves this person with an email newer than this.
+                  ...(statusChanged ? { status_updated_at: new Date().toISOString() } : {}),
                 }
               : item,
           ),

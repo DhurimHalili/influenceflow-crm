@@ -482,6 +482,8 @@ export interface Brand {
   /** The Gmail thread reminders follow ('' = the one with the latest activity) and when you chose it. */
   primary_thread?: string;
   primary_thread_at?: string | null;
+  /** Each person at the brand has their own threads: the thread you chose to continue in → when (lib/followupEngine `pickThread`). */
+  thread_picks?: Record<string, string>;
   /** Business days before the "start a new thread" reminder (null = follow-up rules). */
   new_thread_gap?: number | null;
   followup_count?: number;
@@ -515,6 +517,8 @@ export interface BrandContact {
   plan?: StoredPlan | null;
   /** When their email was added (the database stamps it; migration 20261216000000) — the weekend scouting goal counts it. */
   email_added_at?: string | null;
+  /** When their stage last changed (by you or by Gmail): Gmail only moves a person with mail newer than this. */
+  status_updated_at?: string | null;
 }
 
 export interface Deliverable {

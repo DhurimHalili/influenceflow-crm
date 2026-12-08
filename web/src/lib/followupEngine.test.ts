@@ -1,7 +1,7 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/followupEngine.test.ts
 import type { Brand, BrandContact, EmailEvent, Followup } from "../types";
 import { DEFAULT_FOLLOWUP_RULES } from "./prefs";
-import { addDays, brandLanes, cadencePreview, chaseList, dueBy, flagFor, followupState, leadLane, listCounts, rulesFrom, waitWords, type FollowupState } from "./followupEngine";
+import { addDays, brandLanes, cadencePreview, chaseList, dueBy, flagFor, followupState, leadLane, listCounts, pickThread, rulesFrom, threadPicksFrom, waitWords, type FollowupState } from "./followupEngine";
 import { dayKey } from "./days";
 import { outreachLog, emailsIn, sentIn, withAutopilot } from "./outreach";
 
@@ -443,6 +443,64 @@ console.log(fail ? `${fail} failed` : "all passed");
   check("2 weeks: the new thread is due now", listCounts(chaseList([creator], [], [], mail, two, now), "creator"), { follow: 0, thread: 1, again: 0, threadWaiting: 0 });
   check("27 days: the same clock, due Dec 14 instead", listCounts(chaseList([creator], [], [], mail, four, now), "creator"), { follow: 0, thread: 0, again: 0, threadWaiting: 1, nextThread: "2026-12-14" });
   check("brands are counted apart", listCounts(chaseList([creator], [], [], mail, two, now), "brand").thread, 0);
+}
+
+{
+  // Dec 8 2026 (owner — Nicholas): on WhatsApp with email reminders off since November, said no by email on Nov 11,
+  // then a NEW email thread four weeks later. The CRM said "1st follow-up is due · 20d late" (the clock ran from the
+  // Nov 5 WhatsApp ping, from before the no and before the new thread). It must follow the new thread, as for anyone.
+  const nick = (extra: Record<string, unknown> = {}) => ({ type: "creator" as const, record: { id: "c1", pipeline_status: "contacted" as const, date_contacted: "2026-10-20", archived_at: null, contact_channel: "whatsapp", email_followups: false, ...extra } });
+  const old = (dir: "in" | "out", at: string, extra: Partial<EmailEvent> = {}) => ev(dir, at, { thread_id: "1a1586941eebd4a9", subject: "Its that obvious?", ...extra });
+  const mail = [old("out", "2026-10-20T21:59:00Z"), old("out", "2026-10-22T20:16:13Z"), old("out", "2026-11-03T15:22:40Z"), old("out", "2026-11-11T19:34:29Z"), old("in", "2026-11-11T19:35:21Z", { reply_kind: "no" })];
+  const fresh = ev("out", "2026-12-08T20:35:28Z", { thread_id: "1a257594548ec558", subject: "do they work?" });
+  const logged: Followup[] = [
+    { id: "f1", user_id: "u", creator_id: "c1", brand_id: null, kind: "followup", channel: "", note: "", at: "2026-10-22T20:16:25Z" },
+    { id: "f2", user_id: "u", creator_id: "c1", brand_id: null, kind: "followup", channel: "whatsapp", note: "", at: "2026-11-05T19:23:44Z" },
+  ];
+  const now = new Date("2026-12-08T21:00:00Z");
+  const s = followupState(nick(), logged, [...mail, fresh], rules, now);
+  check("Nicholas: the new thread is followed, not 20 days late", [s.kind, s.kind === "waiting" ? s.round : 0, s.thread?.active], ["waiting", 1, "1a257594548ec558"]);
+  check("Nicholas: its first email sets the clock (email leads again)", [s.kind === "waiting" ? s.last.at : "", s.touches.find((t) => t.at === fresh.at)?.revived], [fresh.at, "thread"]);
+  check("Nicholas: the profile says once that reminders follow it now", s.thread?.fresh, true);
+  check("Nicholas: the first follow-up is due after the usual wait", s.kind === "waiting" ? s.due : s.kind, dayKey(new Date("2026-12-10T00:00:00")));
+  // He answers in the OLD thread: your turn there, flagged as such.
+  const back = old("in", "2026-12-09T10:00:00Z");
+  const s2 = followupState(nick(), logged, [...mail, fresh, back], rules, new Date("2026-12-09T12:00:00Z"));
+  check("Nicholas: a reply in the old thread → reply needed there", [s2.kind, flagFor(s2)?.short], ["reply-needed", "Replied in old thread"]);
+  // You answer there by email (email reminders still off): that's your answer, not nothing — and the app asks where to go on.
+  const answer = old("out", "2026-12-09T13:00:00Z");
+  const s3 = followupState(nick(), logged, [...mail, fresh, back, answer], rules, new Date("2026-12-09T14:00:00Z"));
+  check("Nicholas: answering by email clears it even with email reminders off", [s3.kind, s3.kind === "waiting" ? s3.last.at : ""], ["waiting", answer.at]);
+  check("…and asks which thread continues", s3.thread?.ask, true);
+  // A WhatsApp message after the new thread hands the clock back to WhatsApp.
+  const wa: Followup = { id: "f3", user_id: "u", creator_id: "c1", brand_id: null, kind: "followup", channel: "whatsapp", note: "", at: "2026-12-10T09:00:00Z" };
+  const s4 = followupState(nick(), [...logged, wa], [...mail, fresh], rules, new Date("2026-12-10T10:00:00Z"));
+  check("Nicholas: a later WhatsApp message sets the clock again", [s4.kind === "waiting" ? s4.last.channel : s4.kind, s4.touches.find((t) => t.at === fresh.at)?.quiet], ["whatsapp", true]);
+  // Email reminders on (the usual case): the same new thread, followed the same way.
+  const s5 = followupState(record({ date_contacted: "2026-10-20" }), [logged[1]], [...mail, fresh], rules, now);
+  check("new thread after a no (email on): followed from its first email", [s5.kind, s5.kind === "waiting" ? s5.round : 0, s5.kind === "waiting" ? s5.last.at : ""], ["waiting", 1, fresh.at]);
+  // Nothing on another channel ever: the switch alone keeps email quiet (as before).
+  const s6 = followupState(nick(), [], [old("out", "2026-12-01T10:00:00Z")], rules, now);
+  check("email off, never messaged elsewhere: emails stay quiet", s6.kind === "idle" || s6.touches.every((t) => t.quiet), true);
+}
+
+{
+  // Brands: each person keeps their own thread choice (owner, Dec 8 2026 — "perfect for brands too").
+  const brand = { id: "b1", name: "Acme", pipeline_status: "contacted", date_contacted: "2026-11-02", archived_at: null, lost_at: null, status_updated_at: "2026-11-02T10:00:00" } as unknown as Brand;
+  const person = (id: string, email: string, first: string): BrandContact => ({ id, user_id: "u", brand_id: "b1", first_name: first, last_name: "Doe", title: "Partnerships", email, linkedin_url: "", pipeline_status: "contacted", date_contacted: "2026-11-02", notes: "", lost_reason: "", lost_at: null, created_at: "2026-11-01" });
+  const anna = person("p1", "anna@acme.com", "Anna"), ben = person("p2", "ben@acme.com", "Ben");
+  const be = (dir: "in" | "out", at: string, who: string, thread: string) => ev(dir, at, { entity_type: "brand", entity_id: "b1", counterpart: who, thread_id: thread });
+  const mail = [be("out", "2026-11-02T10:00:00Z", "anna@acme.com", "aa0000000001"), be("out", "2026-11-20T10:00:00Z", "anna@acme.com", "aa0000000002"), be("out", "2026-11-02T10:05:00Z", "ben@acme.com", "bb0000000001"), be("out", "2026-11-21T10:05:00Z", "ben@acme.com", "bb0000000002")];
+  const now = new Date("2026-11-22T12:00:00Z");
+  const auto = brandLanes(brand, [anna, ben], mail, [], rules, now);
+  check("brand: each person's newest thread is followed and announced", auto.map((l) => [l.state.thread?.active, l.state.thread?.fresh]), [["aa0000000002", true], ["bb0000000002", true]]);
+  // "Got it" on Anna, then "Use another thread" on Ben (his first one): each pick stays with its person.
+  let picks = pickThread({}, "aa0000000002", "2026-11-22T12:00:00Z");
+  picks = pickThread(picks, "bb0000000001", "2026-11-22T12:01:00Z");
+  const picked = brandLanes({ ...brand, thread_picks: picks }, [anna, ben], mail, [], rules, now);
+  check("brand: Anna's Got it holds (no more New thread strip)", [picked[0].state.thread?.active, picked[0].state.thread?.fresh], ["aa0000000002", false]);
+  check("brand: Ben follows the thread you chose for him", picked[1].state.thread?.active, "bb0000000001");
+  check("thread picks: junk is dropped, the newest are kept", [Object.keys(threadPicksFrom({ "<x>": "2026-01-01", aa0000000001: "nope", bb0000000002: "2026-11-01T00:00:00Z" })), Object.keys(threadPicksFrom(Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`abc${String(i).padStart(3, "0")}`, `2026-11-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`])))).length], [["bb0000000002"], 40]);
 }
 
 if (fail) throw new Error(`${fail} failed`);

@@ -28,7 +28,11 @@ import { isAck, quotedOwnDate } from "./replyReader.ts";
 //   • a scheduled follow-up that bumps your old email after they already
 //     answered ("crossed") is flagged so you can cancel it in Gmail
 //   • with email reminders off (you talk on WhatsApp now), your emails are
-//     shown and counted but only the other channel's follow-ups set the clock
+//     shown and counted but only the other channel's follow-ups set the clock —
+//     except a NEW email thread you start after your last message there (email
+//     leads again) and an email that answers their message (it is your answer)
+//   • with several email threads, the one reminders follow is a fresh start:
+//     nothing from before it began sets its clock or counts toward its round
 
 export type TouchSource = "gmail" | "manual" | "legacy";
 export type Touch = { id: string; at: string; dir: "out" | "in"; source: TouchSource; label: string; detail: string; channel: string; threadId?: string; removable: boolean; mailbox?: string;
@@ -42,6 +46,11 @@ export type Touch = { id: string; at: string; dir: "out" | "in"; source: TouchSo
   crossed?: boolean;
   /** Shown and counted, but doesn't move the follow-up clock. */
   quiet?: boolean;
+  /** Your email muted because email reminders are off (you talk on another channel now). */
+  offChannel?: boolean;
+  /** An off-channel email that sets the clock after all: it starts a thread after your last message on the other
+   *  channel ("thread" — email leads again), or it answers their message ("answer"). */
+  revived?: "thread" | "answer";
   /** An email in another thread than the one reminders follow (history, never part of this round's count). */
   otherThread?: boolean;
   /** Their message only acknowledges ("Thanks!", "Got it"): a reply, but nothing to answer once they're won. */
@@ -335,7 +344,7 @@ export function timeline(target: Target, followups: Followup[], events: EmailEve
     if (day && (!touches.length || day.toISOString() <= touches[0].at)) touches.unshift({ id: `legacy-${id}`, at: day.toISOString(), dir: "out", source: "legacy", label: via ? `First contact · ${CHANNEL_LABELS[via] || via}` : "First contact", detail: "", channel: via, removable: false });
   }
   // On another channel with email reminders off: your emails still show, but don't set the clock.
-  if (target.record.email_followups === false) for (const t of touches) if (t.dir === "out" && t.source === "gmail") t.quiet = true;
+  if (target.record.email_followups === false) for (const t of touches) if (t.dir === "out" && t.source === "gmail") { t.quiet = true; t.offChannel = true; }
   return touches;
 }
 
@@ -397,6 +406,34 @@ function owedReply(touches: Touch[], now: Date): { owed: Touch | null; nice: Tou
   return { owed: null, nice: null };
 }
 
+/**
+ * Email reminders off (owner, Dec 8 2026 — Nicholas: on WhatsApp since November, said no, then "I wrote him a new
+ * email and the CRM tells me his 1st follow-up is 20 days late"). Off-channel emails stay quiet, except:
+ * - "thread": an email thread you started AFTER your last message on the other channel — you went back to email,
+ *   so that thread's emails set the clock (a later WhatsApp message hands the clock back to WhatsApp);
+ * - "answer": your first message after their real reply is your answer, on whatever channel it went.
+ * With no message on the other channel at all, nothing changes (the switch alone says "not email").
+ */
+function reviveOffChannel(touches: Touch[]) {
+  const other = [...touches].reverse().find((t) => t.dir === "out" && t.source === "manual" && !!t.channel && t.channel !== "email");
+  if (!other) return;
+  const started = new Map<string, string>();
+  for (const t of touches) if (t.source === "gmail" && t.dir === "out" && t.threadId && !t.crossed && !started.has(t.threadId)) started.set(t.threadId, t.at);
+  let owed = false;
+  for (const t of touches) {
+    // A reply in a thread reminders don't follow is flagged on its own ("Replied in old thread"), not answered here.
+    if (t.dir === "in") { if (!silent(t.kind) && !t.otherThread) owed = true; continue; }
+    if (t.crossed) continue;
+    const answer = owed;
+    owed = false;
+    if (!t.offChannel || t.otherThread) continue;
+    const fresh = !!t.threadId && (started.get(t.threadId) || "") > other.at;
+    if (!fresh && !answer) continue;
+    t.quiet = false;
+    t.revived = fresh ? "thread" : "answer";
+  }
+}
+
 export function followupState(target: Target, followups: Followup[], events: EmailEvent[], rules: FollowupRules, now = new Date()): FollowupState {
   const state = chaseState(target, followups, events, rules, now);
   // On the Bench: nothing is chased (no follow-up, new thread, try-again, Autopilot) — but their message still waits
@@ -430,6 +467,7 @@ function chaseState(target: Target, followups: Followup[], events: EmailEvent[],
     return { kind: "reach-back", since, due: dayKey(due), touches, reason: target.record.lost_reason || "", wait: waitWords(days, rules.reach_back_unit ?? "calendar") };
   }
   const thread = threadView(target, touches);
+  if (target.record.email_followups === false) reviveOffChannel(touches);
   if (NOT_CHASED.includes(status)) {
     // Won, so nobody is chased — but a message of theirs you never answered is still yours to answer.
     const { owed, nice } = snoozed ? { owed: null, nice: null } : owedReply(touches, now);
@@ -439,7 +477,10 @@ function chaseState(target: Target, followups: Followup[], events: EmailEvent[],
   if (snoozed) return { kind: "idle", reason: "snoozed", touches, until: snooze!, cancel, thread };
   // They answered in another thread than the one you chose: your turn there.
   if (thread?.otherReply) return { kind: "reply-needed", since: thread.otherReply.at, days: businessDaysBetween(new Date(thread.otherReply.at), now, rules), touches, last: thread.otherReply, cancel, thread };
-  let live = touches.filter((t) => !t.quiet);
+  // With several threads, the one reminders follow is a fresh start: a message from before it began (a WhatsApp
+  // ping, an email in the thread they said no in) never sets its clock — it's history.
+  const threadFrom = thread?.activeStarted || "";
+  let live = touches.filter((t) => !t.quiet && (!threadFrom || t.at >= threadFrom));
   // Their management (or an autoresponder) declined: email is a dead end until
   // something happens on another channel — or a real reply comes in.
   // A manager you're actually talking to (they wrote a real message before or
@@ -459,7 +500,6 @@ function chaseState(target: Target, followups: Followup[], events: EmailEvent[],
   }
   // Round = how many messages you've sent since their last reply (1 = first email).
   // A new thread is a fresh start: nothing from before it counts toward its round.
-  const threadFrom = thread?.activeStarted || "";
   let round = 0;
   for (let i = live.length - 1; i >= 0 && live[i].dir === "out" && live[i].at >= threadFrom; i--) round++;
   const followupsSent = round - 1;
@@ -767,6 +807,25 @@ export function listCounts(list: Chase[], type: "creator" | "brand"): ListCounts
   return out;
 }
 
+/** Gmail thread ids are hex; a pick is "thread id → when you chose it". At most this many are kept per brand. */
+export const THREAD_PICKS_MAX = 40;
+const THREAD_ID = /^[0-9a-f]{6,32}$/i;
+/** A brand's saved thread picks, cleaned (anything else stored there is dropped). */
+export function threadPicksFrom(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  // Times are compared as text with Gmail's dates, so they're kept as ISO ("…Z") whatever Postgres wrote.
+  const out = Object.entries(value as Record<string, unknown>).filter((e): e is [string, string] => THREAD_ID.test(e[0]) && typeof e[1] === "string" && !Number.isNaN(Date.parse(e[1]))).map(([k, v]) => [k, new Date(v).toISOString()] as [string, string]);
+  return Object.fromEntries(out.sort((a, b) => b[1].localeCompare(a[1])).slice(0, THREAD_PICKS_MAX));
+}
+/** The picks after choosing `threadId` now (the oldest fall off past THREAD_PICKS_MAX). */
+export const pickThread = (picks: Record<string, string> | undefined, threadId: string, at = new Date().toISOString()) => threadPicksFrom({ ...(picks || {}), [threadId]: at });
+/** One person's chosen thread at a brand: of their threads, the one picked last. */
+export function lanePick(picks: Record<string, string> | undefined, threadIds: Iterable<string>): { thread: string; at: string } | null {
+  let best: { thread: string; at: string } | null = null;
+  for (const id of new Set(threadIds)) { const at = picks?.[id]; if (at && (!best || at > best.at)) best = { thread: id, at }; }
+  return best;
+}
+
 export function brandLanes(brand: Brand, contacts: BrandContact[], events: EmailEvent[], followups: Followup[], rules: FollowupRules, now = new Date()): Lane[] {
   const low = (x: string | undefined | null) => String(x || "").trim().toLowerCase();
   const seeds: { key: string; kind: LaneKind; contact?: BrandContact; email: string; label: string; title: string }[] = [];
@@ -825,7 +884,8 @@ export function brandLanes(brand: Brand, contacts: BrandContact[], events: Email
       // "first contact" with someone you never wrote to); an unsaved address has none.
       date_contacted: s.contact ? (ev.length || fu.length ? s.contact.date_contacted : anyTouch ? null : s.contact.date_contacted) : null,
       lost_at: personal === "denied" ? s.contact?.lost_at || brand.lost_at : brand.lost_at,
-      primary_thread: "", primary_thread_at: null,
+      // Each person has their own threads: the one you chose for THEM (Got it / Use another thread), never another person's.
+      ...(() => { const p = lanePick(brand.thread_picks, ev.map((e) => e.thread_id || "").filter(Boolean)); return { primary_thread: p?.thread || "", primary_thread_at: p?.at || null }; })(),
     };
     let state = followupState({ type: "brand", lane: true, record: record as unknown as Creator }, fu, ev, rules, now);
     // Out of office with a return date and nothing from you since: wait for them (not a follow-up into an empty inbox).

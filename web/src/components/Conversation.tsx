@@ -1,12 +1,12 @@
 import { ArrowDownLeft, ArrowUpRight, BellOff, BellRing, BookOpen, CalendarClock, Check, ChevronUp, CirclePause, CalendarX, Clock3, ExternalLink, Hourglass, Mail, MailPlus, Maximize2, MessageCircle, MessagesSquare, Reply, RotateCcw, Send, Smartphone, Trash2, Undo2, Users, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { brandRulesOf } from "../lib/prefs";
 import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
 import { useChase, useDayMode, type DayInfo } from "../hooks/useChase";
-import { businessDaysBetween, CHANNEL_LABELS, dueBy, flagFor, NICE_DONE, lastLabel, lateWords, nextFollowupLabel, type Flag, sendsAt, SNOOZE_OFF, threadWindow, type FollowupState, whoTail, type Touch, waitWords } from "../lib/followupEngine";
+import { businessDaysBetween, CHANNEL_LABELS, dueBy, flagFor, NICE_DONE, lastLabel, lateWords, nextFollowupLabel, pickThread, type Flag, sendsAt, SNOOZE_OFF, threadWindow, type FollowupState, whoTail, type Touch, waitWords } from "../lib/followupEngine";
 import { dateLabel, daysAgoLabel, dayKey, stampLabel } from "../lib/utils";
 import type { Brand, Creator } from "../types";
 import { Button, Modal } from "./ui";
@@ -195,10 +195,16 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
     const first = mine[0];
     return { id, subject: (first?.detail || "").split(" — ")[0] || "(no subject)", started: first?.at || "", last: mine[mine.length - 1]?.at || "", mailbox: first?.mailbox || "", newest: id === info.newest };
   }).sort((a, b) => b.started.localeCompare(a.started)) : [];
+  // A brand has several people, each with their own threads: the pick is kept per thread (brands.thread_picks),
+  // so choosing Anna's thread never undoes the one you chose for Magdalena.
+  const brandPicks = type === "brand" ? (record as Brand).thread_picks || {} : null;
+  const choose = (id: string) => (brandPicks ? { thread_picks: pickThread(brandPicks, id) } : { primary_thread: id, primary_thread_at: new Date().toISOString() });
+  const chosenBefore = () => (brandPicks ? { thread_picks: brandPicks } : { primary_thread: record.primary_thread || "", primary_thread_at: record.primary_thread_at || null });
   const continueIn = (id: string) => {
-    update({ primary_thread: id, primary_thread_at: new Date().toISOString() });
+    const before = chosenBefore();
+    update(choose(id));
     setAskThread(false);
-    toast(`Reminders now follow “${threadRows.find((t) => t.id === id)?.subject || "that thread"}”`);
+    toast(`Reminders now follow “${threadRows.find((t) => t.id === id)?.subject || "that thread"}”`, "success", { label: "Undo", run: () => update(before) });
   };
   const [askThread, setAskThread] = useState(false);
   // A thread you just started: say once that reminders follow it now (one tap to confirm, or pick another).
@@ -206,10 +212,22 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   const olderRows = freshRow ? threadRows.filter((t) => t.id !== freshRow.id) : [];
   const confirmFresh = () => {
     if (!info || !freshRow) return;
-    const before = { primary_thread: record.primary_thread || "", primary_thread_at: record.primary_thread_at || null };
-    update({ primary_thread: info.newest, primary_thread_at: new Date().toISOString() });
+    const before = chosenBefore();
+    update(choose(info.newest));
     toast(`Reminders follow “${freshRow.subject}” — the old thread stays as history`, "success", { label: "Undo", run: () => update(before) });
   };
+  // The new thread came after a no (in an older thread, or the record was Denied): a fresh start, said so plainly.
+  const noBefore = freshRow ? [...touches].reverse().find((t) => t.dir === "in" && t.at < freshRow.started && (t.kind === "no" || t.kind === "maybe_no")) : undefined;
+  // Email reminders are off (you were on WhatsApp…), but a thread you started after your last message there leads again.
+  const otherLast = emailOff ? [...touches].reverse().find((t) => t.dir === "out" && t.source === "manual" && !!t.channel && t.channel !== "email") : undefined;
+  const emailBack = emailOff && !!otherLast && touches.some((t) => t.revived === "thread" && (!info || t.threadId === info.active));
+  const backToEmail = () => {
+    const before = { contact_channel: record.contact_channel || "email", email_followups: record.email_followups !== false };
+    update({ contact_channel: "email", email_followups: true });
+    toast(`${record.name} is on email again — every email sets the reminders`, "success", { label: "Undo", run: () => update(before) });
+  };
+  // When the next follow-up in the fresh thread is due, in words ("due Thu, Dec 10").
+  const freshNext = state && (state.kind === "waiting" || state.kind === "due") && state.next !== "new-thread" ? state.kind === "due" ? "due now" : `due ${dateLabel(state.due)}` : "";
   // "Your last email was Fri, Oct 16 — 15 business days ago — the first email of your new thread “…”."
   const rules = type === "brand" ? brandRulesOf(data.profile.preferences) : data.profile.preferences?.followup_rules;
   const lastWords = (s: Extract<FollowupState, { kind: "due" | "waiting" }>) => {
@@ -251,6 +269,9 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   const lastIn = [...touches].reverse().find((t) => t.dir === "in" && t.kind !== "auto" && t.kind !== "reaction");
   const manualFollowups = touches.filter((t) => t.source === "manual" && t.dir === "out");
   const visible = [...touches].reverse().slice(0, showAll ? undefined : 6);
+  // Several threads: a line where the thread reminders follow began — above it counts, below it is history.
+  const activeRow = info ? threadRowOf(touches, info.active) : undefined;
+  const divideAt = activeRow ? visible.findIndex((t) => t.at < activeRow.started) : -1;
   // Mail the CRM saw that has since left Gmail (Trash, or deleted for good).
   const goneMail = touches.filter((t) => t.source === "gmail" && t.gone);
   const goneBoxes = Array.from(new Set(goneMail.map((t) => t.mailbox || "").filter(Boolean)));
@@ -313,11 +334,12 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
     {freshRow && <div className="thread-fresh" role="status">
       <span className="thread-fresh-ico" aria-hidden="true"><MailPlus size={16} /></span>
       <div className="thread-fresh-body">
-        <strong>New thread: “{freshRow.subject}”</strong>
-        <small>Started {dateLabel(freshRow.started)}{freshRow.mailbox ? ` from ${freshRow.mailbox}` : ""}. Follow-ups count from here — the next one is your {nextLabel} in this thread.{olderRows.length ? ` ${olderRows.length === 1 ? `The older thread “${olderRows[0].subject}” (${dateLabel(olderRows[0].started)}) stays` : `${olderRows.length} older threads stay`} as history; a reply there still flags you.` : ""}</small>
+        <strong>{noBefore ? "Fresh start after their no" : "New thread"}: “{freshRow.subject}”</strong>
+        <small>Started {dayKey(new Date(freshRow.started)) === dayKey(new Date()) ? "today" : dateLabel(freshRow.started)}{freshRow.mailbox ? ` from ${freshRow.mailbox}` : ""}{noBefore ? `, ${gapWords(noBefore.at, freshRow.started)} after they said no` : ""}. Follow-ups count from here{freshNext ? ` — your ${nextLabel} is ${freshNext}` : ""}.{olderRows.length ? ` ${olderRows.length === 1 ? `“${olderRows[0].subject}”` : `${olderRows.length} older threads`} stay${olderRows.length === 1 ? "s" : ""} as history; if they answer there, you'll be asked where to continue.` : ""}{emailBack && otherLast ? ` You were on ${CHANNEL_LABELS[otherLast.channel] || otherLast.channel} — this email thread sets the reminders now.` : ""}</small>
       </div>
       <div className="thread-fresh-actions">
         <Button size="sm" onClick={confirmFresh}>Got it</Button>
+        {emailBack && <Button size="sm" variant="secondary" onClick={backToEmail}>Move to email</Button>}
         <Button size="sm" variant="ghost" onClick={() => setAskThread(true)}>Use another thread</Button>
       </div>
     </div>}
@@ -333,14 +355,14 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
         <button type="button" className="fu-channel-pick" onClick={() => setMenu(menu === "via" ? "" : "via")} aria-expanded={menu === "via"} aria-haspopup="menu">{via ? <Smartphone size={13} /> : <Mail size={13} />}<span>Talking on <b>{CHANNEL_LABELS[via || "email"]}</b></span></button>
         {menu === "via" && <ChannelMenu title="Where do you talk to them now?" current={via || "email"} onPick={pickVia} />}
       </div>
-      {via && <span className="fu-channel-note">{emailOff ? <>Email reminders off<button type="button" onClick={() => { update({ email_followups: true }); toast("Email follow-up reminders back on"); }}>Turn on</button></> : <>Email reminders on too<button type="button" onClick={() => { update({ email_followups: false }); toast(`Email reminders off — only ${CHANNEL_LABELS[via] || via} follow-ups count`); }}>Turn off</button></>}</span>}
+      {via && <span className="fu-channel-note">{emailBack && otherLast ? <>Email leads again — your newest thread came after your last {CHANNEL_LABELS[otherLast.channel] || otherLast.channel}{!freshRow && <button type="button" onClick={backToEmail}>Move to email</button>}</> : emailOff ? <>Email reminders off<button type="button" onClick={() => { update({ email_followups: true }); toast("Email follow-up reminders back on"); }}>Turn on</button></> : <>Email reminders on too<button type="button" onClick={() => { update({ email_followups: false }); toast(`Email reminders off — only ${CHANNEL_LABELS[via] || via} follow-ups count`); }}>Turn off</button></>}</span>}
       {via === "whatsapp" && waUrl && <a className="fu-channel-link" href={waUrl} target="_blank" rel="noopener noreferrer">Open WhatsApp chat <ExternalLink size={11} /></a>}
       {info && <span className="fu-channel-note thread-note" title={threadRows.map((t) => t.subject).join(" · ")}>{info.count} email threads · reminders follow <b>{info.active === info.newest ? "the newest" : "an older one"}</b><button type="button" onClick={() => setAskThread(true)}>Change</button></span>}
       {mailboxes.length > 1 && <span className="fu-channel-note" title={mailboxes.join(", ")}>Emailed from {mailboxes.length} mailboxes — tracked as one conversation</span>}
     </div>
 
     {goneMail.length > 0 && <p className="gone-note" role="note"><Trash2 size={14} aria-hidden="true" /><span><b>{goneMail.length === 1 ? "1 email here is" : `${goneMail.length} emails here are`} no longer in Gmail</b> — {goneWhere}. The CRM never deletes sent mail (it only trashes a scheduled email you cancel), so something else with access to {goneBoxes.length === 1 ? "that mailbox" : "those mailboxes"} did it. {goneMail.some((t) => t.gone === "trash") ? "Open Gmail's Trash to restore it within 30 days. " : ""}They still count as sent: the other person got them.</span></p>}
-    {touches.length > 0 && <ol className="touch-list">{visible.map((touch) => <TouchRow key={touch.id} touch={touch} reader={touch.source === "gmail" && touch.threadId ? { entityId: record.id, name: record.name, onHistory: () => setHistory({ threadId: touch.threadId, gmailId: touch.id.replace(/^g-/, "") }) } : undefined} otherThread={!!info && !!touch.threadId && touch.threadId !== info.active} onRemove={touch.removable ? () => { if (confirm(`Remove this ${touch.dir === "in" ? "reply" : "follow-up"} from ${dateLabel(touch.at)}?`)) { data.removeTouch(target, touch.id); toast("Removed"); } } : undefined} />)}{touches.length > 6 && <li className="fu-more"><button type="button" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${touches.length}`}</button></li>}</ol>}
+    {touches.length > 0 && <ol className="touch-list">{visible.map((touch, i) => <Fragment key={touch.id}>{i > 0 && divideAt === i && <ThreadDivider subject={activeRow?.subject || ""} started={activeRow?.started || ""} />}<TouchRow touch={touch} reader={touch.source === "gmail" && touch.threadId ? { entityId: record.id, name: record.name, onHistory: () => setHistory({ threadId: touch.threadId, gmailId: touch.id.replace(/^g-/, "") }) } : undefined} otherThread={!!info && !!touch.threadId && touch.threadId !== info.active} onRemove={touch.removable ? () => { if (confirm(`Remove this ${touch.dir === "in" ? "reply" : "follow-up"} from ${dateLabel(touch.at)}?`)) { data.removeTouch(target, touch.id); toast("Removed"); } } : undefined} /></Fragment>)}{touches.length > 6 && <li className="fu-more"><button type="button" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${touches.length}`}</button></li>}</ol>}
 
     <div className="followup-actions conversation-actions" ref={menuRef}>
       <div className="menu-anchor">
@@ -406,5 +428,26 @@ function TouchRow({ touch, onRemove, otherThread = false, reader }: { touch: Tou
     {reader && <span className="touch-read"><button type="button" className={`touch-read-btn${read ? " on" : ""}`} onClick={() => setRead(!read)} aria-expanded={read} aria-label={read ? "Fold this email" : `Read this whole email from ${dateLabel(touch.at)}`} title={read ? "Fold" : "Read the whole email"}>{read ? <ChevronUp size={14} /> : <><BookOpen size={13} aria-hidden="true" /><span>Read</span></>}</button>{read && <button type="button" className="touch-read-btn" onClick={reader.onHistory} aria-label="Open it in the email history" title="Open in the email history"><Maximize2 size={13} /></button>}</span>}
     {onRemove && <button type="button" className="fu-remove" onClick={onRemove} aria-label={`Remove ${touch.label} from ${dateLabel(touch.at)}`} title="Remove"><X size={13} /></button>}
     {read && reader && <div className="touch-reader"><InlineMail entityId={reader.entityId} threadId={touch.threadId!} gmailId={touch.id.replace(/^g-/, "")} name={reader.name} /></div>}
+  </li>;
+}
+
+/** "3 days" / "4 weeks" between two moments. */
+function gapWords(from: string, to: string) {
+  const days = Math.max(0, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86400000));
+  return days >= 14 ? `${Math.round(days / 7)} weeks` : `${days} day${days === 1 ? "" : "s"}`;
+}
+
+/** The thread's subject and the moment you started it (your first email in it). */
+function threadRowOf(touches: Touch[], threadId: string) {
+  const mine = touches.filter((t) => t.threadId === threadId);
+  const first = mine.find((t) => t.dir === "out") || mine[0];
+  return first ? { subject: (first.detail || "").split(" — ")[0] || "(no subject)", started: first.at } : undefined;
+}
+
+function ThreadDivider({ subject, started }: { subject: string; started: string }) {
+  return <li className="thread-divider" role="separator" aria-label={`Follow-ups count from “${subject}”. Older messages are history.`}>
+    <span aria-hidden="true" />
+    <em><MailPlus size={12} aria-hidden="true" /><b title={subject}>Follow-ups count from “{subject}”</b>{started && <time dateTime={started}>{dateLabel(started)}</time>}</em>
+    <span aria-hidden="true" />
   </li>;
 }

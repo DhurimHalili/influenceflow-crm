@@ -77,6 +77,10 @@ check("followed thread wins over a newer message elsewhere", [two.thread?.id, tw
 const auto = plan([ev("2026-11-02T10:00:00", { thread_id: "real" }), ev("2026-11-03T10:00:00", { thread_id: "ooo", direction: "in", reply_kind: "auto" })]);
 check("autoresponder thread isn't picked", auto.thread?.id, "real");
 
+// A new thread after a no (Dec 8 2026 — Nicholas): the button says it's the new thread and when its 1st follow-up comes.
+const freshStart = plan([ev("2026-10-20T10:00:00", { thread_id: "old" }), ev("2026-10-21T10:00:00", { thread_id: "old", direction: "in", reply_kind: "no" }), ev("2026-11-14T09:00:00", { thread_id: "new", subject: "do they work?" })]);
+check("new thread → reply in it, said as the new thread", [freshStart.mode, freshStart.thread?.id, freshStart.status.text], ["reply", "new", "New thread today · 1st follow-up Tuesday"]);
+
 // Words.
 check("ago", [ago("2026-11-14T08:00:00", NOW), ago("2026-11-13T23:00:00", NOW), ago("2026-11-04T08:00:00", NOW), ago("2026-10-20T08:00:00", NOW)], ["today", "yesterday", "10 days ago", "3 weeks ago"]);
 check("when", [when("2026-11-14T15:30:00", NOW), when("2026-11-15T09:00:00", NOW), when("2026-11-17T09:00:00", NOW)], ["today 15:30", "tomorrow 09:00", "Tue 09:00"]);

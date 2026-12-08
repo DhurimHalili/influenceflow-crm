@@ -475,7 +475,9 @@ const DENIABLE = new Set(["contacted", "no_reply", "replied", "inbound"]);
 const BRAND_DENIABLE = new Set([...DENIABLE, "interested"]);
 const BRAND_EARLY = new Set(["contacted", "no_reply", "replied", "inbound"]);
 const deniable = (kind: "creator" | "brand", status: string) => (kind === "brand" ? BRAND_DENIABLE : DENIABLE).has(status);
-/** A new email this long after you marked them Denied reopens the conversation. */
+/** A new email this long after you marked them Denied reopens the conversation — in the SAME thread (a quick
+ *  "thanks anyway" there is not a try-again). A NEW thread you start after the no reopens it at once (owner,
+ *  Dec 8 2026 — "I wrote Nicholas a new email and the CRM didn't treat it as the new conversation"). */
 const REOPEN_AFTER_MS = 14 * 86400000;
 
 /**
@@ -496,7 +498,7 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
     ]);
     // The people at these brands: whose no closes only them, and who is still open.
     const brandIds = (brands || []).map((b) => b.id);
-    const { data: people } = brandIds.length ? await admin.from("brand_contacts").select("id, brand_id, first_name, title, email, pipeline_status").eq("user_id", userId).in("brand_id", brandIds) : { data: [] as { id: string; brand_id: string; first_name: string; title: string; email: string; pipeline_status: string }[] };
+    const { data: people } = brandIds.length ? await admin.from("brand_contacts").select("id, brand_id, first_name, title, email, pipeline_status, status_updated_at").eq("user_id", userId).in("brand_id", brandIds) : { data: [] as { id: string; brand_id: string; first_name: string; title: string; email: string; pipeline_status: string; status_updated_at: string | null }[] };
     const records = [...(creators || []).map((r) => ({ ...r, table: "creators" as const, kind: "creator" as const })), ...(brands || []).map((r) => ({ ...r, table: "brands" as const, kind: "brand" as const }))];
     for (const record of records) {
       if (record.archived_at) continue;
@@ -518,19 +520,31 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
       const general = new Set(team.filter((c) => /^shared inbox$/i.test(String(c.title || "").trim()) && c.email).map((c) => lower(c.email)));
       const closed = new Set(team.filter((c) => c.pipeline_status === "denied" && c.email).map((c) => lower(c.email)));
       const reach = new Set([...team.filter((c) => c.email).map((c) => lower(c.email)), ...(events || []).filter((e) => e.entity_id === record.id && e.direction === "out").map((e) => lower(e.counterpart))].filter(Boolean));
-      const personMoves = new Map<string, { status: string; why: string }>();
+      const personMoves = new Map<string, { status: string; why: string; at?: string }>();
       const personNos: string[] = [];
       let everyone = false;
+      // Threads seen so far (any direction): an email of yours in a thread not in here starts a new conversation.
+      const threads = new Set<string>();
       for (const ev of (events || []).filter((e) => e.entity_id === record.id)) {
         first = first || ev.at;
         const t = new Date(ev.at).getTime();
+        const newThread = ev.direction === "out" && !ev.scheduled && !!ev.thread_id && !threads.has(ev.thread_id);
+        if (ev.thread_id) threads.add(ev.thread_id);
+        // A person at a brand who said no (or you closed by hand) and gets a NEW thread from you afterwards is
+        // open again — that new thread is the conversation now (their old no stays in its own thread).
+        if (record.kind === "brand" && newThread) {
+          const to = team.find((c) => lower(c.email) === lower(ev.counterpart));
+          const now = to ? personMoves.get(to.id)?.status ?? to.pipeline_status : "";
+          const stamp = to?.status_updated_at ? new Date(to.status_updated_at).getTime() : 0;
+          if (to && now === "denied" && (personMoves.has(to.id) || t > stamp)) personMoves.set(to.id, { status: "contacted", why: ev.subject || "", at: ev.at });
+        }
         // Only mail newer than your last status change can move it.
         if (byGmail ? t < changedAt : t <= changedAt) continue;
         // An out-of-office, an emoji reaction, or their management turning it down for them, is not a reply.
         if (ev.direction === "in" && (notAReply(ev.reply_kind) || ev.reply_kind === "managed_no")) continue;
         // Writing again to someone who passed, weeks later (not a quick "thanks
         // anyway"), reopens the conversation: the follow-ups start over.
-        const reopen = status === "denied" && ev.direction === "out" && !ev.scheduled && t - sinceT >= REOPEN_AFTER_MS ? "contacted" : "";
+        const reopen = status === "denied" && ev.direction === "out" && !ev.scheduled && (newThread || t - sinceT >= REOPEN_AFTER_MS) ? "contacted" : "";
         // They clearly said no → Denied. A Denied that Gmail set from their "no"
         // goes back to Replied when they write again without saying no.
         // Brands: whose no is it, and does it close the brand?
@@ -560,13 +574,24 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
           at = ev.at > nowIso ? nowIso : ev.at;
           const via = ev.mailbox ? ` (${ev.mailbox})` : "";
           const subj = `“${ev.subject || "(no subject)"}”${via}`;
-          why = reopen ? `you emailed again after they passed — ${subj}` : saidNo ? (everyone ? `everyone you wrote to there has said no — last in ${subj}` : `they said no in ${subj}`) : interest ? `they asked for more in ${subj}` : unsaid ? `they wrote again — ${subj}` : ev.direction === "out" ? `you emailed ${subj}` : `they emailed ${subj}`;
+          why = reopen ? newThread ? `you started a new thread after they passed — ${subj}` : `you emailed again after they passed — ${subj}` : saidNo ? (everyone ? `everyone you wrote to there has said no — last in ${subj}` : `they said no in ${subj}`) : interest ? `they asked for more in ${subj}` : unsaid ? `they wrote again — ${subj}` : ev.direction === "out" ? `you emailed ${subj}` : `they emailed ${subj}`;
         }
       }
       // The people at a brand move on their own (a person's no closes only them).
       for (const [id, move] of personMoves) {
-        const { error } = await admin.from("brand_contacts").update({ pipeline_status: move.status }).eq("id", id).eq("user_id", userId);
+        const person = team.find((c) => c.id === id);
+        // Nothing to write when their stage is already this (a later email undid an earlier move in this pass).
+        if (person && person.pipeline_status === move.status) continue;
+        const patch: Record<string, unknown> = { pipeline_status: move.status };
+        // Reopened by your new thread: stamped with that email, so only newer mail moves them again.
+        if (move.at) patch.status_updated_at = move.at > nowIso ? nowIso : move.at;
+        const { error } = await admin.from("brand_contacts").update(patch).eq("id", id).eq("user_id", userId);
         if (!error && move.status === "denied") changed++;
+        if (!error && move.status === "contacted" && move.at) {
+          changed++;
+          const name = person?.first_name || person?.email || "Someone";
+          await admin.from("activities").insert({ user_id: userId, text: `Gmail: ${name} at ${record.name} is open again — you started a new thread “${move.why || "(no subject)"}”`.slice(0, 500), at: new Date().toISOString(), entity_type: "brand", entity_id: record.id });
+        }
       }
       for (const line of personNos) {
         // Logged once: the same reply is read again on later runs while the brand stays open.

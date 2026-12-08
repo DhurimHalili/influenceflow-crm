@@ -1026,3 +1026,18 @@
 /* A deleted person / brand still counted in your numbers (lib/ghosts.ts): its name, no page to open. */
 .ob-gone-name, .gone-name { color: var(--muted); font-style: italic; }
 .ob-ledger li .ob-gone-name { display: block; min-width: 0; font-weight: 650; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Several email threads: where the thread reminders follow began (above counts, below is history). */
+.touch-list > li.thread-divider { display: grid; grid-template-columns: minmax(12px, 1fr) auto minmax(12px, 1fr); align-items: center; gap: 10px; padding: 6px 0 8px; list-style: none; }
+.touch-list > li.thread-divider > span { height: 1px; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, var(--line)) 0 6px, transparent 6px 10px); }
+.touch-list > li.thread-divider > em { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 6px; min-width: 0; max-width: 100%; padding: 3px 10px; border-radius: 999px; color: var(--accent); background: var(--accent-soft); font-size: 11.5px; font-style: normal; font-weight: 600; line-height: 1.35; text-align: center; }
+/* A 200-character subject: two lines at most (the full subject is on the email row above and in the tooltip). */
+.touch-list > li.thread-divider > em b { flex: 0 1 auto; min-width: 0; font-weight: 700; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.touch-list > li.thread-divider > em time { flex: none; white-space: nowrap; font-weight: 600; opacity: .85; }
+.touch-list > li.thread-divider > em time::before { content: "· "; }
+.touch-list > li.thread-divider > em svg { flex: none; }
+@media (max-width: 520px) {
+  .touch-list > li.thread-divider { grid-template-columns: 10px minmax(0, 1fr) 10px; }
+  .touch-list > li.thread-divider > em { border-radius: 10px; }
+  .touch-list > li.thread-divider > em svg { display: none; }
+}
