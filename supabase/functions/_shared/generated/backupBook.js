@@ -183,7 +183,10 @@ function timeline(target, followups, events) {
 		});
 	}
 	if (target.record.email_followups === false) {
-		for (const t of touches) if (t.dir === "out" && t.source === "gmail") t.quiet = true;
+		for (const t of touches) if (t.dir === "out" && t.source === "gmail") {
+			t.quiet = true;
+			t.offChannel = true;
+		}
 	}
 	return touches;
 }

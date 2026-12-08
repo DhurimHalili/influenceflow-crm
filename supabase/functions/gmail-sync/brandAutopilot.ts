@@ -12,7 +12,7 @@
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { answeredInThread, brandAnswers, brandAutopilotPool, firstOut, brandHoursOf, laneId, readAutopilot, readTemplates, shiftToZone, splitLane, type Answer, type Pool, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
-import { brandLanes, rulesFrom, type Lane } from "../../../web/src/lib/followupEngine.ts";
+import { brandLanes, rulesFrom, threadPicksFrom, type Lane } from "../../../web/src/lib/followupEngine.ts";
 import { followupsPaused, modeOn, normalizeWeekend } from "../../../web/src/lib/dayMode.ts";
 import { offsetMin } from "../../../web/src/lib/zones.ts";
 import type { Brand, BrandContact, EmailEvent, Followup, FollowupRules } from "../../../web/src/types/index.ts";
@@ -21,7 +21,7 @@ import type { Hours } from "../../../web/src/lib/smartTime.ts";
 
 type Admin = SupabaseClient;
 const LIVE = ["contacted", "no_reply"];
-const BRAND_COLS = "id, name, domain, company_check, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, people_hidden";
+const BRAND_COLS = "id, name, domain, company_check, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, thread_picks, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, people_hidden";
 const EVENT_COLS = "gmail_id, thread_id, direction, entity_type, entity_id, at, created_at, mailbox, scheduled, reply_kind, message_key, in_reply_to, subject, counterpart, gone";
 const text = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const chunk = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
@@ -53,7 +53,7 @@ export async function loadBrandWorld(admin: Admin, w: World, only?: string[]): P
   let q = admin.from("brands").select(BRAND_COLS).eq("user_id", w.userId).is("archived_at", null).in("pipeline_status", LIVE);
   if (only) q = q.in("id", only.length ? only : ["00000000-0000-0000-0000-000000000000"]);
   const { data: bs } = await q.limit(3000);
-  const brands = ((bs || []) as Record<string, unknown>[]).map((b) => ({ ...b, name: text(b.name), contact_channel: text(b.contact_channel) || "email", email_followups: b.email_followups !== false })) as unknown as Brand[];
+  const brands = ((bs || []) as Record<string, unknown>[]).map((b) => ({ ...b, name: text(b.name), contact_channel: text(b.contact_channel) || "email", email_followups: b.email_followups !== false, thread_picks: threadPicksFrom(b.thread_picks) })) as unknown as Brand[];
   const ids = brands.map((b) => b.id);
   const contacts: BrandContact[] = [], events: EmailEvent[] = [], followups: Followup[] = [];
   const bounces: { to: string; at: string }[] = [];

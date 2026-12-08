@@ -117,7 +117,10 @@ export function emailPlan(o: { events: EmailEvent[]; state?: FollowupState; mail
       case "due": { const what = nextFollowupLabel(s.sent ?? s.round); return { tone: "due", text: `${what[0].toUpperCase()}${what.slice(1)} is due${s.overdueDays > 0 ? ` · ${s.overdueDays}d late` : " today"}` }; }
       case "waiting": return s.last.scheduled
         ? { tone: "wait", text: "Your next email is scheduled" }
-        : { tone: "wait", text: `You wrote ${ago(s.last.at, now)} · ${s.next === "new-thread" ? "new thread" : "follow-up"} ${dayOf(s.due, now)}` };
+        // The first email of a thread you started after others: say it's the new thread the reminders follow now.
+        : s.thread && s.thread.count > 1 && (s.sent ?? s.round) <= 1 && s.last.threadId === s.thread.active && s.next !== "new-thread"
+          ? { tone: "wait", text: `New thread ${ago(s.last.at, now)} · 1st follow-up ${dayOf(s.due, now)}` }
+          : { tone: "wait", text: `You wrote ${ago(s.last.at, now)} · ${s.next === "new-thread" ? "new thread" : "follow-up"} ${dayOf(s.due, now)}` };
       case "exhausted": return { tone: "calm", text: `Every follow-up sent · last ${ago(s.last.at, now)}` };
       case "managed": return { tone: "calm", text: "Their team declined by email — try a DM" };
       default: return { tone: "calm", text: `Last email ${ago(thread.lastAt, now)}` };
