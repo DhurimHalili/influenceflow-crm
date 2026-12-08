@@ -23,14 +23,28 @@ const pct = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? r
 const count = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.min(1e11, Math.max(0, n))) : 0; };
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\p{Cc}<>]/gu, "").trim().slice(0, max) : "");
 
-/** Same order every time: "18-24", "18 – 24", "18 to 24" → "18–24"; "65 +" → "65+". */
-export const ageLabel = (raw: string) => {
+// Age groups as printed in any language: "13–17 anos", "18 à 24 ans", "25-34 Jahre", "65 anos ou mais", "65 y más",
+// "65 et plus", "über 65", "65 lat i więcej", "65 and over", "65+ years". Years words are dropped; "or more" words mean +.
+const YEARS = String.raw`(?:years?(?:\s+old)?|yrs?|y\.?o\.?|anos|años|ans|jahre|anni|lat|jaar|år|yaş|let|éves|ani|vuotta|роки|лет|歳|세|岁)`;
+const SPAN_WORD = String.raw`(?:-|–|—|to|a|à|bis|até|hasta|al|do|tot|till|ile|до)`;
+const MORE = /\+|\b(?:and|or)\s+(?:over|older|above|up|more)\b|\bou\s+mais\b|\bo\s+más\b|\by\s+más\b|\bet\s+plus\b|\bou\s+plus\b|\bund\s+(?:älter|mehr|darüber)\b|\be\s+oltre\b|\bo\s+più\b|\bi\s+więcej\b|\bi\s+starsi\b|\ben\s+ouder\b|\boch\s+äldre\b|\bve\s+üzeri\b|\bи\s+старше\b|\bі\s+старше\b|以上|이상|\bplus\b|\bmais\b|\bmás\b|\bover\b/iu;
+const MORE_BEFORE = /^(?:over|above|über|ab|plus\s+de|mais\s+de|más\s+de|oltre|powyżej|boven|över|старше)\s+(\d{2})$/iu;
+const ageParts = (raw: string): string | null => {
   const s = raw.replace(/\s+/g, " ").trim();
-  const span = s.match(/^(\d{1,2})\s*(?:-|–|—|to)\s*(\d{1,2})$/i);
-  if (span) return `${Number(span[1])}–${Number(span[2])}`;
-  const plus = s.match(/^(\d{1,2})\s*\+$/);
-  return plus ? `${Number(plus[1])}+` : s.slice(0, 12);
+  if (!s || s.length > 40) return null;
+  const bare = s.replace(new RegExp(String.raw`\s*(?<!\p{L})${YEARS}\.?(?![\p{Script=Latin}\p{Script=Cyrillic}])\s*`, "giu"), " ").replace(/\s+/g, " ").trim();
+  const span = bare.match(new RegExp(String.raw`^(\d{1,2})\s*${SPAN_WORD}\s*(\d{1,2})$`, "iu"));
+  if (span && Number(span[1]) < Number(span[2])) return `${Number(span[1])}–${Number(span[2])}`;
+  const before = bare.match(MORE_BEFORE);
+  if (before) return `${Number(before[1])}+`;
+  const one = bare.match(/^(\d{2})\s*(.*)$/u);
+  if (one && Number(one[1]) >= 13 && MORE.test(one[2] || "") && one[2].replace(MORE, "").replace(/[\s.,]/g, "") === "") return `${Number(one[1])}+`;
+  return null;
 };
+/** Same order every time: "18-24", "18 – 24", "18 to 24", "18–24 anos" → "18–24"; "65 +", "65 anos ou mais" → "65+". */
+export const ageLabel = (raw: string) => ageParts(raw) || raw.replace(/\s+/g, " ").trim().slice(0, 12);
+/** An age group in any language, or null when the words aren't one. */
+export const ageOf = (raw: string) => ageParts(raw);
 const ageStart = (label: string) => Number(label.match(/\d+/)?.[0] ?? 999);
 
 /**
@@ -151,6 +165,29 @@ export function autoApply(a: CreatorAudience, now = Date.now()): CreatorAudience
   return approveKit(a, new Date(now).toISOString());
 }
 
+// ---- several screenshots, one audience ---------------------------------------------------------------------------
+/** How far apart two readings may be and still describe one audience (YouTube Studio: ages, gender, countries…). */
+export const READING_JOIN_DAYS = 45;
+type Reading = { at?: string; file_id?: string; top_countries?: unknown[]; age_ranges?: unknown[]; gender_female_pct?: number; gender_male_pct?: number; avg_views?: number; followers?: unknown[]; engagement_rate?: number; files?: string[]; filename?: string };
+/**
+ * A creator often sends their stats as several screenshots — one for ages, one for gender, one for countries.
+ * Each one read alone would replace the one before. A newer reading keeps what it shows and takes the rest from the
+ * reading before it when that one is at most 45 days older. Never mixes in anything older, never invents a number.
+ */
+export function joinReadings<T extends Reading>(prev: Reading | null | undefined, next: T): T {
+  if (!prev || !prev.at || !next.at || (prev.file_id && prev.file_id === next.file_id)) return next;
+  const gap = Date.parse(next.at) - Date.parse(prev.at);
+  if (!Number.isFinite(gap) || gap < 0 || gap > READING_JOIN_DAYS * 86400000) return next;
+  const has = (v: unknown) => (Array.isArray(v) ? v.length > 0 : Number(v) > 0);
+  const out: Reading & Record<string, unknown> = { ...next };
+  let took = false;
+  for (const k of ["top_countries", "age_ranges", "avg_views", "followers", "engagement_rate"] as const) if (!has(next[k]) && has(prev[k])) { out[k] = prev[k] as never; took = true; }
+  if (!has(next.gender_female_pct) && has(prev.gender_female_pct)) { out.gender_female_pct = prev.gender_female_pct; out.gender_male_pct = prev.gender_male_pct; took = true; }
+  if (!took) return next;
+  const names = [...(prev.files || (prev.filename ? [prev.filename] : [])), next.filename || ""].filter(Boolean) as string[];
+  return { ...out, files: [...new Set(names)].slice(-8) } as T;
+}
+
 /** Side by side for the yes/no: only what differs, the biggest things first. */
 export function compareAudience(mine: AudienceDraft, theirs: AudienceDraft): { label: string; mine: string; theirs: string }[] {
   const out: { label: string; mine: string; theirs: string }[] = [];
@@ -189,6 +226,16 @@ const countryIn = (label: string) => {
   return findCountry(t) || (t.length === 2 ? COUNTRIES.find((c) => c.code === t.toUpperCase()) : undefined);
 };
 
+// The words YouTube Studio, TikTok and Instagram print, in the languages creators send them in.
+const ENGAGEMENT = /engagement|\ber\b|engajamento|interacci[oó]n|interação|coinvolgimento|interakcj|betrokkenheid|etkileşim|вовлеч/u;
+const FEMALE = /female|wom[ae]n|feminin|femenin|féminin|femme|mujer|weiblich|frauen?\b|femminil|donn[ae]|kobiet|vrouw|kvinn|kadın|женск|女性|여성/u;
+const MALE = /\bmale\b|\bm[ae]n\b|masculin|homme|hombre|männlich|männer|maschil|uomin|mężczy|\bmannen\b|\bman\b|\bmän\b|erkek|мужск|男性|남성/u;
+const VIEWS = /view|visualiza|aufruf|\bvues\b|visualizzazion|wyświetle|weergave|görüntüleme|просмотр/u;
+const AVERAGE = /avg|average|per video|typical|median|ø|média|media|medio|promedio|durchschn|moyenne|średni|gemiddeld|ortalama|средн/u;
+const DURATION = /duration|time|length|duração|duración|dauer|durée|durata|tempo|tiempo|zeit|temps|czas|duur|süre|%/u;
+const SUBSCRIBERS = /subscriber|abonnent|abonnés|inscritos|suscriptor|iscritti|subskryb|abonne|подписчик/u;
+const FOLLOWERS = new RegExp(`${SUBSCRIBERS.source}|follower|fans|seguidores|obserwuj|volgers|takipçi`, "u");
+
 export type PasteResult = { draft: AudienceDraft; found: { countries: number; ages: number; gender: boolean; views: boolean; engagement: boolean; followers: number } };
 /**
  * Turns pasted text into audience numbers. Works line by line and also when a label and its % sit on separate lines
@@ -196,7 +243,7 @@ export type PasteResult = { draft: AudienceDraft; found: { countries: number; ag
  */
 export function parseAudience(text: string): PasteResult {
   const draft = emptyAudience();
-  const lines = text.replace(/\r/g, "").split(/\n|\s*[·•|]\s*|(?<=%)\s*(?:[,;]\s*|\s+(?=[A-Za-z]))/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 400);
+  const lines = text.replace(/\r/g, "").split(/\n|\s*[·•|]\s*|(?<=%)\s*(?:[,;]\s*|\s+(?=\p{L}))/u).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 400);
   let label = "";
   let gender = false;
   for (const line of lines) {
@@ -205,25 +252,27 @@ export function parseAudience(text: string): PasteResult {
     const value = pctMatch ? Number(pctMatch[2].replace(",", ".")) : NaN;
     const name = head || (pctMatch ? label : "");
     if (pctMatch && name && value >= 0 && value <= 100) {
-      const lower = name.toLowerCase();
-      const age = name.match(/(\d{2})\s*(?:-|–|—|to)\s*(\d{2})|(\d{2})\s*\+/);
-      if (/engagement|\ber\b/.test(lower)) draft.engagement_rate = value;
-      else if (/female|women|woman|weiblich|femme|mujer/.test(lower)) { draft.gender_female_pct = value; gender = true; }
-      else if (/\bmale\b|\bmen\b|\bman\b|männlich|homme|hombre/.test(lower)) { draft.gender_male_pct = value; gender = true; }
-      else if (age) draft.age_ranges.push({ range: ageLabel(age[0]), pct: value });
-      else { const c = countryIn(name); if (c) draft.top_countries.push({ country: c.name, pct: value }); }
+      // "Estados Unidos 322 116 14,6%": the label is the words before the numbers of other columns.
+      const words = name.replace(/^[\s☐☑✓✔□■▢-]+/u, "").replace(/(?:\s+[\d.,:]+)+$/u, "").trim();
+      const lower = words.toLowerCase();
+      const age = ageOf(words) || ageOf(lower.replace(/^(?:age|idade|edad|âge|alter|età|wiek)\s*/u, ""));
+      if (ENGAGEMENT.test(lower)) draft.engagement_rate = value;
+      else if (FEMALE.test(lower)) { draft.gender_female_pct = value; gender = true; }
+      else if (MALE.test(lower)) { draft.gender_male_pct = value; gender = true; }
+      else if (age) draft.age_ranges.push({ range: age, pct: value });
+      else { const c = countryIn(words); if (c) draft.top_countries.push({ country: c.name, pct: value }); }
       label = "";
       continue;
     }
     const big = line.match(new RegExp(String.raw`^(.*?)[\s:=\-–—]*${NUM}\s*([a-z ]*)$`, "i"));
     const words = (big ? `${big[1]} ${big[4] || ""}` : line).toLowerCase();
-    if (big && /view/.test(words) && /avg|average|per video|typical|median|ø/.test(words) && !/duration|time|length|%/.test(words)) { draft.avg_views = readNumber(big[2], big[3]); label = ""; continue; }
-    if (big && /subscriber|follower|fans|abonnent/.test(words)) {
-      const platform = PLATFORM_WORDS.find(([, re]) => re.test(words))?.[0] || (/subscriber|abonnent/.test(words) ? "YouTube" : "");
+    if (big && VIEWS.test(words) && AVERAGE.test(words) && !DURATION.test(words)) { draft.avg_views = readNumber(big[2], big[3]); label = ""; continue; }
+    if (big && FOLLOWERS.test(words)) {
+      const platform = PLATFORM_WORDS.find(([, re]) => re.test(words))?.[0] || (SUBSCRIBERS.test(words) ? "YouTube" : "");
       if (platform) { draft.followers = [...draft.followers.filter((f) => f.platform !== platform), { platform, count: readNumber(big[2], big[3]) }]; label = ""; continue; }
     }
     // A line with only a label ("United States", "18-24", "Female"): its % is on the next line.
-    label = /\d{3,}/.test(line) && !/\d{2}\s*(?:-|–|—|to)\s*\d{2}|\d{2}\s*\+/.test(line) ? "" : line;
+    label = /\d{3,}/.test(line) && !ageOf(line) ? "" : line;
   }
   // Female only → male follows; male only → female follows.
   if (gender && !draft.gender_female_pct && draft.gender_male_pct) { draft.gender_female_pct = round2(100 - draft.gender_male_pct); delete draft.gender_male_pct; }

@@ -91,6 +91,9 @@ eq("money mentions: durations and years aren't prices", moneyMentions("A 60-90 s
 eq("money mentions: thanks email", moneyMentions("Thanks, sounds good! Talk soon."), 0);
 eq("audience stated", statesAudience("My audience is 68% US, mostly 18-24, 70% male"), true);
 eq("no audience in a plain reply", statesAudience("Sure, sending the kit now"), false);
+eq("audience stated in Portuguese", statesAudience("O meu público é 97,8% masculino e 40,1% tem 25–34 anos"), true);
+eq("audience stated in German", statesAudience("Meine Zuschauer: 62 % Deutschland, 80 % männlich"), true);
+eq("a foreign word inside another word isn't audience talk", statesAudience("Our alternative pays 20% more"), false);
 
 // ---- read against the negotiation so far (no format named) ----
 const vs = (body: string, offers: [string, number][], asking: Record<string, number>) => { const r = readAgainstOffer(body, { offers: offers.map(([key, amount]) => ({ key: key as "video", amount })), asking }); return { agreed: r.agreed.map((h) => [h.key, h.amount]), countered: r.countered.map((h) => [h.key, h.amount]) }; };

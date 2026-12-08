@@ -226,10 +226,12 @@ export function moneyMentions(body: string): number {
 }
 
 /** Audience numbers the sender states (shares, ages, countries) — worth reading when nothing is verified yet. */
-export const statesAudience = (body: string) => /\b\d{1,3}(?:[.,]\d+)?\s?%/.test(ownText(body)) && /\b(audience|demographic|viewers?|followers?|age|female|male|women|men|countr(?:y|ies)|us|uk|usa|tier)\b/i.test(ownText(body));
+export const statesAudience = (body: string) => /\b\d{1,3}(?:[.,]\d+)?\s?%/.test(ownText(body)) && (/\b(audience|demographic|viewers?|followers?|age|female|male|women|men|countr(?:y|ies)|us|uk|usa|tier)\b/i.test(ownText(body)) || AUDIENCE_ABROAD.test(ownText(body)));
+// Audience talk in the languages creators write in (Portuguese, Spanish, German, French, Italian, Polish, Dutch, Turkish).
+const AUDIENCE_ABROAD = /(?<!\p{L})(público|publico|audiência|audiencia|espectadores|seguidores|inscritos|idade|edad|feminino|femenino|masculino|países|paises|publikum|zuschauer|abonnenten|altersgruppen?|weiblich|männlich|länder|spectateurs|abonnés|âge|féminin|masculin|pubblico|iscritti|età|femminile|maschile|paesi|widzowie|odbiorcy|wiek|kobiety|mężczyźni|kraje|kijkers|volgers|leeftijd|izleyici|takipçi|yaş|kadın|erkek|ülke)(?!\p{L})/iu;
 
 /** Does the email look like it talks about money or audience at all? (saves AI calls) */
-export const mentionsMoneyOrAudience = (body: string) => /[$€£]|\d\s?(usd|eur|gbp|bucks)\b|\b(usd|eur|gbp|rate|rates|price|pricing|fee|cost|charge|budget|media\s?kit|demographic|audience|countries|age|female|male|views|subscribers|followers)\b/i.test(ownText(body));
+export const mentionsMoneyOrAudience = (body: string) => /[$€£]|\d\s?(usd|eur|gbp|bucks)\b|\b(usd|eur|gbp|rate|rates|price|pricing|fee|cost|charge|budget|media\s?kit|demographic|audience|countries|age|female|male|views|subscribers|followers)\b/i.test(ownText(body)) || statesAudience(body);
 
 /** The amount is literally written in the sender's own words ("4,500", "4.5k", "4500") — what an AI reports must be on the page. */
 export const saysAmount = (body: string, amount: number) => {

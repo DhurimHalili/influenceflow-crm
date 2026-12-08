@@ -229,6 +229,8 @@ export interface AudienceSnapshot {
   /** Verified: the file it came from. */
   file_id?: string;
   filename?: string;
+  /** Verified from several files (screenshots of ages, gender, countries…): every file it was put together from. */
+  files?: string[];
   kind?: string;
   /** Their words: the email subject it came from. */
   subject?: string;

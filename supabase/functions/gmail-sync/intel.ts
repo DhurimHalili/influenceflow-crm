@@ -5,6 +5,7 @@ import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
 import { backfillList, dropRepeatOffers, negotiate, normalizeRateHistory, normalizeRateMeta, offerEvent, openOffers, reanchor, setListPrices, theirPrices, type RateEvent, type RateKey, type RateMetaMap, type Rates } from "../_shared/negotiation.ts";
 import { isPlainYes, mentionsMoneyOrAudience, moneyMentions, ownText, readAgainstOffer, readMine, readOffer, readPrices, saysAmount, statesAudience, type PriceHit } from "../_shared/priceReader.ts";
 import { listPrice } from "../_shared/negotiation.ts";
+import { joinReadings } from "../../../web/src/lib/audience.ts";
 
 // What a creator's email adds to their CRM profile:
 //   • attachments that are a media kit / rate card / stats screenshot: PDF or
@@ -243,7 +244,8 @@ class Profile {
   setAudience(slot: "verified" | "claimed", block: Record<string, unknown>, at: string) {
     const prev = this.audience[slot] as { at?: string } | undefined;
     if (prev?.at && prev.at > at) return false; // a newer kit/claim already there
-    this.audience[slot] = block; this.touched = true; this.audienceSlots.add(slot);
+    // Stats sent as several screenshots (ages, gender, countries): each adds its part instead of wiping the others.
+    this.audience[slot] = slot === "verified" ? joinReadings(prev, block) : block; this.touched = true; this.audienceSlots.add(slot);
     return true;
   }
   async save() {

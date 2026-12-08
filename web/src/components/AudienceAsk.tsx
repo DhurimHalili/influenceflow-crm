@@ -6,7 +6,7 @@ import { useToast } from "../contexts/ToastContext";
 import { approveKit, autoApply, compareAudience, declineKit, type Review } from "../lib/audience";
 import { useAudienceAsks, type AudienceAsk } from "../hooks/useAudienceAsks";
 import { freeStage, stageBusy, STAGE_FREE, takeStage } from "../lib/popupStage";
-import { dateLabel, pctText } from "../lib/utils";
+import { dateKeep, pctText } from "../lib/utils";
 import type { AudienceSnapshot, Creator } from "../types";
 
 // "New media kit — use it?" A kit that arrives while your own audience numbers are on file waits for your yes or
@@ -119,7 +119,7 @@ function AudiencePopup({ ask, more, onYes, onNo, onLater, onOpen }: { ask: Audie
       <div className="bp-body">
         <span className="bp-eyebrow ap-eyebrow">New {kitWord(review.snap.kind)}{more ? ` · ${more} more waiting` : ""}</span>
         <h2 id="ap-title">{creator.name} sent new audience numbers.</h2>
-        <p id="ap-lead" className="bp-lead">You entered your own numbers{mine?.at ? ` on ${dateLabel(mine.at)}` : ""}, so they stay until you choose. Their {kitWord(review.snap.kind)}{review.snap.filename ? <> (<b>{review.snap.filename}</b>)</> : null} from {dateLabel(review.snap.at)} says:</p>
+        <p id="ap-lead" className="bp-lead">You entered your own numbers{mine?.at ? ` on ${dateKeep(mine.at)}` : ""}, so they stay until you choose. Their {kitWord(review.snap.kind)}{review.snap.filename ? <> (<b>{review.snap.filename}</b>)</> : null} from {dateKeep(review.snap.at)} says:</p>
         {diff.length > 0 && <div className="aud-diff ap-diff" role="table" aria-label="Your numbers next to theirs">
           <div role="row" className="aud-diff-head"><span role="columnheader">What changes</span><span role="columnheader">Yours</span><span role="columnheader">Theirs</span></div>
           {diff.slice(0, 5).map((d) => <div role="row" key={d.label}><span role="cell">{d.label}</span><span role="cell" className="mine">{d.mine}</span><span role="cell" className="theirs"><ArrowRight size={11} aria-hidden="true" />{d.theirs}</span></div>)}

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import { AGE_BUCKETS, cleanAudience, emptyAudience, FOLLOWER_PLATFORMS, hasNumbers, mergePaste, parseAudience, pasteSummary, shareTotal, type AudienceDraft } from "../lib/audience";
 import { findCountry } from "../lib/countries";
 import { SOCIAL_META } from "../lib/socials";
-import { compact, dateLabel, pctText } from "../lib/utils";
+import { compact, dateKeep, pctText } from "../lib/utils";
 import type { Creator, ManualAudience, SocialPlatform } from "../types";
 import { AudienceCard } from "./AudienceCard";
 import { CountryPicker } from "./CountryPicker";
@@ -104,9 +104,9 @@ export function AudienceEditor({ creator, open, start, onClose, onSave }: { crea
   const sources = useMemo(() => {
     const yt = fromYouTube(creator);
     return [
-      a?.manual && hasNumbers(a.manual) ? { id: "mine" as const, label: "Your numbers", sub: a.manual.at ? dateLabel(a.manual.at) : "", icon: <Sparkles size={13} />, draft: copyOf(a.manual), basedOn: (a.manual.based_on || "") as ManualAudience["based_on"] } : null,
-      a?.verified && hasNumbers(a.verified) ? { id: "verified" as const, label: "Their media kit", sub: dateLabel(a.verified.at), icon: <BadgeCheck size={13} />, draft: copyOf(a.verified), basedOn: "verified" as const } : null,
-      a?.claimed && hasNumbers(a.claimed) ? { id: "claimed" as const, label: "Their email", sub: dateLabel(a.claimed.at), icon: <MessageSquareQuote size={13} />, draft: copyOf(a.claimed), basedOn: "claimed" as const } : null,
+      a?.manual && hasNumbers(a.manual) ? { id: "mine" as const, label: "Your numbers", sub: a.manual.at ? dateKeep(a.manual.at) : "", icon: <Sparkles size={13} />, draft: copyOf(a.manual), basedOn: (a.manual.based_on || "") as ManualAudience["based_on"] } : null,
+      a?.verified && hasNumbers(a.verified) ? { id: "verified" as const, label: "Their media kit", sub: dateKeep(a.verified.at), icon: <BadgeCheck size={13} />, draft: copyOf(a.verified), basedOn: "verified" as const } : null,
+      a?.claimed && hasNumbers(a.claimed) ? { id: "claimed" as const, label: "Their email", sub: dateKeep(a.claimed.at), icon: <MessageSquareQuote size={13} />, draft: copyOf(a.claimed), basedOn: "claimed" as const } : null,
       hasNumbers(yt) ? { id: "youtube" as const, label: "YouTube numbers", sub: "views, engagement, subscribers", icon: <Youtube size={13} />, draft: yt, basedOn: "youtube" as const } : null,
       { id: "blank" as const, label: "Blank", sub: "type everything", icon: <Plus size={13} />, draft: emptyAudience(), basedOn: "" as const },
     ].filter((s): s is NonNullable<typeof s> => !!s);

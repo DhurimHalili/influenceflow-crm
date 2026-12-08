@@ -1,7 +1,7 @@
 import { BadgeCheck, MessageSquareQuote, PenLine, ShieldAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { SOCIAL_META } from "../lib/socials";
-import { compact, dateLabel, malePct, pctText } from "../lib/utils";
+import { compact, dateKeep, malePct, pctText } from "../lib/utils";
 import type { AudienceSnapshot, ManualAudience, SocialPlatform } from "../types";
 import { SocialGlyph } from "./SocialIcon";
 
@@ -24,15 +24,17 @@ export function AudienceCard({ snap, variant, title, sub, actions, children }: {
   const mine = snap as ManualAudience;
   const heading = title || (variant === "mine" ? "Your numbers" : variant === "verified" ? "Verified" : "Their words");
   const detail = sub ?? (variant === "mine"
-    ? ["Set by you", snap.at ? dateLabel(snap.at) : "", BASED[mine.based_on || ""] || ""].filter(Boolean).join(" · ")
+    ? ["Set by you", snap.at ? dateKeep(snap.at) : "", BASED[mine.based_on || ""] || ""].filter(Boolean).join(" · ")
     : variant === "verified"
-      ? `From their ${snap.kind === "stats_screenshot" ? "stats screenshot" : "media kit"}${snap.filename ? ` · ${snap.filename}` : ""}${snap.at ? ` · ${dateLabel(snap.at)}` : ""}`
-      : `Said in an email${snap.subject ? ` (“${snap.subject}”)` : ""}${snap.at ? ` · ${dateLabel(snap.at)}` : ""}`);
+      ? (snap.files?.length || 0) > 1
+        ? `From ${snap.files!.length} of their ${snap.kind === "stats_screenshot" ? "stats screenshots" : "files"}${snap.at ? ` · latest ${dateKeep(snap.at)}` : ""}`
+        : `From their ${snap.kind === "stats_screenshot" ? "stats screenshot" : "media kit"}${snap.filename ? ` · ${snap.filename}` : ""}${snap.at ? ` · ${dateKeep(snap.at)}` : ""}`
+      : `Said in an email${snap.subject ? ` (“${snap.subject}”)` : ""}${snap.at ? ` · ${dateKeep(snap.at)}` : ""}`);
   const empty = !snap.avg_views && !snap.engagement_rate && !snap.followers.length && !snap.top_countries.length && !snap.age_ranges.length && !female;
   return <div className={`aud-card is-${variant === "mine" ? "mine" : variant === "verified" ? "verified" : "claimed"}`}>
     <div className="aud-head">
       <span className="aud-head-icon" aria-hidden="true">{variant === "mine" ? <PenLine size={15} /> : variant === "verified" ? <BadgeCheck size={16} /> : <MessageSquareQuote size={16} />}</span>
-      <div><strong>{heading}</strong><small>{detail}</small></div>
+      <div><strong>{heading}</strong><small title={variant === "verified" && (snap.files?.length || 0) > 1 ? snap.files!.join(", ") : undefined}>{detail}</small></div>
       {actions && <div className="aud-head-actions">{actions}</div>}
     </div>
     {variant === "claimed" && <p className="aud-caution"><ShieldAlert size={13} /> Not proven — only the creator's own words. Ask for a media kit or an analytics screenshot before you pitch these numbers.</p>}
