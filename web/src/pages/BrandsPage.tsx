@@ -169,7 +169,7 @@ const [market, setMarket] = useSessionState("brands.market", "all"); const [sour
         && (based === "all" || (based === "unknown" ? !homes.get(item.id) : homes.get(item.id)?.code === based))
         && (tierPick === "all" || (tierPick === "sponsors" ? (tiers.get(item.id)?.sp.creators || 0) > 0 : tiers.get(item.id)?.tier === tierPick))
         && peopleOk(people.get(item.id) || 0) && talkOk(item.id) && reachOk(item)
-        && (followFilter === "all" || (() => { const k = chase.byId.get(item.id)?.state.kind; return followFilter === "no" ? chase.no.has(item.id) : followFilter === "parked" ? k === "due" || (chase.today.sendingPaused && k === "reply-needed") : followFilter === "due" ? k === "due" : followFilter === "reply" ? k === "reply-needed" : followFilter === "attention" ? k === "due" || k === "reply-needed" : followFilter === "reach" ? k === "reach-back" : followFilter === "cancel" ? !!chase.byId.get(item.id)?.state.cancel : k === "waiting"; })());
+        && (followFilter === "all" || (() => { const k = chase.byId.get(item.id)?.state.kind; return followFilter === "no" ? chase.no.has(item.id) : followFilter === "parked" ? chase.parkedIds.has(item.id) : followFilter === "due" ? k === "due" : followFilter === "reply" ? k === "reply-needed" : followFilter === "attention" ? k === "due" || k === "reply-needed" : followFilter === "reach" ? k === "reach-back" : followFilter === "cancel" ? !!chase.byId.get(item.id)?.state.cancel : k === "waiting"; })());
     }).sort((a, b) => {
       // Possible duplicates are pinned to the top, side by side, until they're fixed.
       const dupKey = (id: string) => { const g = dups.byId.get(id); return g?.strong ? g.key : ""; };

@@ -109,6 +109,7 @@ function rulesFrom(value) {
 		],
 		holidays,
 		gap_unit: unit(v.gap_unit, "business"),
+		gap_days_off: v.gap_days_off === true,
 		reach_back_days: int(v.reach_back_days, 0, 365, 30),
 		reach_back_unit: unit(v.reach_back_unit, "calendar"),
 		thread_cap: int(v.thread_cap, 0, 12, 4),
@@ -1316,8 +1317,14 @@ var titleRows = (title, note) => [[{
 	s: S.note
 }]];
 var unitName = (u) => u === "calendar" ? "Every day" : "Business days";
+/** The follow-up wait's day type: every day with weekends skipped reads "Weekdays" (the app's `gap_days_off` off). */
+var followUnitName = (r) => r.gap_unit === "calendar" ? r.gap_days_off ? "Every day" : "Weekdays" : "Business days";
+/** That many weekdays after `last`, weekends never counting (Fri + 3 → Wed); 0 = the next weekday from `last`. */
+var weekdays = (last, wait) => `IF(${wait}>0,WORKDAY(${last},${wait}),WORKDAY(${last}-1,1))`;
 /** A wait after `last`, counted the way Settings says (same as the app's addDays). */
-var after = (last, wait, unit) => `IF(${unit}="Every day",WORKDAY(${last}+${wait}-1,1),WORKDAY(${last},${wait}+1))`;
+var after = (last, wait, unit) => `IF(${unit}="Every day",WORKDAY(${last}+${wait}-1,1),IF(${unit}="Weekdays",${weekdays(last, wait)},WORKDAY(${last},${wait}+1)))`;
+/** A follow-up gap (the app's dueDate): every day = exactly that many days later; weekdays skip weekends (Fri + 3 → Wed). */
+var afterFollowup = (last, wait, unit) => `IF(${unit}="Every day",${last}+${wait},IF(${unit}="Weekdays",${weekdays(last, wait)},WORKDAY(${last},${wait}+1)))`;
 function crmWorkbook(input) {
 	const { sheets, names, active } = crmWorkbookSheets(input);
 	return buildRichXlsx(sheets, names, { active });
@@ -1461,7 +1468,7 @@ function crmWorkbookSheets(input) {
 			v: "Follow-up waits count",
 			s: S.label
 		}, {
-			v: unitName(input.rules.gap_unit ?? "business"),
+			v: followUnitName(input.rules),
 			s: S.input
 		}],
 		[{
@@ -1472,7 +1479,7 @@ function crmWorkbookSheets(input) {
 			s: S.input
 		}],
 		[{
-			v: "Business days: Mon–Fri. With business days a follow-up is due on the business day after the wait; with every day, that many days later (moved to Monday when it lands on a weekend).",
+			v: "Business days: Mon–Fri. With business days a follow-up is due on the business day after the wait; with weekdays, that many days later with weekends not counted (Friday + 3 = Wednesday); with every day, that many days later — a follow-up counts weekends too (Friday + 1 = Saturday), the new thread moves to Monday when it lands on a weekend.",
 			s: S.note
 		}]
 	];
@@ -1560,8 +1567,12 @@ function crmWorkbookSheets(input) {
 		[
 			"UnitList",
 			"Days count as",
-			["Business days", "Every day"],
-			2
+			[
+				"Business days",
+				"Weekdays",
+				"Every day"
+			],
+			3
 		]
 	];
 	const LIST_ROW = 15;
@@ -1723,7 +1734,7 @@ function crmWorkbookSheets(input) {
 			lastNT: `IF(${A}="","",_xlfn.MAXIFS(LogDate,LogWho,${A},LogDir,"Sent",LogKind,"New thread",LogWait,"<>Scheduled"))`,
 			round: `IF(${A}="","",COUNTIFS(LogWho,${A},LogDir,"Sent",LogWait,"<>Scheduled",LogDate,">"&MAX(N(${lin}),N(${lnt})))+IF(AND(N(${lnt})>0,N(${lnt})>=N(${lin})),1,0))`,
 			fu: `IF(${A}="","",MAX(0,N(${rd})-1))`,
-			next: `IF(OR(${A}="",${arch}="yes",${st}="Denied",${st}="Signed",${st}="Roster"),"",IF(N(${wq})>0,${nw},IF(OR(${last}="",AND(${lin}<>"",N(${lin})>N(${last}))),"",IF(N(${fu})>=ThreadCap,${after(last, "ThreadWait", "ThreadCount")},${after(last, `CHOOSE(MAX(1,MIN(N(${rd}),4)),WaitFirst,WaitSecond,WaitThird,WaitLater)`, "WaitCount")}))))`,
+			next: `IF(OR(${A}="",${arch}="yes",${st}="Denied",${st}="Signed",${st}="Roster"),"",IF(N(${wq})>0,${nw},IF(OR(${last}="",AND(${lin}<>"",N(${lin})>N(${last}))),"",IF(N(${fu})>=ThreadCap,${after(last, "ThreadWait", "ThreadCount")},${afterFollowup(last, `CHOOSE(MAX(1,MIN(N(${rd}),4)),WaitFirst,WaitSecond,WaitThird,WaitLater)`, "WaitCount")}))))`,
 			step: `IF(${A}="","",IF(OR(${arch}="yes",${st}="Denied",${st}="Signed",${st}="Roster"),"—",IF(N(${wq})>0,"Scheduled",IF(${last}="",IF(${lin}<>"","Reply needed",IF(OR(${st}="New",${st}=""),"Write first email","—")),IF(AND(${lin}<>"",N(${lin})>N(${last})),"Reply needed",IF(N(${nx})<=TODAY(),IF(N(${fu})>=ThreadCap,"Start new thread","Follow up now"),"Waiting"))))))`
 		};
 	};
@@ -3425,7 +3436,7 @@ function crmWorkbookSheets(input) {
 		validations: [{
 			sqref: "B11:B12",
 			list: "UnitList",
-			error: "Pick Business days or Every day"
+			error: "Pick Business days, Weekdays or Every day"
 		}]
 	};
 	const importSheet = (name, headers, rows) => {

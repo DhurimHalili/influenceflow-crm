@@ -6,7 +6,7 @@ import { brandRulesOf } from "../lib/prefs";
 import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
 import { useChase, useDayMode, type DayInfo } from "../hooks/useChase";
-import { businessDaysBetween, CHANNEL_LABELS, flagFor, NICE_DONE, lastLabel, lateWords, nextFollowupLabel, type Flag, sendsAt, SNOOZE_OFF, threadWindow, type FollowupState, whoTail, type Touch, waitWords } from "../lib/followupEngine";
+import { businessDaysBetween, CHANNEL_LABELS, dueBy, flagFor, NICE_DONE, lastLabel, lateWords, nextFollowupLabel, type Flag, sendsAt, SNOOZE_OFF, threadWindow, type FollowupState, whoTail, type Touch, waitWords } from "../lib/followupEngine";
 import { dateLabel, daysAgoLabel, dayKey, stampLabel } from "../lib/utils";
 import type { Brand, Creator } from "../types";
 import { Button, Modal } from "./ui";
@@ -28,6 +28,11 @@ export function dayFlag(state: FollowupState, today: DayInfo): Flag | null {
   if (today.followupsPaused && state.kind === "due") {
     const thread = state.next === "new-thread";
     return { tone: "parked", short: `${thread ? "New thread" : "Follow up"} ${today.resumeShort}${whoTail(state)}`, long: `${why}. ${thread ? "The fresh thread" : `Your ${nextFollowupLabel(state.sent ?? state.round)}`} is first on ${today.resume}'s list — leave it, or write it now and schedule it in Gmail for ${today.resume} morning (a scheduled email counts as done).` };
+  }
+  // Not due yet, but it comes due by the next working day: it's on that day's list, so it reads the same.
+  if (today.followupsPaused && state.kind === "waiting" && dueBy(state, today.resumeKey)) {
+    const thread = state.next === "new-thread";
+    return { tone: "parked", short: `${thread ? "New thread" : "Follow up"} ${today.resumeShort}${whoTail(state)}`, long: `${why}. ${thread ? "The fresh thread" : `Your ${nextFollowupLabel(state.sent ?? state.round)}`} comes due ${today.resume}, so it's on ${today.resume}'s list — leave it, or write it now and schedule it in Gmail for ${today.resume} morning (a scheduled email counts as done).` };
   }
   if (today.sendingPaused && state.kind === "reply-needed") return { tone: "parked", short: `Reply ${today.replyResumeShort}${whoTail(state)}`, long: `${why}. They're waiting on you — answer ${today.replyResume}, or write it now and schedule it for ${today.replyResume} morning.` };
   return flag;

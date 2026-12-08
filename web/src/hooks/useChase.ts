@@ -2,7 +2,8 @@ import { useMemo, useSyncExternalStore } from "react";
 import { shared } from "../lib/shared";
 import type { Brand, BrandContact, Creator, EmailEvent, Followup, FollowupRules } from "../types";
 import { useData } from "../contexts/DataContext";
-import { chaseList, type Chase } from "../lib/followupEngine";
+import { chaseList, dueBy, type Chase } from "../lib/followupEngine";
+import { dayKey } from "../lib/days";
 import { dayShort, dayWord, followupsPaused, followupsResume, modeOn, normalizeWeekend, sendingPaused, sendingResumes, type DayMode } from "../lib/dayMode";
 import { mailboxesByRecord } from "../lib/mailboxOf";
 import { brandRulesOf, DEFAULT_FOLLOWUP_RULES } from "../lib/prefs";
@@ -46,6 +47,8 @@ export type DayInfo = {
   /** "Monday" / "tomorrow" and "Mon": when parked follow-ups come back. */
   resume: string;
   resumeShort: string;
+  /** That day's key (YYYY-MM-DD): follow-ups due by then are its list. */
+  resumeKey: string;
   /** When replies can go out again (scout days). */
   replyResume: string;
   replyResumeShort: string;
@@ -69,7 +72,7 @@ function dayInfoFor(weekend: unknown, day: string): DayInfo {
     const w = normalizeWeekend(weekend as Parameters<typeof normalizeWeekend>[0]);
     const mode = modeOn(now, w);
     const r = followupsResume(now, w), rr = sendingResumes(now, w);
-    return { mode, followupsPaused: followupsPaused(mode), sendingPaused: sendingPaused(mode), resume: dayWord(r, now), resumeShort: dayShort(r), replyResume: dayWord(rr, now), replyResumeShort: dayShort(rr) };
+    return { mode, followupsPaused: followupsPaused(mode), sendingPaused: sendingPaused(mode), resume: dayWord(r, now), resumeShort: dayShort(r), resumeKey: dayKey(r), replyResume: dayWord(rr, now), replyResumeShort: dayShort(rr) };
   })();
   dayCache = { key, info };
   return info;
@@ -85,8 +88,10 @@ const chaseOf = shared((creators: Creator[], brands: Brand[], followups: Followu
     // lists say when it comes back ("Monday").
     const due = today.followupsPaused ? [] : dueAll;
     const reply = today.sendingPaused ? [] : replyAll;
-    /** Follow-ups (and on a scout day, replies) waiting for the next working day. */
-    const parked = { due: today.followupsPaused ? dueAll : [], reply: today.sendingPaused ? replyAll : [] };
+    /** Follow-ups (and on a scout day, replies) waiting for the next working day: everything that day's list will
+     *  hold — due now, and what comes due by then — so Saturday's number is Monday's number. */
+    const parked = { due: today.followupsPaused ? list.filter((c) => dueBy(c.state, today.resumeKey)) : [], reply: today.sendingPaused ? replyAll : [] };
+    const parkedIds = new Set([...parked.due, ...parked.reply].map((c) => c.id));
     /** A scheduled follow-up would go out after their reply: cancel it in Gmail. */
     const cancel = list.filter((c) => !!c.state.cancel);
     /** Management / an autoresponder declined by email: reach them on another channel. */
@@ -107,7 +112,7 @@ const chaseOf = shared((creators: Creator[], brands: Brand[], followups: Followu
     }
     /** Which mailbox each record is emailed from (where the conversation runs now, and every one that ever wrote). */
     const boxes = mailboxesByRecord(list);
-    return { list, byId, due, reply, cancel, managed, reach, rules, today, parked, no, boxes };
+    return { list, byId, due, reply, cancel, managed, reach, rules, today, parked, parkedIds, no, boxes };
 });
 
 const NO_EVENTS: EmailEvent[] = [];

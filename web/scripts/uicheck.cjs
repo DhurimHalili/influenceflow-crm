@@ -8,7 +8,9 @@
 // Fake Supabase for screenshots: serves fixtures for the app's REST reads; everything else answers empty.
 const { chromium } = require('playwright');
 const U = '11111111-1111-4111-8111-111111111111';
-const now = Date.now(); const day = 86400000;
+// FIXNOW=<iso>: the fake data is laid out around this moment (default: now). CLOCK=<iso>: the browser's own clock
+// (Europe/Budapest), e.g. a Saturday vs the Monday after over the same data.
+const now = process.env.FIXNOW ? Date.parse(process.env.FIXNOW) : Date.now(); const day = 86400000;
 const iso = (ms) => new Date(ms).toISOString();
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const jwt = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: U, role: 'authenticated', exp: Math.floor(now / 1000) + 86400, email: 'demo@example.com', aud: 'authenticated' })}.sig`;
@@ -208,6 +210,20 @@ if (process.env.FIX) {
       events.push({ ...ev('out', 1, 'c8', 'c8@mail.com', 'th-c8'), entity_type: 'creator', subject: 'Quick idea for your channel' });
     }
   }
+  // WEEKEND=1 (Dec 8 2026 — "on the weekend it said 8 for Monday, on Monday I had 30"): first emails sent on
+  // Thursday (due Monday), Friday (due Tuesday) and Tuesday (due already). Run with FIXNOW on a Saturday and CLOCK on that
+  // Saturday, then on the Monday after: "Waiting for Monday N" must equal Monday's "Follow up now N".
+  // DAYSOFF=off|on (Dec 8 2026): influencer follow-ups on "Same time", weekends not counted / counted — Settings shows the switch.
+  if (process.env.DAYSOFF) profile.preferences.followup_rules = { gaps: [1, 2, 3], then: 2, gap_unit: 'calendar', gap_days_off: process.env.DAYSOFF === 'on' };
+  if (process.env.WEEKEND) {
+    profile.preferences.weekend = { saturday: 'light', sunday: 'scout' };
+    profile.preferences.followup_rules = { gaps: [1, 1, 1], then: 1, gap_unit: 'business' };
+    const sent = (id, name, at) => { creators.push(cr(id, name, 'contacted', { date_contacted: at.slice(0, 10) })); events.push({ ...ev('out', 0, id, `${id}@mail.com`, `th-${id}`), at, entity_type: 'creator', subject: 'Quick idea for your channel' }); };
+    sent('w1', 'Thursday Tess', '2026-12-03T10:00:00+01:00');
+    sent('w2', 'Thursday Theo', '2026-12-03T18:30:00+01:00');
+    sent('w3', 'Friday Fran', '2026-12-04T11:00:00+01:00');
+    sent('w4', 'Tuesday Tom', '2026-12-01T09:00:00+01:00');
+  }
 }
 // The AI prompt's answer (Dec 3 2026), as copied from Gemini — edge data: someone already saved (fills a LinkedIn),
 // a 200-character title, a long reason, a masked LinkedIn name, both kinds of Undecided, an email from the company's
@@ -273,7 +289,8 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
   for (const w of widths) {
     // UA=ios / UA=android: a phone's browser (the mail-app chooser and phone-only paths); default = a computer.
     const UAS = { ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36' };
-    const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1, ...(UAS[process.env.UA] ? { userAgent: UAS[process.env.UA] } : {}) });
+    const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1, ...(UAS[process.env.UA] ? { userAgent: UAS[process.env.UA] } : {}), ...(process.env.CLOCK ? { timezoneId: 'Europe/Budapest' } : {}) });
+    if (process.env.CLOCK) await ctx.clock.setFixedTime(new Date(process.env.CLOCK));
     // SIGNEDOUT=1: nothing saved (the login page). EXPIRED=1: a saved sign-in whose access token ran out while the
     // phone slept — the app must refresh it before opening (with LAG=ms, a phone network).
     if (!process.env.SIGNEDOUT) await ctx.addInitScript(([tok, u, exp]) => { localStorage.setItem('sb-fake-auth-token', JSON.stringify({ access_token: tok, refresh_token: 'r', token_type: 'bearer', expires_in: 86400, expires_at: exp ? Math.floor(Date.now() / 1000) - 60 : Math.floor(Date.now() / 1000) + 86400, user: u })); }, [jwt, user, !!process.env.EXPIRED]);

@@ -131,9 +131,9 @@ const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const ORD = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] || "th"}`;
 
 /** Business days or every day — one switch per wait. */
-function UnitSwitch({ value, onChange, label }: { value: DayUnit; onChange: (u: DayUnit) => void; label: string }) {
+function UnitSwitch({ value, onChange, label, every = "Every day" }: { value: DayUnit; onChange: (u: DayUnit) => void; label: string; every?: string }) {
   return <span className="unit-switch" role="radiogroup" aria-label={label}>
-    {([["business", "Business days"], ["calendar", "Every day"]] as const).map(([u, text]) => <button type="button" key={u} role="radio" aria-checked={value === u} className={value === u ? "on" : ""} onClick={() => onChange(u)}>{text}</button>)}
+    {([["business", "Business days"], ["calendar", every]] as const).map(([u, text]) => <button type="button" key={u} role="radio" aria-checked={value === u} className={value === u ? "on" : ""} onClick={() => onChange(u)}>{text}</button>)}
   </span>;
 }
 
@@ -167,6 +167,7 @@ export function FollowupRulesSettings() {
   const fmt = (d: Date) => new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" }).format(d);
   const dayStepper = (value: number, onChange: (v: number) => void, label: string, max = 30, min = 0) => <span className="day-stepper" role="group" aria-label={label}><button type="button" onClick={() => onChange(Math.max(min, value - 1))} disabled={value <= min} aria-label={`Fewer days: ${label}`}>−</button><b>{value}</b><button type="button" onClick={() => onChange(Math.min(max, value + 1))} disabled={value >= max} aria-label={`More days: ${label}`}>+</button></span>;
   const gapUnit = rules.gap_unit ?? "business";
+  const daysOff = gapUnit === "calendar" && !!rules.gap_days_off;
   const cap = rules.thread_cap ?? 4;
   const tStart = rules.new_thread_gap ?? 14, tLate = Math.max(tStart, rules.new_thread_late ?? 21), tUnit = rules.new_thread_unit ?? "calendar";
   const noDays = rules.reach_back_days ?? 30, noUnit = rules.reach_back_unit ?? "calendar";
@@ -181,7 +182,7 @@ export function FollowupRulesSettings() {
   // Gmail reopens a Denied record when you email them 14+ days after the no, so the wait never goes below that.
   const noMin = noUnit === "calendar" ? 14 : 10;
 
-  return <section id="followups" className="settings-section"><div className="settings-heading"><span><CalendarDays /></span><div><h2>Follow-up rules</h2><p>When to follow up, when a thread is done and a new one starts, and when to write again after a no — for influencers and for brands, each their own. Pick for each wait whether only business days count or every day.</p></div></div><div className="settings-body">
+  return <section id="followups" className="settings-section"><div className="settings-heading"><span><CalendarDays /></span><div><h2>Follow-up rules</h2><p>When to follow up, when a thread is done and a new one starts, and when to write again after a no — for influencers and for brands, each their own. Pick for each wait how days count — business days, or every day; follow-ups can leave weekends out.</p></div></div><div className="settings-body">
     <div className="rules-who">
       <div className="rules-who-seg" role="tablist" aria-label="Whose rules">
         {([["creator", "Influencers", "Creators you pitch"], ["brand", "Brands", "Companies and their people"]] as const).map(([k, label, sub]) => <button key={k} type="button" role="tab" aria-selected={who === k} className={who === k ? "on" : ""} disabled={dirty && who !== k} title={dirty && who !== k ? "Save or cancel your changes first" : undefined} onClick={() => setWho(k)}>{k === "creator" ? <Sparkles size={14} aria-hidden="true" /> : <Mail size={14} aria-hidden="true" />}<span><b>{label}</b><small>{sub}</small></span></button>)}
@@ -192,11 +193,12 @@ export function FollowupRulesSettings() {
       {locked && <p id="rules-locked" className="rules-locked">Showing the influencer rules — brands use them while the switch above is on.</p>}
       <div className="rules-steps">
         <div className="rule-card">
-          <header><span className="rule-ico" aria-hidden="true"><Send size={15} /></span><div><b>Follow-ups</b><small>While they haven't answered, in one email thread · {gapUnit === "calendar" ? "counted from the time you sent it: 1 day = same time tomorrow" : "whole business days in between"}</small></div><UnitSwitch value={gapUnit} onChange={(u) => set({ gap_unit: u })} label="How follow-up waits count" /></header>
+          <header><span className="rule-ico" aria-hidden="true"><Send size={15} /></span><div><b>Follow-ups</b><small>While they haven't answered, in one email thread · {gapUnit === "calendar" ? (daysOff ? "same time as you sent it, every day counts" : "same time as you sent it, weekends skipped") : "whole business days in between: Mon + 1 = Wed"}</small></div><UnitSwitch value={gapUnit} onChange={(u) => set({ gap_unit: u })} label="How follow-up waits count" every="Same time" /></header>
           {rules.gaps.map((gap, i) => <div className="rule-step" key={i}><span className="rule-label">{i === 0 ? "After your first email" : `After your ${ORD(i)} follow-up`}</span>{dayStepper(gap, (v) => setGap(i, v), `wait before ${ORD(i + 1)} follow-up`)}<small>{gapUnit === "calendar" ? `${dayWord(gap, gapUnit)} later` : `${dayWord(gap, gapUnit)} of waiting`}</small>{rules.gaps.length > 1 && <button type="button" className="rule-remove" onClick={() => set({ gaps: rules.gaps.filter((_, j) => j !== i) })} aria-label="Remove this step">×</button>}</div>)}
           <button type="button" className="rule-add" onClick={() => set({ gaps: [...rules.gaps, rules.then] })} disabled={rules.gaps.length >= 12}>+ Add a step</button>
           <div className="rule-step then"><span className="rule-label">Every follow-up after that</span>{dayStepper(rules.then, (v) => set({ then: Math.max(1, v) }), "wait for later follow-ups", 30, 1)}<small>{dayWord(rules.then, gapUnit)}</small></div>
           <div className="rule-step then"><span className="rule-label">Follow-ups in one thread</span>{dayStepper(cap, (v) => set({ thread_cap: Math.min(12, v) }), "follow-ups before a new thread", 12)}<small>{cap === 0 ? "no limit — never a new thread" : `then the next email is a new thread`}</small></div>
+          {gapUnit === "calendar" && <label className="switch-row rule-switch"><input type="checkbox" checked={daysOff} onChange={(event) => set({ gap_days_off: event.target.checked })} /><span className="switch" aria-hidden="true" /><span>Count weekends and days off<small>{daysOff ? "On — a 1-day wait from Friday is Saturday. On a light or scout weekend day it waits for Monday's list." : "Off — a 1-day wait from Friday is Monday, 3 days from Friday is Wednesday."}</small></span></label>}
         </div>
 
         {cap > 0 && <div className="rule-card is-thread">
@@ -223,7 +225,7 @@ export function FollowupRulesSettings() {
         </div>
 
         <label className="switch-row rule-switch"><input type="checkbox" checked={rules.auto_cancel_crossed !== false} onChange={(event) => set({ auto_cancel_crossed: event.target.checked })} /><span className="switch" aria-hidden="true" /><span>Cancel a scheduled follow-up when they reply first<small>Their answer arrives before your “just checking in” goes out? It's cancelled in Gmail for you (Trash, 30 days). Needs the mailbox's “Manage drafts and send” permission.</small></span></label>
-        <div className="rule-days"><span className="rule-label">Business days <small>· an “every day” wait that ends on another day moves to the next of these</small></span><div className="chip-row">{DAY_NAMES.map((name, day) => <button type="button" key={name} className={`pick-chip${rules.workdays.includes(day) ? " on" : ""}`} aria-pressed={rules.workdays.includes(day)} onClick={() => set({ workdays: rules.workdays.includes(day) ? rules.workdays.filter((d) => d !== day) : [...rules.workdays, day].sort() })}>{name}</button>)}</div></div>
+        <div className="rule-days"><span className="rule-label">Business days <small>· {daysOff ? "" : "follow-ups count only these; "}a new-thread or after-a-no wait that ends on another day moves to the next of these</small></span><div className="chip-row">{DAY_NAMES.map((name, day) => <button type="button" key={name} className={`pick-chip${rules.workdays.includes(day) ? " on" : ""}`} aria-pressed={rules.workdays.includes(day)} onClick={() => set({ workdays: rules.workdays.includes(day) ? rules.workdays.filter((d) => d !== day) : [...rules.workdays, day].sort() })}>{name}</button>)}</div></div>
         <div className="rule-days"><span className="rule-label">Days off <small>· holidays don't count</small></span><div className="holiday-row"><input type="date" className="field" value={holiday} onChange={(event) => setHoliday(event.target.value)} aria-label="Add a day off" /><Button size="sm" variant="secondary" disabled={!holiday || rules.holidays.includes(holiday)} onClick={() => { set({ holidays: [...rules.holidays, holiday].sort() }); setHoliday(""); }}>Add</Button></div>{rules.holidays.length > 0 && <div className="chip-row">{rules.holidays.map((h) => <button type="button" key={h} className="pick-chip on" onClick={() => set({ holidays: rules.holidays.filter((x) => x !== h) })} title="Remove">{h} ×</button>)}</div>}</div>
       </div>
       <div className="rules-preview" aria-live="polite">
