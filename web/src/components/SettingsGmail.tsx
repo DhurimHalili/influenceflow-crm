@@ -6,7 +6,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
-import { addDays, cadencePreview, rulesFrom, waitWords } from "../lib/followupEngine";
+import { addDays, cadencePreview, chaseList, listCounts, rulesFrom, waitWords, type ListCounts } from "../lib/followupEngine";
+import { useChase } from "../hooks/useChase";
 import { mailboxStats } from "../lib/mailboxStats";
 import { brandRulesOf, DEFAULT_FOLLOWUP_RULES } from "../lib/prefs";
 import { normalizeWeekend, type DayMode, type WeekendPrefs } from "../lib/dayMode";
@@ -140,6 +141,45 @@ function UnitSwitch({ value, onChange, label, every = "Every day" }: { value: Da
 const THREAD_PRESETS: [number, number, string][] = [[7, 14, "1 to 2 weeks"], [14, 21, "2 to 3 weeks"], [21, 28, "3 to 4 weeks"], [30, 45, "1 month+"]];
 const NO_PRESETS: [number, string][] = [[0, "Never"], [14, "2 weeks"], [30, "1 month"], [60, "2 months"], [90, "3 months"]];
 
+/**
+ * What your rules mean for today's lists (owner, Dec 8 2026 — "I had about 40 new threads today; after saving the
+ * settings I see none. Did it reset?"). It never resets: waits count from your last email. The New thread card says
+ * what is due now and when the next one comes; an unsaved change says what saving would move, before you save.
+ */
+function useRulesImpact(who: "creator" | "brand", draft: FollowupRules | null) {
+  const data = useData();
+  const chase = useChase();
+  const now = useMemo(() => listCounts(chase.list, who), [chase.list, who]);
+  const key = draft ? JSON.stringify(draft) : "";
+  const next = useMemo(() => {
+    if (!draft) return null;
+    const prefs = data.profile.preferences;
+    const inf = who === "creator" ? draft : chase.rules;
+    const brand = who === "brand" ? draft : prefs.brand_followup_rules ? brandRulesOf(prefs) : draft;
+    return listCounts(chaseList(data.creators, data.brands, data.followups, data.emailEvents || [], inf, new Date(), brand, data.contacts), who);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, who, data.creators, data.brands, data.followups, data.emailEvents, data.contacts]);
+  return { now, next };
+}
+
+const day = (key: string) => new Date(`${key}T12:00:00`);
+
+function ThreadNow({ counts, fmt }: { counts: ListCounts; fmt: (d: Date) => string }) {
+  if (!counts.thread && !counts.threadWaiting) return <p className="thread-now is-quiet"><MailPlus size={13} aria-hidden="true" /> Nobody is waiting for a new thread yet.</p>;
+  return <p className="thread-now"><span className="tn-num"><b>{counts.thread}</b> due now</span>{counts.threadWaiting > 0 && <span className="tn-next">next on <b>{fmt(day(counts.nextThread!))}</b> · {counts.threadWaiting} waiting for their window</span>}</p>;
+}
+
+const IMPACT: [keyof ListCounts, string][] = [["thread", "New thread"], ["follow", "Follow up now"], ["again", "Try again"]];
+
+function RulesImpactLine({ impact, dirty }: { impact: { now: ListCounts; next: ListCounts | null }; dirty: boolean }) {
+  if (!dirty || !impact.next) return null;
+  const moved = IMPACT.filter(([k]) => impact.now[k] !== impact.next![k]);
+  return <div className="rules-impact" role="status">
+    <span className="ri-label">If you save, today's lists</span>
+    {moved.length ? moved.map(([k, label]) => { const a = impact.now[k] as number, b = impact.next![k] as number; return <span key={k} className={`ri-move ${b > a ? "up" : "down"}`}>{label} <s>{a}</s><i aria-hidden="true">→</i><b>{b}</b><span className="sr-only">{` (was ${a}, becomes ${b})`}</span></span>; }) : <span className="ri-same">stay the same — only later dates move</span>}
+  </div>;
+}
+
 export function FollowupRulesSettings() {
   const data = useData();
   const { toast } = useToast();
@@ -148,13 +188,17 @@ export function FollowupRulesSettings() {
   const [who, setWho] = useState<"creator" | "brand">(() => (typeof window !== "undefined" && window.location.hash === "#followups-brands" ? "brand" : "creator"));
   const brandOwn = !!prefs.brand_followup_rules;
   const saved = useMemo(() => (who === "brand" ? brandRulesOf(prefs) : rulesFrom(prefs.followup_rules)), [who, prefs]);
-  const [rules, setRules] = useState<FollowupRules>(saved);
+  // Your edits live apart from what's saved, so a profile refresh (another tab, the server's goal ramp) never wipes them.
+  const [draft, setDraft] = useState<FollowupRules | null>(null);
+  const rules = draft ?? saved;
+  const setRules = (next: FollowupRules | null) => setDraft(next);
   const [holiday, setHoliday] = useState("");
-  useEffect(() => setRules(saved), [saved]);
-  const dirty = JSON.stringify(rules) !== JSON.stringify(saved);
+  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
   const locked = who === "brand" && !brandOwn;
+  const impact = useRulesImpact(who, dirty ? draft : null);
   const save = () => {
     data.updateProfile({ preferences: { ...prefs, ...(who === "brand" ? { brand_followup_rules: rules } : { followup_rules: rules }) } });
+    setDraft(null);
     toast(who === "brand" ? "Brand follow-up rules saved — every brand flag is recalculated" : "Influencer follow-up rules saved — every flag is recalculated");
   };
   const setBrandOwn = (own: boolean) => {
@@ -185,7 +229,7 @@ export function FollowupRulesSettings() {
   return <section id="followups" className="settings-section"><div className="settings-heading"><span><CalendarDays /></span><div><h2>Follow-up rules</h2><p>When to follow up, when a thread is done and a new one starts, and when to write again after a no — for influencers and for brands, each their own. Pick for each wait how days count — business days, or every day; follow-ups can leave weekends out.</p></div></div><div className="settings-body">
     <div className="rules-who">
       <div className="rules-who-seg" role="tablist" aria-label="Whose rules">
-        {([["creator", "Influencers", "Creators you pitch"], ["brand", "Brands", "Companies and their people"]] as const).map(([k, label, sub]) => <button key={k} type="button" role="tab" aria-selected={who === k} className={who === k ? "on" : ""} disabled={dirty && who !== k} title={dirty && who !== k ? "Save or cancel your changes first" : undefined} onClick={() => setWho(k)}>{k === "creator" ? <Sparkles size={14} aria-hidden="true" /> : <Mail size={14} aria-hidden="true" />}<span><b>{label}</b><small>{sub}</small></span></button>)}
+        {([["creator", "Influencers", "Creators you pitch"], ["brand", "Brands", "Companies and their people"]] as const).map(([k, label, sub]) => <button key={k} type="button" role="tab" aria-selected={who === k} className={who === k ? "on" : ""} disabled={dirty && who !== k} title={dirty && who !== k ? "Save or cancel your changes first" : undefined} onClick={() => { setWho(k); setDraft(null); }}>{k === "creator" ? <Sparkles size={14} aria-hidden="true" /> : <Mail size={14} aria-hidden="true" />}<span><b>{label}</b><small>{sub}</small></span></button>)}
       </div>
       {who === "brand" && <label className="switch-row rules-who-same"><input type="checkbox" checked={!brandOwn} onChange={(e) => setBrandOwn(!e.target.checked)} /><span className="switch" aria-hidden="true" /><span>Brands follow the influencer rules<small>{brandOwn ? "Off — brands wait their own gaps below. Each person at a brand has their own clock; once anyone there answers, the others aren't chased." : "Turn off to give brands their own waits (B2B inboxes usually want longer gaps)."}</small></span></label>}
     </div>
@@ -216,6 +260,7 @@ export function FollowupRulesSettings() {
               <label><span>Late after</span>{dayStepper(tLate, (v) => set({ new_thread_late: Math.max(v, tStart) }), "new thread late after", 180, tStart)}<small>{dayWord(tLate, tUnit)}</small></label>
             </div>
           </div>
+          <ThreadNow counts={impact.now} fmt={fmt} />
         </div>}
 
         <div className="rule-card is-no">
@@ -236,7 +281,8 @@ export function FollowupRulesSettings() {
         <p>A yellow flag appears on the follow-up day and stays until you follow up or they reply. Signed and Roster are never chased. {who === "brand" ? "At a brand, each person follows this on their own; once anyone there answers, nobody else there is chased." : "No answer after the last follow-up → the “New thread” chip; said no → the green “Try again” chip."}</p>
       </div>
     </fieldset>
-    <div className="modal-actions rules-actions"><Button variant="ghost" onClick={() => setRules(DEFAULT_FOLLOWUP_RULES)} disabled={locked || JSON.stringify(rules) === JSON.stringify(DEFAULT_FOLLOWUP_RULES)}>Agency default</Button><Button variant="ghost" onClick={() => setRules(saved)} disabled={!dirty}>Cancel</Button><Button onClick={save} disabled={locked || !dirty || !rules.workdays.length}>{who === "brand" ? "Save brand rules" : "Save influencer rules"}</Button></div>
+    <RulesImpactLine impact={impact} dirty={dirty} />
+    <div className="modal-actions rules-actions"><Button variant="ghost" onClick={() => setRules(DEFAULT_FOLLOWUP_RULES)} disabled={locked || JSON.stringify(rules) === JSON.stringify(DEFAULT_FOLLOWUP_RULES)}>Agency default</Button><Button variant="ghost" onClick={() => setRules(null)} disabled={!dirty}>Cancel</Button><Button onClick={save} disabled={locked || !dirty || !rules.workdays.length}>{who === "brand" ? "Save brand rules" : "Save influencer rules"}</Button></div>
   </div></section>;
 }
 

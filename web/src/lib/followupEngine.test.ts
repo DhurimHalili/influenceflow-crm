@@ -1,7 +1,7 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/followupEngine.test.ts
 import type { Brand, BrandContact, EmailEvent, Followup } from "../types";
 import { DEFAULT_FOLLOWUP_RULES } from "./prefs";
-import { addDays, brandLanes, cadencePreview, chaseList, dueBy, flagFor, followupState, leadLane, rulesFrom, waitWords, type FollowupState } from "./followupEngine";
+import { addDays, brandLanes, cadencePreview, chaseList, dueBy, flagFor, followupState, leadLane, listCounts, rulesFrom, waitWords, type FollowupState } from "./followupEngine";
 import { dayKey } from "./days";
 import { outreachLog, emailsIn, sentIn, withAutopilot } from "./outreach";
 
@@ -430,6 +430,19 @@ console.log(fail ? `${fail} failed` : "all passed");
   check("weekends counted: settings preview Fri → Sat → Mon", cadencePreview({ ...daily, gap_days_off: true, thread_cap: 4 }, new Date("2026-12-04T00:00:00")).slice(0, 3).map((p) => dayKey(p.date)), ["2026-12-04", "2026-12-05", "2026-12-07"]);
   check("rulesFrom keeps the choice, off by default", [rulesFrom({ gap_days_off: true }).gap_days_off, rulesFrom({}).gap_days_off, rulesFrom({ gap_days_off: "yes" }).gap_days_off], [true, false, false]);
   check("every day: the new-thread wait still counts every day", dayKey(addDays(new Date("2026-12-04T00:00:00"), 3, "calendar", daily)), "2026-12-07");
+}
+
+{
+  // Dec 8 2026 (owner: "I had about 40 new threads today, after saving the settings none"): the new-thread wait
+  // went from 14 to 27 days. Nothing resets — the window still counts from the 4th follow-up, it just ends later.
+  const creator = { id: "c1", name: "W", pipeline_status: "contacted", date_contacted: "2026-11-10", archived_at: null } as never;
+  const mail = ["2026-11-10T10:00:00", "2026-11-11T10:00:00", "2026-11-12T10:00:00", "2026-11-13T10:00:00", "2026-11-17T10:00:00"].map((at) => ev("out", at));
+  const now = new Date("2026-12-08T12:00:00");
+  const two = rulesFrom({ gaps: [1, 1, 1], then: 1, new_thread_gap: 14, new_thread_late: 21, new_thread_unit: "calendar" });
+  const four = rulesFrom({ gaps: [1, 1, 1], then: 1, new_thread_gap: 27, new_thread_late: 28, new_thread_unit: "calendar" });
+  check("2 weeks: the new thread is due now", listCounts(chaseList([creator], [], [], mail, two, now), "creator"), { follow: 0, thread: 1, again: 0, threadWaiting: 0 });
+  check("27 days: the same clock, due Dec 14 instead", listCounts(chaseList([creator], [], [], mail, four, now), "creator"), { follow: 0, thread: 0, again: 0, threadWaiting: 1, nextThread: "2026-12-14" });
+  check("brands are counted apart", listCounts(chaseList([creator], [], [], mail, two, now), "brand").thread, 0);
 }
 
 if (fail) throw new Error(`${fail} failed`);

@@ -1,0 +1,175 @@
+/* Reading whole emails (components/MailReader.tsx): inline under a Conversation row, and the Email history sheet. */
+
+/* ----- one email ----- */
+.mr-msg { --mr-tint: var(--surface-solid); container: mrmsg / inline-size; position: relative; border: 1px solid var(--line); border-radius: 14px; background: var(--mr-tint); transition: border-color .15s ease-out, box-shadow .15s ease-out; }
+.mr-msg.is-mine { --mr-tint: color-mix(in srgb, var(--accent) 5%, var(--surface-solid)); border-color: color-mix(in srgb, var(--accent) 22%, var(--line)); }
+.mr-msg.is-open { box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px -18px rgba(0,0,0,.35); }
+.mr-msg.is-focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), 0 10px 30px -16px rgba(var(--accent-rgb, 124,107,240), .55); animation: mr-glow 1.6s ease-out 1; }
+@keyframes mr-glow { 0% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 30%, transparent); } }
+.mr-msg-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 11px 14px; border-radius: 14px; }
+.mr-msg-head[role="button"] { cursor: pointer; }
+.mr-msg-head[role="button"]:hover { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.mr-msg-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mr-avatar { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; font: 800 12px/1 "Manrope", sans-serif; letter-spacing: .02em; background: color-mix(in srgb, #e0794a 16%, var(--surface-solid)); color: color-mix(in srgb, #e0794a 80%, var(--text)); box-shadow: inset 0 0 0 1px color-mix(in srgb, #e0794a 30%, transparent); }
+.mr-msg.is-mine .mr-avatar { background: var(--accent); color: #fff; box-shadow: none; }
+.mr-who { display: grid; gap: 2px; min-width: 0; }
+.mr-who b { display: flex; align-items: baseline; gap: 7px; min-width: 0; font: 750 13.5px/1.3 "Manrope", sans-serif; color: var(--text); }
+.mr-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.mr-who b small { flex: 0 1 auto; max-width: 48%;  font: 500 12px/1.3 inherit; font-family: inherit; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mr-who > small { color: var(--muted); font-size: 12px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mr-who .mr-peek { color: var(--text-soft); }
+.mr-when { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mr-tag { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 999px; background: var(--surface-alt); color: var(--text-soft); font: 700 10.5px/1 "Manrope", sans-serif; font-style: normal; }
+.mr-tag.is-sched { background: color-mix(in srgb, var(--accent) 12%, var(--surface-solid)); color: var(--accent); }
+
+/* Opening an email: the height grows from 0 (no measuring, no jump). */
+.mr-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .18s ease-out; }
+.mr-msg.is-open .mr-fold { grid-template-rows: 1fr; }
+.mr-fold-in { min-height: 0; overflow: hidden; }
+.mr-msg.is-open .mr-fold-in { padding: 0 16px 14px 57px; }
+.mr-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font-size: 14px; line-height: 1.62; max-width: 76ch; }
+.mr-body a, .mr-quoted a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px; }
+.mr-body a:hover { text-decoration-color: currentColor; }
+.mr-body mark, .mr-quoted mark { background: color-mix(in srgb, #f5c542 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.mr-body.is-clamped { max-height: calc(1.62em * 14); overflow: hidden; -webkit-mask-image: linear-gradient(#000 68%, transparent); mask-image: linear-gradient(#000 68%, transparent); }
+.mr-empty-text { color: var(--muted); font-style: italic; }
+.mr-whole { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; height: 32px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 999px; background: color-mix(in srgb, var(--accent) 8%, var(--surface-solid)); color: var(--accent); font: 700 12.5px "Manrope", sans-serif; cursor: pointer; transition: background-color .15s ease-out; }
+.mr-whole:hover { background: color-mix(in srgb, var(--accent) 14%, var(--surface-solid)); }
+.mr-whole small { color: var(--muted); font-weight: 600; }
+.mr-cut { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; color: var(--text-soft); font-size: 12px; }
+.mr-files { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; padding: 0; }
+.mr-files li { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 10px; border-radius: 9px; background: var(--surface-alt); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 12.5px; font-weight: 600; }
+.mr-files li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mr-files li small { color: var(--muted); font-weight: 500; flex: none; }
+.mr-files li svg { color: var(--muted); flex: none; }
+.mr-quote-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; height: 24px; padding: 0 9px 0 5px; border: 0; border-radius: 999px; background: var(--surface-alt); color: var(--text-soft); font: 650 11.5px "Manrope", sans-serif; cursor: pointer; }
+.mr-quote-btn span { display: inline-grid; place-items: center; height: 16px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--text) 9%, transparent); letter-spacing: 1px; font-size: 10px; line-height: 1; }
+.mr-quote-btn:hover, .mr-quote-btn.on { color: var(--text); background: color-mix(in srgb, var(--text) 8%, var(--surface-solid)); }
+.mr-quoted { margin-top: 8px; padding: 2px 0 2px 12px; border-left: 3px solid var(--line-strong, var(--line)); color: var(--text-soft); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 76ch; animation: mr-in .15s ease-out; }
+@keyframes mr-in { from { opacity: 0; transform: translateY(-3px); } }
+
+.mr-thread { display: grid; gap: 8px; }
+.mr-thread.is-preview .mr-body { color: var(--text-soft); }
+.mr-expand-all { justify-self: end; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-soft); font: 650 12px "Manrope", sans-serif; cursor: pointer; }
+.mr-expand-all:hover { background: var(--surface-alt); color: var(--text); }
+.mr-loading { display: flex; align-items: center; gap: 7px; margin: 4px 2px; color: var(--muted); font-size: 12.5px; }
+.mr-problem { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, #e07a12 9%, var(--surface-solid)); box-shadow: inset 0 0 0 1px color-mix(in srgb, #e07a12 25%, transparent); color: var(--text); font-size: 13px; }
+.mr-problem > svg { color: #c46a10; flex: none; }
+.mr-problem > span { flex: 1 1 200px; }
+.mr-problem a, .mr-problem button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border: 0; border-radius: 8px; background: var(--surface-solid); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font: 700 12px "Manrope", sans-serif; cursor: pointer; text-decoration: none; }
+.mr-problem.code-gone { background: var(--surface-alt); box-shadow: none; }
+.mr-problem.code-gone > svg { color: var(--muted); }
+
+/* ----- inline, under a row of the Conversation ----- */
+.mr-inline { margin: 8px 0 2px; display: grid; gap: 6px; animation: mr-in .15s ease-out; }
+.mr-inline .mr-msg { border-radius: 12px; }
+.mr-inline .mr-msg-head { padding: 9px 12px; }
+.mr-inline .mr-msg.is-open .mr-fold-in { padding: 0 14px 12px 14px; }
+.mr-inline .mr-avatar { width: 26px; height: 26px; font-size: 10.5px; }
+.mr-ghost { position: relative; padding: 10px 12px; border-radius: 12px; background: var(--surface-alt); color: var(--text-soft); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mr-ghost p { margin: 0; }
+.mr-shimmer { display: grid; gap: 6px; margin-top: 8px; }
+.mr-shimmer i { display: block; height: 9px; border-radius: 6px; background: linear-gradient(90deg, color-mix(in srgb, var(--text) 7%, transparent) 25%, color-mix(in srgb, var(--text) 13%, transparent) 50%, color-mix(in srgb, var(--text) 7%, transparent) 75%); background-size: 200% 100%; animation: mr-shine 1.2s linear infinite; }
+.mr-shimmer i:nth-child(2) { width: 86%; } .mr-shimmer i:nth-child(3) { width: 58%; }
+@keyframes mr-shine { to { background-position: -200% 0; } }
+/* The email opens under its row at the full width of the timeline (a phone keeps every pixel for the words). */
+.touch-list > li.touch.is-reading { flex-wrap: wrap; }
+.touch-list > li.touch > .touch-reader { flex: 1 1 100%; min-width: 0; margin: -2px 0 4px 35px; }
+@container mrmsg (max-width: 440px) {
+  .mr-msg-head { grid-template-columns: auto minmax(0, 1fr); row-gap: 3px; align-items: start; }
+  .mr-avatar { grid-row: 1 / span 2; }
+  .mr-when { grid-column: 2; grid-row: 2; justify-self: start; white-space: normal; flex-wrap: wrap; }
+  .mr-who b { display: grid; gap: 1px; }
+  .mr-who b small { max-width: none; }
+  .mr-msg.is-open .mr-fold-in { padding: 0 13px 13px 13px; }
+}
+.touch-read { display: inline-flex; align-items: center; gap: 4px; flex: none; align-self: flex-start; margin-top: 1px; }
+.touch-read-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 30px; height: 28px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); color: var(--text-soft); font: 700 12px "Manrope", sans-serif; cursor: pointer; transition: background-color .15s ease-out, color .15s ease-out, border-color .15s ease-out; }
+.touch-read-btn:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--surface-solid)); }
+.touch-read-btn.on { padding: 0; width: 30px; color: var(--accent); }
+.touch-read-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.touch-list > li.touch.is-reading > div:not(.touch-reader) { flex: 1; min-width: 0; }
+.conv-head-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.conv-history { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px 0 11px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 999px; background: color-mix(in srgb, var(--accent) 7%, var(--surface-solid)); color: var(--accent); font: 700 12.5px "Manrope", sans-serif; cursor: pointer; white-space: nowrap; transition: background-color .15s ease-out, transform .15s ease-out; }
+.conv-history:hover { background: color-mix(in srgb, var(--accent) 13%, var(--surface-solid)); }
+.conv-history:active { transform: scale(.98); }
+.conv-history b { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; }
+.conv-history:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.write-email .write-menu > button.write-history { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.write-email .write-menu > button.write-history > svg { color: var(--accent); }
+.write-email .write-menu > button.write-history:hover { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+
+/* ----- the Email history sheet ----- */
+.mr-backdrop { position: fixed; z-index: 1100; inset: 0; display: grid; place-items: center; padding: 24px; background: rgba(15, 14, 20, .58); backdrop-filter: blur(10px); }
+.mr-sheet { container: mrsheet / inline-size; position: relative; width: min(1100px, 100%); height: min(88vh, 940px); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--surface-solid); box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255,255,255,.03) inset; outline: none; }
+.mr-sheet::before { content: ""; position: absolute; inset: 0 0 auto; height: 140px; pointer-events: none; background: radial-gradient(120% 100% at 0% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 60%); }
+.mr-top { position: relative; display: flex; align-items: center; gap: 14px; padding: 18px 18px 16px 22px; border-bottom: 1px solid var(--line); }
+.mr-top-ico { flex: none; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 13px; background: linear-gradient(140deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #e0794a)); color: #fff; box-shadow: 0 8px 20px -8px rgba(var(--accent-rgb, 124,107,240), .8); }
+.mr-top-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.mr-eyebrow { color: var(--accent); font: 800 10.5px "Manrope", sans-serif; letter-spacing: .1em; text-transform: uppercase; }
+.mr-top-text h2 { margin: 0; font: 800 20px/1.2 "Manrope", sans-serif; letter-spacing: -.01em; color: var(--text); overflow-wrap: anywhere; }
+.mr-top-text small { color: var(--muted); font-size: 12.5px; }
+.mr-search { flex: 0 1 250px; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-alt); color: var(--muted); transition: border-color .15s ease-out, box-shadow .15s ease-out; }
+.mr-search:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.mr-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; outline: none; }
+.mr-search button { display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text-soft); cursor: pointer; }
+.mr-close { flex: none; }
+.mr-split { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 0; }
+.mr-split.is-single { grid-template-columns: minmax(0, 1fr); }
+.mr-rail { display: grid; align-content: start; gap: 3px; padding: 12px 10px; overflow-y: auto; border-right: 1px solid var(--line); background: color-mix(in srgb, var(--surface-alt) 55%, var(--surface-solid)); overscroll-behavior: contain; }
+.mr-rail-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 11px; border: 0; border-radius: 11px; background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; transition: background-color .15s ease-out; }
+.mr-rail-item:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.mr-rail-item.on { background: var(--surface-solid); box-shadow: 0 1px 3px rgba(0,0,0,.08), inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.mr-rail-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mr-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.mr-dot.is-theirs { background: #e0794a; box-shadow: 0 0 0 3px color-mix(in srgb, #e0794a 20%, transparent); }
+.mr-rail-text { display: grid; gap: 2px; min-width: 0; }
+.mr-rail-text b { font: 700 13px/1.35 "Manrope", sans-serif; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.mr-rail-text small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.mr-rail-who { display: block; color: var(--text-soft); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mr-rail-none { margin: 10px; color: var(--muted); font-size: 12.5px; }
+.mr-main { min-height: 0; overflow-y: auto; padding: 18px 22px 26px; overscroll-behavior: contain; scroll-padding-top: 12px; }
+.mr-subject { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; margin: 0 0 12px; }
+.mr-subject h3 { margin: 0; font: 800 17px/1.3 "Manrope", sans-serif; color: var(--text); overflow-wrap: anywhere; }
+.mr-subject > span { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.mr-gmail { display: inline-flex; align-items: center; gap: 4px; color: var(--text-soft); font-weight: 650; text-decoration: none; }
+.mr-gmail:hover { color: var(--accent); }
+.mr-none { display: grid; place-items: center; align-content: center; gap: 6px; padding: 40px 24px; text-align: center; }
+.mr-none > span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: var(--surface-alt); color: var(--muted); margin-bottom: 6px; }
+.mr-none b { font: 750 16px "Manrope", sans-serif; }
+.mr-none small { max-width: 380px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.mr-foot { display: flex; align-items: center; gap: 14px; padding: 9px 22px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+.mr-foot > span { display: inline-flex; align-items: center; gap: 4px; }
+.mr-foot > span:first-child svg { color: var(--accent); }
+.mr-foot > span:nth-child(2) svg { color: #e0794a; }
+.mr-keys { margin-left: auto; }
+
+@container mrsheet (max-width: 760px) {
+  .mr-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .mr-rail { display: flex; gap: 6px; padding: 10px 12px; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); scroll-snap-type: x proximity; }
+  .mr-rail-item { flex: 0 0 auto; width: min(240px, 72cqi); scroll-snap-align: start; padding: 8px 10px; }
+  .mr-rail-text b { -webkit-line-clamp: 1; }
+  .mr-main { padding: 14px 14px 22px; }
+  .mr-msg.is-open .mr-fold-in { padding: 0 14px 14px 14px; }
+  .mr-top { flex-wrap: wrap; padding: 14px 14px 12px 16px; gap: 10px 12px; }
+  .mr-search { order: 3; flex: 1 1 100%; }
+  .mr-foot > .mr-keys { display: none; }
+}
+@media (hover: none) { .mr-foot > .mr-keys { display: none; } }
+@media (max-width: 640px) {
+  .mr-backdrop { padding: 0; align-items: end; }
+  .mr-sheet { width: 100%; height: calc(100dvh - 10px); border-radius: 20px 20px 0 0; border-bottom: 0; }
+  .mr-top-ico { width: 36px; height: 36px; border-radius: 11px; }
+  .mr-top-text h2 { font-size: 18px; }
+  .mr-msg-head { gap: 9px; padding: 10px 12px; }
+  .mr-when time { font-size: 11.5px; }
+  .mr-body { font-size: 14.5px; }
+  .touch-list > li.touch > .touch-reader { margin-left: 0; }
+  .touch-read-btn span { display: none; }
+  .touch-read-btn { padding: 0; width: 32px; height: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mr-fold { transition: none; }
+  .mr-msg.is-focus, .mr-quoted, .mr-inline { animation: none; }
+  .mr-shimmer i { animation: none; }
+}

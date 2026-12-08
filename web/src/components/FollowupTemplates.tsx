@@ -1,4 +1,4 @@
-import { CircleAlert, Copy, CornerDownRight, Layers, Loader2, Plus, RotateCcw, Save, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, CircleAlert, Copy, CornerDownRight, Layers, Loader2, Plus, RotateCcw, Save, Sparkles, Trash2, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -48,9 +48,15 @@ export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRoun
   const dirty = !!draft && !same(readTemplates(draft), saved);
   const [round, setRound] = useSessionState<Round>("followup-templates.round", 1);
   const [focus, setFocus] = useState<string>("");
+  // Cards are folded to their name and first words (owner, Dec 8 2026: "so long to scroll — show a bit, open to edit").
+  // A new, copied or empty card opens; the rest open with a tap. Kept for the visit.
+  const [opened, setOpened] = useSessionState<string[]>("followup-templates.open", []);
+  const isOpen = (id: string, text: string) => opened.includes(id) || !text.trim();
+  const toggle = (id: string) => setOpened(opened.includes(id) ? opened.filter((x) => x !== id) : [...opened, id]);
   const boxes = useRef(new Map<string, HTMLTextAreaElement>());
   const list = book[round];
   const sample = { name: "Sam Rivera", my_name: data.profile.display_name, agency: prefs?.agency_name };
+  const allOpen = list.length > 0 && list.every((t) => isOpen(t.id, t.text));
 
   const edit = (next: TemplateBook) => setDraft(next);
   const patch = (id: string, change: Partial<{ name: string; text: string }>) => edit({ ...book, [round]: book[round].map((t) => (t.id === id ? { ...t, ...change } : t)) });
@@ -89,6 +95,7 @@ export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRoun
     toast(n ? `${who === "brand" ? "Brand" : "Influencer"} follow-up templates saved · ${n} in all` : `${who === "brand" ? "Brand" : "Influencer"} follow-up templates cleared`, "success");
   };
   useEffect(() => { if (focus) requestAnimationFrame(() => { boxes.current.get(focus)?.focus(); setFocus(""); }); }, [focus]);
+  useEffect(() => { if (focus && !opened.includes(focus)) setOpened([...opened, focus]); }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Suggestions in your own style: the rules instantly, the AI on request (checked by the same rules on the server).
   const ruleIdeas = useMemo(() => suggestTemplates(round, book, 3), [round, book]);
@@ -184,16 +191,30 @@ export function FollowupTemplates({ readyByRound: creatorReady, brandReadyByRoun
       <p className="ft-tip"><Wand2 size={14} aria-hidden="true" />{TIPS[round].lead}</p>
       {spread > 0 && <p className={`ft-spread${spread < 3 ? " low" : ""}`}>{due > 0 ? <>{due} {ordinal(round)} follow-up{due === 1 ? " is" : "s are"} due today → each template goes to about <b>{Math.ceil(due / spread)}</b> {Math.ceil(due / spread) === 1 ? "person" : "people"}.</> : <>{spread} template{spread === 1 ? "" : "s"} for the {ordinal(round)} follow-up.</>} {spread < 3 && "Three or more keep the same words from going to many people at once — that's what spam filters notice."}</p>}
       {total && total.sent > 0 && <p className="ft-base"><span>{ordinal(round)} follow-up · all {shown.length} templates</span><ScoreChip tally={total} /></p>}
+      {list.length > 1 && <div className="ft-listbar">
+        <span>{list.length} ways to say your {ordinal(round)} follow-up · tap one to edit</span>
+        <button type="button" onClick={() => setOpened(allOpen ? [] : [...new Set([...opened, ...list.map((t) => t.id)])])} aria-label={allOpen ? "Fold every template" : "Open every template"}>{allOpen ? <><ChevronsDownUp size={14} aria-hidden="true" /> Fold all</> : <><ChevronsUpDown size={14} aria-hidden="true" /> Open all</>}</button>
+      </div>}
       <div className="ft-list">
         {list.map((t, i) => {
           const filled = fillTemplate(t.text, sample);
           const lost = orphan(t.text);
-          return <article key={t.id} className={`ft-card${lost ? " orphan" : ""}`}>
+          const issue = lost || (!!t.text.trim() && (twinOf.has(t.id) || !!handMatchIssue(t.text)));
+          const edited = savedText.get(t.id) !== t.text;
+          if (!isOpen(t.id, t.text)) return <article key={t.id} className={`ft-card is-folded${lost ? " orphan" : ""}`}>
+            <button type="button" className="ft-fold" onClick={() => toggle(t.id)} aria-expanded={false} aria-label={`Edit ${t.name}`}>
+              <span className="ft-fold-head"><b>{t.name || "Untitled"}</b>{edited && <em className="ft-edited">{savedText.has(t.id) ? "Edited" : "New"}</em>}{issue && <CircleAlert size={14} className="ft-fold-issue" aria-label={lost ? "Never sent: it doesn't answer your previous follow-ups" : "Copies you send by hand can't be counted"} />}</span>
+              <span className="ft-fold-text">{filled}</span>
+              <span className="ft-fold-meta">{follow && (tallies[i] ? <ScoreChip tally={tallies[i]!} best={best === i} /> : null)}<small>{t.text.length} chars</small><ChevronDown size={15} className="ft-fold-chev" aria-hidden="true" /></span>
+            </button>
+          </article>;
+          return <article key={t.id} className={`ft-card is-open${lost ? " orphan" : ""}`}>
             <header>
               <input className="ft-name" value={t.name} maxLength={NAME_MAX} aria-label="Template name" onChange={(e) => patch(t.id, { name: e.target.value })} />
               <span className="ft-actions">
                 <button type="button" onClick={() => duplicate(t.id)} aria-label={`Duplicate ${t.name}`} title="Duplicate — then reword it"><Copy size={14} /></button>
-                <button type="button" onClick={() => remove(t.id)} aria-label={`Remove ${t.name}`} title="Remove"><Trash2 size={14} /></button>
+                <button type="button" className="ft-del" onClick={() => remove(t.id)} aria-label={`Remove ${t.name}`} title="Remove"><Trash2 size={14} /></button>
+                {t.text.trim() && <button type="button" className="ft-close" onClick={() => toggle(t.id)} aria-expanded={true} aria-label={`Fold ${t.name}`} title="Fold"><ChevronDown size={15} /></button>}
               </span>
             </header>
             {follow && t.text.trim() && <div className="ft-score">{tallies[i] ? <ScoreChip tally={tallies[i]} best={best === i} /> : <span className="sc-chip none">Scored once you save — on every follow-up you ever sent with these words</span>}</div>}

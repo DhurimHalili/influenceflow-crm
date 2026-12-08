@@ -54,7 +54,7 @@ export default function PitchPage() {
       <label>Your markup<span className="pitch-markup"><input type="number" min={0} max={300} value={markup} onChange={(e) => setMarkup(Math.max(0, Math.min(300, Number(e.target.value) || 0)))} />%</span></label>
       <div className="pitch-formats" role="group" aria-label="Prices to show">{offered.map((f) => <label key={f.key} className={keys.includes(f.key) ? "on" : ""}><input type="checkbox" checked={keys.includes(f.key)} onChange={(e) => setKeys((k) => (e.target.checked ? [...k, f.key] : k.filter((x) => x !== f.key)))} />{f.short}</label>)}</div>
       <label className="pitch-note-in">Note<input value={note} onChange={(e) => setNote(e.target.value.slice(0, 240))} placeholder="Why these creators (optional)" /></label>
-      <button type="button" className="btn btn-primary btn-sm" onClick={() => { if (forBrand && creators.length) void match.pitch(forBrand.id, creators.map((c) => c.id), "pitch"); window.print(); }}><Printer size={14} /> Save PDF</button>
+      <button type="button" className="btn btn-primary btn-sm" disabled={!creators.length} title={creators.length ? undefined : "Pick creators first"} onClick={() => { if (forBrand && creators.length) void match.pitch(forBrand.id, creators.map((c) => c.id), "pitch"); window.print(); }}><Printer size={14} /> Save PDF</button>
     </div>
     {forBrand && <p className="pitch-private">Saving the PDF marks these creators as pitched to {forBrand.name} — Match won't suggest them to {forBrand.name} again.</p>}
     <p className="pitch-private">Brands see your prices with the markup included — what each creator charges you never appears. Only audience numbers verified from a media kit or stats screenshot are shown.</p>
@@ -64,7 +64,7 @@ export default function PitchPage() {
         <div><span className="pitch-eyebrow">{agency} · Creator shortlist</span><h1>{brand ? `Creators for ${brand}` : "Creator shortlist"}</h1>{note && <p className="pitch-note">{note}</p>}</div>
         <div className="pitch-sum"><div><b>{creators.length}</b><span>creator{creators.length === 1 ? "" : "s"}</span></div>{views > 0 && <div><b>{compact(views)}</b><span>avg views combined</span></div>}{shown[0] && total(shown[0].key) > 0 && <div><b>{money(total(shown[0].key))}</b><span>{shown[0].short.toLowerCase()} total</span></div>}</div>
       </header>
-      {!creators.length ? <p className="pitch-empty">No creators picked. Go to Influencers, tick the ones you want and press “Pitch PDF”.</p> : creators.map((c) => {
+      {!creators.length ? <div className="pitch-empty"><p>No creators picked yet. On Influencers, tick the ones you want and press “Pitch PDF” — they land here with your markup.</p><Link to="/app/influencers" className="btn btn-secondary btn-sm no-print">Pick creators</Link></div> : creators.map((c) => {
         const cur = currentAudience(c.audience);
         const v = cur?.snap;
         const avg = viewsOf(c);

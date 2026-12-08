@@ -745,6 +745,28 @@ export type Lane = {
 const laneOrder: Record<string, number> = { "reply-needed": 0, due: 1, "reach-back": 2, waiting: 3, managed: 4, exhausted: 5, idle: 6 };
 const realIn = (e: EmailEvent) => e.direction === "in" && e.reply_kind !== "auto" && e.reply_kind !== "reaction" && !e.bounced_at;
 
+/**
+ * Today's lists for one side (influencers or brands), as Settings shows them before and after a rules change
+ * (owner, Dec 8 2026 — "I had about 40 new threads today and after saving the settings I see none": the new-thread
+ * wait went from 14 to 27 days, so they moved to Dec 15 — nothing was reset). follow = follow up now; thread = start
+ * a new thread now; again = try again after a no; nextThread = the first day a waiting new thread comes due.
+ */
+export type ListCounts = { follow: number; thread: number; again: number; threadWaiting: number; nextThread?: string };
+export function listCounts(list: Chase[], type: "creator" | "brand"): ListCounts {
+  const out: ListCounts = { follow: 0, thread: 0, again: 0, threadWaiting: 0 };
+  for (const c of list) {
+    if (c.type !== type) continue;
+    const s = c.state;
+    if (s.kind === "reach-back") out.again++;
+    else if (s.kind === "due") s.next === "new-thread" ? out.thread++ : out.follow++;
+    else if (s.kind === "waiting" && s.next === "new-thread" && !s.afterNo) {
+      out.threadWaiting++;
+      if (!out.nextThread || s.due < out.nextThread) out.nextThread = s.due;
+    }
+  }
+  return out;
+}
+
 export function brandLanes(brand: Brand, contacts: BrandContact[], events: EmailEvent[], followups: Followup[], rules: FollowupRules, now = new Date()): Lane[] {
   const low = (x: string | undefined | null) => String(x || "").trim().toLowerCase();
   const seeds: { key: string; kind: LaneKind; contact?: BrandContact; email: string; label: string; title: string }[] = [];

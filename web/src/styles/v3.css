@@ -505,6 +505,25 @@ svg.logo-mark { --logo-glow: #ff7ad9; display: block; flex: none; width: auto; h
 .tw-steps label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 650; color: var(--text); }
 .tw-steps label span { min-width: 64px; }
 .tw-steps small { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+/* Today, for the New thread card: what is due now and when the next one comes (never a reset — owner, Dec 8 2026). */
+.thread-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0; padding: 9px 12px; border-radius: 11px; background: color-mix(in srgb, var(--rc) 10%, var(--surface-solid)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rc) 22%, transparent); color: var(--text-soft); font-size: 12.5px; line-height: 1.45; }
+.thread-now .tn-num { color: var(--text); font-weight: 650; }
+.thread-now .tn-num b { font: 800 17px/1 "Manrope", sans-serif; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--rc) 75%, var(--text)); margin-right: 3px; }
+.thread-now .tn-next b { color: var(--text); font-weight: 700; }
+.thread-now.is-quiet { align-items: center; gap: 7px; background: var(--surface-alt); box-shadow: none; }
+.thread-now.is-quiet svg { color: var(--rc); flex: none; }
+/* Before you save: what today's lists become. */
+.rules-impact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 8%, var(--surface-solid)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); font-size: 12.5px; color: var(--text-soft); animation: ri-in .15s ease-out; }
+.ri-label { font-weight: 650; color: var(--text); margin-right: 2px; }
+.ri-move { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--surface-solid); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ri-move s { color: var(--muted); font-weight: 600; }
+.ri-move i { font-style: normal; color: var(--muted); }
+.ri-move b { font-weight: 800; }
+.ri-move.up b { color: var(--success); }
+.ri-move.down b { color: var(--danger); }
+.ri-same { color: var(--muted); }
+@keyframes ri-in { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .rules-impact { animation: none; } }
 .rules-preview li.is-thread i { background: #e07a12; }
 .rules-preview li.is-thread strong { color: color-mix(in srgb, #e07a12 70%, var(--text)); }
 .rules-preview .rp-note { display: flex; gap: 7px; align-items: flex-start; margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; color: var(--text-soft); background: color-mix(in srgb, #e07a12 9%, var(--surface-solid)); }
@@ -1331,7 +1350,9 @@ body.pitch-open #root { display: none; }
 .pitch-prices span { display: block; font-size: 11.5px; color: #6b7280; font-weight: 700; }
 .pitch-prices b { font-size: 16px; }
 .pitch-prices small { margin-left: 6px; font-size: 11px; color: #6b7280; }
-.pitch-empty { color: #6b7280; }
+.pitch-empty { display: grid; justify-items: start; gap: 12px; color: #6b7280; }
+.pitch-empty p { margin: 0; }
+@media print { .pitch-empty .btn { display: none; } }
 .pitch-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 18px; font-size: 11.5px; color: #6b7280; }
 .pitch-foot .kit-brand { display: inline-flex; align-items: center; gap: 5px; }
 @media (max-width: 640px) {

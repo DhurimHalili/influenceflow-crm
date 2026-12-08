@@ -272,7 +272,36 @@
 .ft-actions { display: flex; gap: 4px; }
 .ft-actions button { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
 .ft-actions button:hover { color: var(--text); background: var(--surface-alt); }
-.ft-actions button:last-child:hover { color: var(--danger); }
+.ft-actions button.ft-del:hover { color: var(--danger); }
+.ft-actions button.ft-close svg { transform: rotate(180deg); }
+/* Folded cards (Dec 8 2026): name, the first two lines as they read, the score — one tap opens the editor. */
+.ft-list { container: ftlist / inline-size; }
+.ft-listbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: -2px; color: var(--muted); font-size: 12px; }
+.ft-listbar button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-solid); color: var(--text-soft); font: 700 12px "Manrope", sans-serif; cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out; }
+.ft-listbar button:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.ft-listbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ft-card.is-folded { padding: 0; transition: border-color .15s ease-out, box-shadow .15s ease-out; }
+.ft-card.is-folded:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); box-shadow: 0 6px 18px -14px rgba(0, 0, 0, .35); }
+.ft-fold { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head meta" "text meta"; gap: 3px 16px; align-items: center; padding: 11px 14px; border: 0; border-radius: 12px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ft-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ft-fold-head { grid-area: head; display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ft-fold-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 13.5px/1.3 "Manrope", sans-serif; }
+.ft-edited { flex: none; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font: 700 10.5px/1.5 "Manrope", sans-serif; font-style: normal; }
+.ft-fold-issue { flex: none; color: var(--warning); }
+.ft-card.orphan .ft-fold-issue { color: var(--danger); }
+.ft-fold-text { grid-area: text; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-soft); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.ft-fold-meta { grid-area: meta; display: flex; align-items: center; gap: 10px; }
+.ft-fold-meta > small { color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ft-fold-chev { flex: none; color: var(--muted); transition: transform .15s ease-out, color .15s ease-out; }
+.ft-fold:hover .ft-fold-chev { color: var(--accent); transform: translateY(1px); }
+.ft-card.is-open { animation: ft-open .15s ease-out; }
+@keyframes ft-open { from { opacity: .4; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+@container ftlist (max-width: 560px) {
+  .ft-fold { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "text" "meta"; gap: 4px; }
+  .ft-fold-meta { flex-wrap: wrap; gap: 6px 10px; }
+  .ft-fold-chev { margin-left: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .ft-card.is-open { animation: none; } .ft-fold-chev, .ft-card.is-folded { transition: none; } }
 .ft-text { width: 100%; resize: vertical; padding: 10px 11px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.55; }
 .ft-text:focus { outline: none; border-color: var(--accent); background: var(--surface-solid); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .14); }
 .ft-card footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
