@@ -1,4 +1,4 @@
-import { CalendarClock, Check, ChevronDown, CornerUpLeft, ExternalLink, Loader2, Mail, MailPlus, MessagesSquare, PenLine, PlaneTakeoff, Smartphone, X } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, CornerUpLeft, ExternalLink, History, Loader2, Mail, MailPlus, MessagesSquare, PenLine, PlaneTakeoff, Smartphone, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -15,6 +15,7 @@ import { timeIn, placeOf } from "../lib/zones";
 import { dateFmt } from "../lib/days";
 import { FollowupSheet } from "./FollowupSheet";
 import { useMailApp } from "./MailApp";
+import { MailHistory } from "./MailReader";
 import { composeHref, openHref, replyMode, reSubject, type MailApp } from "../lib/mailApp";
 
 // The email button on a profile does what the conversation needs:
@@ -47,6 +48,10 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
   const usesTpl = !!templateFor(tpl, type);
   const auto = useAutopilot();
   const [sheet, setSheet] = useState(false);
+  // Email history (read only): this person's conversations at a brand, or every thread with the influencer.
+  const [history, setHistory] = useState(false);
+  const historyThreads = useMemo(() => { const evs = lane ? lane.events : (events || []).filter((e) => e.entity_id === recordId); return [...new Set(evs.map((e) => e.thread_id).filter((t): t is string => !!t))]; }, [lane, events, recordId]);
+  const historyCount = useMemo(() => (lane ? lane.events : (events || []).filter((e) => e.entity_id === recordId)).filter((e) => !!e.thread_id).length, [lane, events, recordId]);
   // Autopilot: the CRM can send this follow-up (they never answered), one is already waiting, or it's yours to write.
   const autoWaiting = type === "creator" ? auto.pendingByCreator.get(recordId) : undefined;
   // Ready, or only missing a template (you write it in the sheet), or one you cancelled today (sending it yourself is still fine).
@@ -171,6 +176,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
     <Icon size={14} className={busy ? "spin" : undefined} aria-hidden="true" /><span>{label}</span>{many && <em>{short(box)}</em>}
   </>;
 
+  const historyEl = <MailHistory open={history} onClose={() => setHistory(false)} entityId={recordId} name={whoName || to} sub={lane ? to : undefined} threads={lane ? historyThreads : undefined} person={lane ? to : undefined} />;
   return <div className={`write-email mode-${plan.mode}${strong ? " is-strong" : ""}${compact ? " is-compact" : ""}`} ref={ref}>
     <div className="write-line"><div className="write-row">
       {plan.mode === "reply"
@@ -178,6 +184,7 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
         : <a className="write-go" href={gmailComposeUrl(to, box, first?.subject, first?.body)} target="_blank" rel="noopener noreferrer" title={hint} onClick={(e) => { e.preventDefault(); write(box); }}>{main}</a>}
       <button type="button" className="write-more" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} aria-label="More ways to email"><ChevronDown size={14} /></button>
       {open && <div className="write-menu" role="menu">
+        {historyThreads.length > 0 && <button type="button" role="menuitem" className="write-history" onClick={() => { setOpen(false); setHistory(true); }}><History size={14} aria-hidden="true" /><span>Email history<small>{historyCount} email{historyCount === 1 ? "" : "s"} in {historyThreads.length} thread{historyThreads.length === 1 ? "" : "s"} · read every one in full</small></span></button>}
         {plan.mode === "fresh" && thread && <button type="button" role="menuitem" onClick={reply}><CornerUpLeft size={14} aria-hidden="true" /><span>Reply in the old thread<small>“{thread.subject || "No subject"}”</small></span></button>}
         {thread && !plan.offline && <a role="menuitem" href={gmailThreadUrl(thread.mailbox || box, thread.id)} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}><MessagesSquare size={14} aria-hidden="true" /><span>Open the conversation<small>“{thread.subject || "No subject"}” · read it first</small></span></a>}
         {thread && !plan.offline && <>
@@ -214,5 +221,6 @@ export function WriteEmail({ to, recordId, lane, compact }: { to: string; record
       <span><b>{KIND[u.kind]} scheduled</b> · {when(u.at, new Date())}{many && u.mailbox ? ` · ${short(u.mailbox)}` : ""}{u.crossed && <em>Goes out after their reply — cancel it under Follow-ups & replies</em>}</span>
       <a href={scheduledUrl(u.mailbox || box)} target="_blank" rel="noopener noreferrer" aria-label={`Open the scheduled ${KIND[u.kind].toLowerCase()} in Gmail`}>View</a>
     </p>)}
+    {historyEl}
   </div>;
 }

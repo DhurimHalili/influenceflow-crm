@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, BellOff, BellRing, CalendarClock, Check, CirclePause, CalendarX, Clock3, ExternalLink, Hourglass, Mail, MailPlus, MessageCircle, Reply, RotateCcw, Send, Smartphone, Trash2, Undo2, Users, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, BellOff, BellRing, BookOpen, CalendarClock, Check, ChevronUp, CirclePause, CalendarX, Clock3, ExternalLink, Hourglass, Mail, MailPlus, Maximize2, MessageCircle, MessagesSquare, Reply, RotateCcw, Send, Smartphone, Trash2, Undo2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -11,6 +11,7 @@ import { dateLabel, daysAgoLabel, dayKey, stampLabel } from "../lib/utils";
 import type { Brand, Creator } from "../types";
 import { Button, Modal } from "./ui";
 import { useMailApp } from "./MailApp";
+import { InlineMail, MailHistory } from "./MailReader";
 
 const CHANNELS = ["email", "dm", "tiktok", "whatsapp", "call", "linkedin", "other"];
 const CHANNEL_STORE = "if.touch-channel";
@@ -79,12 +80,15 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   const flag = state ? dayFlag(state, today) : null;
   const parkedHere = flag?.tone === "parked";
   const touches = state?.touches || [];
+  const gmailTouches = touches.filter((t) => t.source === "gmail" && !!t.threadId).length;
   const via = record.contact_channel && record.contact_channel !== "email" ? record.contact_channel : "";
   const emailOff = record.email_followups === false;
   const [channel, setChannel] = useState(() => via || readChannel());
   const [menu, setMenu] = useState<"" | "log" | "reply" | "snooze" | "via">("");
   const [askChannel, setAskChannel] = useState("");
   const [showAll, setShowAll] = useState(false);
+  // The email history popup (optionally opened at one email from a row).
+  const [history, setHistory] = useState<{ threadId?: string; gmailId?: string } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const viaRef = useRef<HTMLDivElement>(null);
   const target = { type, id: record.id };
@@ -270,7 +274,8 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   const BannerIcon = flag ? flagIcon(flag.tone) : paused ? BellOff : MessageCircle;
 
   return <section className="detail-section conversation-section">
-    <div className="detail-section-head"><div><span>Conversation</span><h2>Follow-ups & replies</h2></div>{flag ? <span className={`follow-flag tone-${flag.tone} big`}>{flag.short}</span> : <span className="followup-count-pill">{touches.length} touch{touches.length === 1 ? "" : "es"}</span>}</div>
+    <div className="detail-section-head"><div><span>Conversation</span><h2>Follow-ups & replies</h2></div><div className="conv-head-side">{gmailTouches > 0 && <button type="button" className="conv-history" onClick={() => setHistory({})} title="Every email with them, whole, thread by thread"><MessagesSquare size={14} aria-hidden="true" /><span>Read all emails</span><b>{gmailTouches}</b></button>}{flag ? <span className={`follow-flag tone-${flag.tone} big`}>{flag.short}</span> : <span className="followup-count-pill">{touches.length} touch{touches.length === 1 ? "" : "es"}</span>}</div></div>
+    <MailHistory open={!!history} onClose={() => setHistory(null)} entityId={record.id} name={record.name} focus={history?.threadId ? { threadId: history.threadId, gmailId: history.gmailId } : undefined} />
 
     <div className={`chase-banner tone-${flag?.tone || (paused ? "muted" : "idle")}`}>
       <span className="chase-icon"><BannerIcon size={18} /></span>
@@ -335,7 +340,7 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
     </div>
 
     {goneMail.length > 0 && <p className="gone-note" role="note"><Trash2 size={14} aria-hidden="true" /><span><b>{goneMail.length === 1 ? "1 email here is" : `${goneMail.length} emails here are`} no longer in Gmail</b> — {goneWhere}. The CRM never deletes sent mail (it only trashes a scheduled email you cancel), so something else with access to {goneBoxes.length === 1 ? "that mailbox" : "those mailboxes"} did it. {goneMail.some((t) => t.gone === "trash") ? "Open Gmail's Trash to restore it within 30 days. " : ""}They still count as sent: the other person got them.</span></p>}
-    {touches.length > 0 && <ol className="touch-list">{visible.map((touch) => <TouchRow key={touch.id} touch={touch} otherThread={!!info && !!touch.threadId && touch.threadId !== info.active} onRemove={touch.removable ? () => { if (confirm(`Remove this ${touch.dir === "in" ? "reply" : "follow-up"} from ${dateLabel(touch.at)}?`)) { data.removeTouch(target, touch.id); toast("Removed"); } } : undefined} />)}{touches.length > 6 && <li className="fu-more"><button type="button" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${touches.length}`}</button></li>}</ol>}
+    {touches.length > 0 && <ol className="touch-list">{visible.map((touch) => <TouchRow key={touch.id} touch={touch} reader={touch.source === "gmail" && touch.threadId ? { entityId: record.id, name: record.name, onHistory: () => setHistory({ threadId: touch.threadId, gmailId: touch.id.replace(/^g-/, "") }) } : undefined} otherThread={!!info && !!touch.threadId && touch.threadId !== info.active} onRemove={touch.removable ? () => { if (confirm(`Remove this ${touch.dir === "in" ? "reply" : "follow-up"} from ${dateLabel(touch.at)}?`)) { data.removeTouch(target, touch.id); toast("Removed"); } } : undefined} />)}{touches.length > 6 && <li className="fu-more"><button type="button" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${touches.length}`}</button></li>}</ol>}
 
     <div className="followup-actions conversation-actions" ref={menuRef}>
       <div className="menu-anchor">
@@ -388,15 +393,18 @@ function ChannelMenu({ title, current, onPick }: { title: string; current: strin
   return <div className="touch-menu" role="menu"><span>{title}</span>{CHANNELS.map((c) => <button type="button" role="menuitem" key={c} className={c === current ? "strong" : ""} onClick={() => onPick(c)}>{CHANNEL_LABELS[c]}</button>)}</div>;
 }
 
-function TouchRow({ touch, onRemove, otherThread = false }: { touch: Touch; onRemove?: () => void; otherThread?: boolean }) {
+function TouchRow({ touch, onRemove, otherThread = false, reader }: { touch: Touch; onRemove?: () => void; otherThread?: boolean; reader?: { entityId: string; name: string; onHistory: () => void } }) {
   const sends = touch.scheduled ? sendsAt(touch.at) : "";
-  return <li className={`touch dir-${touch.dir} src-${touch.source}${touch.scheduled ? " is-scheduled" : ""}`}>
+  const [read, setRead] = useState(false);
+  return <li className={`touch dir-${touch.dir} src-${touch.source}${touch.scheduled ? " is-scheduled" : ""}${read ? " is-reading" : ""}`}>
     <i aria-hidden="true">{touch.scheduled ? <CalendarClock size={13} /> : touch.dir === "out" ? <ArrowUpRight size={13} /> : <ArrowDownLeft size={13} />}</i>
     <div>
       <strong>{touch.label}{touch.source === "gmail" && <em className="src-chip">Gmail</em>}{touch.scheduled && <em className="sched-chip">Not sent yet</em>}{(touch.kind === "auto" || touch.kind === "reaction") && <em className="sched-chip">Not a reply</em>}{touch.gone && <em className="gone-chip" title={`${touch.gone === "trash" ? "Moved to Trash" : "Deleted for good"} in ${touch.mailbox || "Gmail"}${touch.goneAt ? ` — first seen ${dateLabel(touch.goneAt)}` : ""}. Not by the CRM. It still counts: they received it.`}>{touch.gone === "trash" ? "In Gmail's Trash" : "Deleted from Gmail"}</em>}{otherThread && <em className="src-chip other-thread">Other thread</em>}</strong>
-      {touch.detail && <small className="touch-detail">{touch.detail}</small>}
+      {touch.detail && !read && <small className="touch-detail">{touch.detail}</small>}
       <small className={touch.scheduled ? "touch-when" : undefined}>{touch.scheduled ? sends ? `Sends ${sends}` : "Waiting in Gmail's Scheduled folder" : `${stampLabel(touch.at)} · ${daysAgoLabel(touch.at)}`}{touch.mailbox && touch.source === "gmail" ? ` · ${touch.mailbox}` : ""}{touch.dir === "in" && (touch.kind === "team" || touch.kind === "managed_no") && touch.counterpart ? ` · from ${touch.counterpart}` : ""}</small>
     </div>
+    {reader && <span className="touch-read"><button type="button" className={`touch-read-btn${read ? " on" : ""}`} onClick={() => setRead(!read)} aria-expanded={read} aria-label={read ? "Fold this email" : `Read this whole email from ${dateLabel(touch.at)}`} title={read ? "Fold" : "Read the whole email"}>{read ? <ChevronUp size={14} /> : <><BookOpen size={13} aria-hidden="true" /><span>Read</span></>}</button>{read && <button type="button" className="touch-read-btn" onClick={reader.onHistory} aria-label="Open it in the email history" title="Open in the email history"><Maximize2 size={13} /></button>}</span>}
     {onRemove && <button type="button" className="fu-remove" onClick={onRemove} aria-label={`Remove ${touch.label} from ${dateLabel(touch.at)}`} title="Remove"><X size={13} /></button>}
+    {read && reader && <div className="touch-reader"><InlineMail entityId={reader.entityId} threadId={touch.threadId!} gmailId={touch.id.replace(/^g-/, "")} name={reader.name} /></div>}
   </li>;
 }

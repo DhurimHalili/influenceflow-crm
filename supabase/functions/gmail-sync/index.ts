@@ -11,6 +11,8 @@ import { decodeEntities, isWarmup, precheck, type ScanInput } from "../_shared/l
 import { bounceOf } from "../_shared/bounce.ts";
 import { fillReply, templateFor } from "../../../web/src/lib/replyTemplate.ts";
 import { addressList } from "../_shared/addresses.ts";
+import { readThread } from "../_shared/mailRead.ts";
+import { THREADS_MAX, type MailThread } from "../../../web/src/lib/mailRead.ts";
 import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, replyRaw, replyRecipients, replySubject, threadUrl, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import { brandClosedBy, readBrandReply, type BrandIntent } from "../_shared/brandReply.ts";
 import { classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
@@ -2260,6 +2262,35 @@ Deno.serve(async (req) => {
     if (!threadId) return json({ error: "Invalid conversation" }, 400);
     const res = await replyDraft(admin, userId, rows, threadId);
     return "ok" in res ? json(res) : json({ error: res.error, ...(res.code ? { code: res.code } : {}), ...(res.url ? { url: res.url } : {}), ...(res.mailbox ? { mailbox: res.mailbox } : {}) }, res.status);
+  }
+
+  // ----- reading whole emails (owner, Dec 8 2026): a record's threads straight from Gmail, nothing stored -----
+  // Only threads of YOUR record that sync already filed (email_events), read from the mailbox they're in.
+  if (action === "read_mail") {
+    if (!validId(input.entityId)) return json({ error: "Invalid record" }, 400);
+    const ids = Array.isArray(input.threadIds) ? [...new Set(input.threadIds.filter((t: unknown): t is string => typeof t === "string" && /^[0-9a-f]{6,40}$/i.test(t)))].slice(0, THREADS_MAX) : [];
+    if (!ids.length) return json({ threads: [] });
+    const { data: evs } = await admin.from("email_events").select("thread_id, mailbox, at").eq("user_id", userId).eq("entity_id", input.entityId).in("thread_id", ids).neq("mailbox", "").order("at", { ascending: false }).limit(500);
+    const boxOf = new Map<string, string>();
+    for (const e of evs || []) if (!boxOf.has(e.thread_id)) boxOf.set(e.thread_id, e.mailbox);
+    const own = new Set(rows.map(mailboxOf).filter(Boolean));
+    const tokens = new Map<string, Promise<string>>();
+    const tokenFor = (row: TokenRow) => { const k = mailboxOf(row); if (!tokens.has(k)) tokens.set(k, accessToken(admin, row)); return tokens.get(k)!; };
+    const threads: MailThread[] = await Promise.all(ids.map(async (id): Promise<MailThread> => {
+      const mailbox = boxOf.get(id);
+      if (!mailbox) return { id, mailbox: "", error: "This conversation isn't filed under this record.", code: "unknown" };
+      const row = rows.find((r) => mailboxOf(r) === mailbox);
+      if (!row) return { id, mailbox, error: `Reconnect ${mailbox} in Settings to read these emails.`, code: "not_connected" };
+      try {
+        const thread = await gmail<{ messages?: Msg[] }>(await tokenFor(row), `/threads/${id}?format=full`);
+        return { id, mailbox, messages: readThread(thread.messages || [], own) };
+      } catch (e) {
+        if (e instanceof GmailError && e.status === 404) return { id, mailbox, error: "This conversation is no longer in Gmail.", code: "gone" };
+        if (e instanceof GmailError && e.reconnect) return { id, mailbox, error: `Reconnect ${mailbox} in Settings to read these emails.`, code: "not_connected" };
+        return { id, mailbox, error: "Gmail didn't answer — try again in a moment.", code: "retry" };
+      }
+    }));
+    return json({ threads });
   }
 
   // ----- autopilot (autopilot.ts): only influencers who never answered, your own templates, today only -----
