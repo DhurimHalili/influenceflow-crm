@@ -87,7 +87,7 @@ export type FollowupState = ({ thread?: ThreadInfo; who?: string; others?: Owed[
   /** ack = their message only acknowledges ("Sounds good, looking forward") — a short line or a 👍 reaction is enough. */
   | { kind: "reply-needed"; since: string; days: number; touches: Touch[]; last: Touch; cancel?: Touch; won?: boolean; agreed?: boolean; ack?: boolean }
   /** round = the cadence step (what sets the clock); sent = every message you sent since their last reply, on any channel (what the words say). */
-  /** by = a new thread's window ends then (late after it); unit = how `overdueDays` counts. */
+  /** by = a new thread's window ends then (late after it); unit = the wait's day type (follow-ups count `overdueDays` in workdays unless `gap_days_off`). */
   /** afterNo = they said no (Denied) and your fresh email to them is scheduled: the try-again is done. */
   | { kind: "waiting"; round: number; sent?: number; due: string; by?: string; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit; at?: string; afterNo?: boolean }
   | { kind: "due"; round: number; sent?: number; due: string; by?: string; overdueDays: number; last: Touch; touches: Touch[]; cancel?: Touch; next?: NextStep; unit?: DayUnit; at?: string }
@@ -155,7 +155,8 @@ export const onWorkday = (day: Date, rules: FollowupRules) => {
 
 /**
  * `n` days after `from`. Business: wait `n` full business days, the day after is the day (Mon + 1 → Wed).
- * Calendar: exactly `n` days later ("30 days" = 30 days), moved to the next business day when it's a day off.
+ * Calendar: exactly `n` days later ("30 days" = 30 days), moved to the next business day when it's a day off — for the
+ * new-thread and after-a-no waits. Every-day FOLLOW-UP gaps follow `gap_days_off` instead (`dueMoment` / `dueDate`).
  */
 export const addDays = (from: Date, n: number, unit: DayUnit | undefined, rules: FollowupRules) => {
   if (unit !== "calendar") return addBusinessDays(from, n + 1, rules);
@@ -174,19 +175,35 @@ export const daysBetween = (a: Date, b: Date, unit: DayUnit | undefined, rules: 
 };
 
 /**
- * Every-day waits keep the clock time (owner, Dec 2026: "I emailed Mary at 9 PM — 1 day means tomorrow 9 PM,
- * not midnight"): `n` × 24 h after `from`, and when that lands on a day off, the next workday at the same time.
- * Business-day waits stay whole days (a full business day in between).
+ * Every-day follow-up waits keep the clock time (owner, Dec 2026: "I emailed Mary at 9 PM — 1 day means tomorrow 9 PM,
+ * not midnight"). Whether days off count is the user's choice (owner, Dec 8 2026), `rules.gap_days_off`:
+ * - off (default): they never count — step `n` workdays after `from`, same time (Fri + 1 → Mon, Fri + 3 → Wed); sent
+ *   on a day off, the count starts at the next workday (Sat + 1 → Mon); a 0-day wait on a day off moves to the next workday.
+ * - on: every day counts — exactly `n` × 24 h (Fri + 1 → Sat, Fri + 3 → Mon); a light / scout weekend parks it for Monday.
+ * Business-day waits stay whole days (a full business day in between). New-thread / after-a-no waits use `addDays`.
  */
 export const dueMoment = (from: Date, n: number, rules: FollowupRules) => {
   const d = new Date(from);
-  d.setDate(d.getDate() + Math.max(0, n));
-  for (let i = 0; i < 60 && rules.workdays.length && !isWorkday(d, rules); i++) d.setDate(d.getDate() + 1);
+  if (rules.gap_days_off || !rules.workdays.length) {
+    d.setDate(d.getDate() + Math.max(0, n));
+    return d;
+  }
+  let left = Math.max(0, n);
+  for (let guard = 0; left > 0 && guard < 1000; guard++) {
+    d.setDate(d.getDate() + 1);
+    if (isWorkday(d, rules)) left--;
+  }
+  for (let i = 0; i < 60 && !isWorkday(d, rules); i++) d.setDate(d.getDate() + 1);
   return d;
 };
 
 /** Follow-up day for a message sent on `sent`. */
-export const dueDate = (sent: Date, round: number, rules: FollowupRules) => addDays(sent, gapFor(round, rules), rules.gap_unit, rules);
+export const dueDate = (sent: Date, round: number, rules: FollowupRules) => {
+  if (rules.gap_unit !== "calendar") return addDays(sent, gapFor(round, rules), rules.gap_unit, rules);
+  const d = dueMoment(sent, gapFor(round, rules), rules);
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
 
 /** "2 weeks", "1 month", "10 business days", "3 days". */
 export const waitWords = (n: number, unit: DayUnit | undefined) => {
@@ -229,6 +246,7 @@ export function rulesFrom(value: unknown): FollowupRules {
     workdays: workdays.length ? workdays : [1, 2, 3, 4, 5],
     holidays,
     gap_unit: unit(v.gap_unit, "business"),
+    gap_days_off: v.gap_days_off === true,
     reach_back_days: int(v.reach_back_days, 0, 365, 30),
     reach_back_unit: unit(v.reach_back_unit, "calendar"),
     // An agency stops at 4 follow-ups in one thread and starts a fresh one.
@@ -471,7 +489,7 @@ function chaseState(target: Target, followups: Followup[], events: EmailEvent[],
   if (last.scheduled) return { kind: "waiting", round, sent, due: dayKey(due), ...window, last, touches, cancel, next, thread, unit, ...timed };
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
-  if (at ? new Date(now) >= at : today >= due) return { kind: "due", round, sent, due: dayKey(due), ...window, overdueDays: daysBetween(by, today, unit, rules), last, touches, cancel, next, thread, unit, ...timed };
+  if (at ? new Date(now) >= at : today >= due) return { kind: "due", round, sent, due: dayKey(due), ...window, overdueDays: daysBetween(by, today, next === "followup" && !(unit === "calendar" && rules.gap_days_off) ? "business" : unit, rules), last, touches, cancel, next, thread, unit, ...timed };
   return { kind: "waiting", round, sent, due: dayKey(due), ...window, last, touches, cancel, next, thread, unit, ...timed };
 }
 
@@ -534,6 +552,13 @@ const agoWords = (iso: string) => {
 
 /** "3 business days" / "3 days". */
 export const lateWords = (n: number, unit?: DayUnit) => `${n} ${unit === "calendar" ? "" : "business "}day${n === 1 ? "" : "s"}`;
+
+/**
+ * On a no-follow-up day (a light / scout weekend day), the next working day's list: what is due now plus
+ * what comes due by then (owner, Dec 8 2026: "on the weekend it said 8 for Monday, on Monday I had 30").
+ * `day` = that working day's key. A scheduled try-again after a no is already done, so it never counts.
+ */
+export const dueBy = (state: FollowupState, day: string) => state.kind === "due" || (state.kind === "waiting" && !state.afterNo && !!state.due && state.due <= day);
 
 export function flagFor(state: FollowupState): Flag | null {
   const f = flagOf(state);

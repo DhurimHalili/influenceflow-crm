@@ -180,6 +180,8 @@ export interface FollowupRules {
   holidays: string[];
   /** How the follow-up waits count: business days (default) or every day. */
   gap_unit?: DayUnit;
+  /** Every-day follow-up waits: true = weekends and days off count too (Fri + 1 = Sat); default false = they never count (Fri + 1 = Mon, Fri + 3 = Wed). */
+  gap_days_off?: boolean;
   /** Days after a no (Denied) before "start a new thread" with them (0 = never). */
   reach_back_days?: number;
   /** How the wait after a no counts (default: every day — "1 month" is 30 days). */

@@ -1,7 +1,8 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/followupEngine.test.ts
 import type { Brand, BrandContact, EmailEvent, Followup } from "../types";
 import { DEFAULT_FOLLOWUP_RULES } from "./prefs";
-import { brandLanes, chaseList, flagFor, followupState, leadLane, rulesFrom, waitWords } from "./followupEngine";
+import { addDays, brandLanes, cadencePreview, chaseList, dueBy, flagFor, followupState, leadLane, rulesFrom, waitWords, type FollowupState } from "./followupEngine";
+import { dayKey } from "./days";
 import { outreachLog, emailsIn, sentIn, withAutopilot } from "./outreach";
 
 let fail = 0;
@@ -368,6 +369,67 @@ console.log(fail ? `${fail} failed` : "all passed");
   const mixed = chaseList([], [brand], [], [be("out", "2026-10-30T10:00:00", "ben@acme.com", "tb"), be("in", "2026-11-02T09:00:00", "ben@acme.com", "tb"), mail[0]], rules, now, rules, [anna, ben])[0];
   check("mixed: reply + follow-up, both counted", [flagFor(mixed.state)?.short, flagFor(mixed.state)?.long.split(". ")[0]], ["Reply + follow up · 2 people", "Ben Doe needs a reply, Anna Doe needs a follow-up"]);
   check("covered people are not counted", flagFor(chase[0].state)?.short, "Reply · 1d · Ben");
+}
+
+// Owner, Dec 8 2026: emailed Mon 2:14 AM, brand rule "1 business day of waiting" → a whole business
+// day in between (Tuesday) → follow up Wednesday. "Every day" would be 24 h: Tuesday 2:14 AM.
+{
+  const biz = rulesFrom({ gaps: [1, 2, 4], then: 4, gap_unit: "business", workdays: [1, 2, 3, 4, 5] });
+  const sent = ev("out", "2026-12-07T02:14:00", { thread_id: "th" });
+  const tue = followupState(record(), [], [sent], biz, new Date("2026-12-08T00:28:00"));
+  check("business 1: Mon email waits for Wednesday", [tue.kind, tue.kind === "waiting" ? tue.due : ""], ["waiting", "2026-12-09"]);
+  check("business 1: still waiting Tuesday evening", followupState(record(), [], [sent], biz, new Date("2026-12-08T23:59:00")).kind, "waiting");
+  check("business 1: due Wednesday", followupState(record(), [], [sent], biz, new Date("2026-12-09T00:01:00")).kind, "due");
+  const daily = rulesFrom({ gaps: [1, 2, 4], then: 4, gap_unit: "calendar", workdays: [1, 2, 3, 4, 5] });
+  const before = followupState(record(), [], [sent], daily, new Date("2026-12-08T02:00:00"));
+  const after = followupState(record(), [], [sent], daily, new Date("2026-12-08T02:15:00"));
+  check("every day 1: 24 h later, same clock time", [before.kind, after.kind], ["waiting", "due"]);
+}
+
+// Owner, Dec 8 2026: "on the weekend it said 8 for Monday, on Monday I had 30". On a no-follow-up day the
+// count for Monday is what's due now plus what comes due by Monday.
+{
+  const biz = rulesFrom({ gaps: [1, 1, 1], gap_unit: "business", workdays: [1, 2, 3, 4, 5] });
+  const sat = new Date("2026-12-05T12:00:00");
+  const thu = followupState(record(), [], [ev("out", "2026-12-03T10:00:00", { thread_id: "a" })], biz, sat);
+  const fri = followupState(record(), [], [ev("out", "2026-12-04T10:00:00", { thread_id: "b" })], biz, sat);
+  const tue = followupState(record(), [], [ev("out", "2026-12-01T10:00:00", { thread_id: "c" })], biz, sat);
+  check("weekend: Thursday's email comes due Monday", [thu.kind, thu.kind === "waiting" ? thu.due : ""], ["waiting", "2026-12-07"]);
+  check("weekend: …so it's on Monday's list", dueBy(thu, "2026-12-07"), true);
+  check("weekend: Friday's email comes due Tuesday, not Monday's", [fri.kind === "waiting" ? fri.due : fri.kind, dueBy(fri, "2026-12-07")], ["2026-12-08", false]);
+  check("weekend: already due counts", [tue.kind, dueBy(tue, "2026-12-07")], ["due", true]);
+  const mon = followupState(record(), [], [ev("out", "2026-12-03T10:00:00", { thread_id: "a" })], biz, new Date("2026-12-07T08:00:00"));
+  check("weekend: and on Monday it is due", mon.kind, "due");
+}
+
+// Owner, Dec 8 2026: "Every day" follow-ups never count weekends — "if I emailed someone on Friday and it needs
+// 1 day, it doesn't make it available on Saturday, it says okay on Monday; after 3 days from Friday it's not Monday
+// but Wednesday". Same clock time; the new-thread and after-a-no waits still count every day.
+{
+  const daily = rulesFrom({ gaps: [1, 2, 3, 4], then: 1, gap_unit: "calendar", workdays: [1, 2, 3, 4, 5] });
+  const at = (gap: number, sent: string, now: string) => followupState(record(), [], [ev("out", sent, { thread_id: "th" })], { ...daily, gaps: [gap] }, new Date(now));
+  const due = (s: FollowupState) => (s.kind === "waiting" || s.kind === "due" ? `${s.kind} ${s.due}` : s.kind);
+  check("every day: Fri 10:00 + 1 → Mon 10:00", [due(at(1, "2026-12-04T10:00:00", "2026-12-05T12:00:00")), at(1, "2026-12-04T10:00:00", "2026-12-07T09:59:00").kind, at(1, "2026-12-04T10:00:00", "2026-12-07T10:00:00").kind], ["waiting 2026-12-07", "waiting", "due"]);
+  check("every day: Fri + 3 → Wed, not Mon", [due(at(3, "2026-12-04T10:00:00", "2026-12-07T12:00:00")), at(3, "2026-12-04T10:00:00", "2026-12-09T10:00:00").kind], ["waiting 2026-12-09", "due"]);
+  check("every day: Thu + 2 → Mon", due(at(2, "2026-12-03T15:00:00", "2026-12-04T12:00:00")), "waiting 2026-12-07");
+  check("every day: Mon + 3 → Thu", due(at(3, "2026-12-07T09:00:00", "2026-12-08T12:00:00")), "waiting 2026-12-10");
+  check("every day: sent Saturday + 1 → Monday", due(at(1, "2026-12-05T11:00:00", "2026-12-06T12:00:00")), "waiting 2026-12-07");
+  check("every day: Fri + 5 → next Fri", due(at(5, "2026-12-04T10:00:00", "2026-12-07T12:00:00")), "waiting 2026-12-11");
+  const holiday = { ...daily, gaps: [1], holidays: ["2026-12-07"] };
+  check("every day: a holiday Monday doesn't count either", due(followupState(record(), [], [ev("out", "2026-12-04T10:00:00", { thread_id: "th" })], holiday, new Date("2026-12-05T12:00:00"))), "waiting 2026-12-08");
+  const late = at(1, "2026-12-03T10:00:00", "2026-12-07T12:00:00");
+  check("every day: due Fri, on Monday it is 1 day late (the weekend doesn't count)", late.kind === "due" ? late.overdueDays : -1, 1);
+  check("every day: settings preview Mon → Tue → Thu → Tue → Mon", cadencePreview({ ...daily, thread_cap: 4 }, new Date("2026-12-07T00:00:00")).slice(0, 5).map((p) => dayKey(p.date)), ["2026-12-07", "2026-12-08", "2026-12-10", "2026-12-15", "2026-12-21"]);
+  // …and it's a choice (owner, Dec 8 2026: "make it a choice: include weekends or not").
+  const incl = (gap: number, sent: string, now: string) => followupState(record(), [], [ev("out", sent, { thread_id: "th" })], { ...daily, gaps: [gap], gap_days_off: true }, new Date(now));
+  check("weekends counted: Fri 10:00 + 1 → Sat 10:00", [due(incl(1, "2026-12-04T10:00:00", "2026-12-05T09:00:00")), incl(1, "2026-12-04T10:00:00", "2026-12-05T10:00:00").kind], ["waiting 2026-12-05", "due"]);
+  check("weekends counted: Fri + 3 → Mon", due(incl(3, "2026-12-04T10:00:00", "2026-12-05T12:00:00")), "waiting 2026-12-07");
+  const lateIncl = incl(1, "2026-12-03T10:00:00", "2026-12-07T12:00:00");
+  check("weekends counted: due Fri, Monday is 3 days late", lateIncl.kind === "due" ? lateIncl.overdueDays : -1, 3);
+  check("weekends counted: on a light Saturday it's on Monday's list", dueBy(incl(1, "2026-12-04T10:00:00", "2026-12-05T12:00:00"), "2026-12-07"), true);
+  check("weekends counted: settings preview Fri → Sat → Mon", cadencePreview({ ...daily, gap_days_off: true, thread_cap: 4 }, new Date("2026-12-04T00:00:00")).slice(0, 3).map((p) => dayKey(p.date)), ["2026-12-04", "2026-12-05", "2026-12-07"]);
+  check("rulesFrom keeps the choice, off by default", [rulesFrom({ gap_days_off: true }).gap_days_off, rulesFrom({}).gap_days_off, rulesFrom({ gap_days_off: "yes" }).gap_days_off], [true, false, false]);
+  check("every day: the new-thread wait still counts every day", dayKey(addDays(new Date("2026-12-04T00:00:00"), 3, "calendar", daily)), "2026-12-07");
 }
 
 if (fail) throw new Error(`${fail} failed`);
