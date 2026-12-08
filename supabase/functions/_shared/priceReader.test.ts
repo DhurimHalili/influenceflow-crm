@@ -91,6 +91,16 @@ eq("money mentions: durations and years aren't prices", moneyMentions("A 60-90 s
 eq("money mentions: thanks email", moneyMentions("Thanks, sounds good! Talk soon."), 0);
 eq("audience stated", statesAudience("My audience is 68% US, mostly 18-24, 70% male"), true);
 eq("no audience in a plain reply", statesAudience("Sure, sending the kit now"), false);
+// Ancient Gameplays, Dec 2026: the format in one sentence, the price in the next; your offer next to an audience %.
+const ag = "Hey Dhurim,\n\nWe're currently only working with integrated ads of 60-90s as we're basically fully booked.\nOur value is €850.\n\nIf that's okay, please let us know.\n\nBest Regards,\nFábio Pisco (Ancient Gameplays)\nYouTube Channel: https://www.youtube.com/ancientgameplays\nInstagram Page: https://www.instagram.com/ancientgameplays";
+eq("format one sentence, price the next", readPrices(ag).stated.map((h) => [h.key, h.amount, h.currency]), [["video", 850, "EUR"]]);
+eq("…not when the email names two formats", readPrices("We do integrations and shorts.\nOur rate is €850.").stated, []);
+eq("…not a product's value", readPrices("We review integrated ads only. The product value is €850.").stated, []);
+eq("…not a question", readPrices("We only do integrations. Is €850 ok for our value?").stated, []);
+eq("…not two amounts", readPrices("We only do integrations. Our value is €850, or €700 for returning brands.").stated, []);
+const mineAg = "Thanks for sending the metrics, i hope you get better soon.\n\nThe US audience seems to account for 14.6%, due to this we are offering €700 for a 60-90 sec integration.\n\nDoes this work for you?";
+eq("your offer next to an audience % is still an offer", [readMine(mineAg, { video: 850 }).offer?.key, readMine(mineAg, { video: 850 }).offer?.amount], ["video", 700]);
+eq("a % on the amount itself is still per-unit", [readPrices("Integration: $500 + 10% of sales").stated.length, readMine("We can offer $500 + 10% commission for an integration", {}).offer], [0, null]);
 eq("audience stated in Portuguese", statesAudience("O meu público é 97,8% masculino e 40,1% tem 25–34 anos"), true);
 eq("audience stated in German", statesAudience("Meine Zuschauer: 62 % Deutschland, 80 % männlich"), true);
 eq("a foreign word inside another word isn't audience talk", statesAudience("Our alternative pays 20% more"), false);
