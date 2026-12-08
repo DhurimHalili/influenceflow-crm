@@ -68,7 +68,22 @@ const withoutDurations = (sentence: string) => sentence.replace(DURATION, " ");
 // The old price next to the one quoted now: "(usually $2,500)", "normally €900", "down from $3k", "~~$2,500~~".
 const WAS = new RegExp(String.raw`\((?:[^()]*?\b(?:usually|normally|regularly|was|instead\s+of|reg\.?|list|retail|value|down\s+from|originally)\b[^()]*)\)|\b(?:usually|normally|regularly|instead\s+of|down\s+from|originally|was)\s*:?\s*(?:[$€£]|usd|eur|gbp)?\s*(?:${NUM})\s?k?\b\s*(?:usd|eur|gbp)?|~~[^~]+~~`, "gi");
 const withoutOld = (sentence: string) => sentence.replace(WAS, " ");
-const PER_UNIT = /\b(cpm|cpv|cpc|cpa|rpm|per\s+(1,?000|thousand|view|click|sale|sign-?up|install|month|week)|\/\s?(view|click|1k|mo|month|week|wk)\b|rev(enue)?\s*share|commission|retainer|monthly|%)/i;
+const PER_UNIT_WORDS = /\b(cpm|cpv|cpc|cpa|rpm|per\s+(1,?000|thousand|view|click|sale|sign-?up|install|month|week)|\/\s?(view|click|1k|mo|month|week|wk)\b|rev(enue)?\s*share|commission|retainer|monthly)/i;
+// A percentage makes a price per-unit only in the amount's own clause ("$500 + 10%", "€700 or 15% of sales"). A share
+// elsewhere in the sentence is a stat: "The US audience is 14.6%, so we're offering €700 for an integration" (Dec 8 2026).
+const CLAUSE_END = /[,;:()]|\s[-–—]\s|\b(?:due\s+to|because|since|so|which|therefore|hence)\b/i;
+const moneyClause = (plain: string) => {
+  const m = new RegExp(MONEY.source, "i").exec(plain);
+  if (!m) return plain;
+  let start = 0, end = plain.length;
+  for (const b of plain.matchAll(new RegExp(CLAUSE_END.source, "gi"))) {
+    const i = b.index ?? 0;
+    if (i + b[0].length <= m.index) start = i + b[0].length;
+    else if (i >= m.index + m[0].length) { end = i; break; }
+  }
+  return plain.slice(start, end);
+};
+const PER_UNIT = { test: (plain: string) => PER_UNIT_WORDS.test(plain) || /%/.test(moneyClause(plain)) };
 const THEIR_OFFER = /\b(your|you['’]?re|you\s+(offered|proposed|mentioned|said|quoted)|budget|offer(ed)?|too\s+low|below|lowball)\b/i;
 const YES = /\b(works?\s+for\s+(me|us)|that\s+works|(sounds|looks)\s+(good|great|fair|perfect|fine)|(it['’]?s\s+a\s+|we\s+have\s+a\s+)?deal\b|agreed|i\s+agree|we\s+agree|happy\s+(to|with)|(i|we)\s+(can|could|will)\s+(do|go\s+with|accept|work\s+(with|at))|(willing|ready)\s+to\s+(work|go|proceed|move)\s+(at|with|forward|ahead)|let['’]?s\s+(do|go|lock|proceed)|confirm(ed)?|accept(ed)?|fine\s+(by|with)\s+(me|us)|i['’]?m\s+(in|good\s+with|ok(ay)?\s+with)|ok(ay)?\s+(for|with|at)|(reasonable|fair|good|great|solid)\s+(offer|rate|price|deal|number)|open\s+to\s+(mov(e|ing)|go(ing)?|proceed(ing)?)\s+(forward|ahead)|(mov(e|ing)|go(ing)?|proceed(ing)?)\s+(forward|ahead)\s+(at|with|on))\b/i;
 const COUNTER = /\b(but|however|instead|unfortunately|minimum|at\s+least|lowest|can['’]?t|cannot|could\s+not|couldn['’]?t|won['’]?t|would\s+need|need\s+at|if\s+you|unless|counter|how\s+about|what\s+about|could\s+you|would\s+you|not\s+able|unable)\b/i;
@@ -203,10 +218,35 @@ export function readPrices(body: string): PriceReading {
       else if (!theirs) stated.push(hit);
     }
   }
+  if (!stated.length && !agreed.length) { const one = soleEmailPrice(own); if (one) stated.push(one); }
   // One price per format: the first time it's mentioned wins; an agreement beats a statement.
   const once = (list: PriceHit[]) => list.filter((h, i) => list.findIndex((x) => x.key === h.key) === i);
   const a = once(agreed);
   return { agreed: a, stated: once(stated).filter((s) => !a.some((x) => x.key === s.key)) };
+}
+
+/**
+ * "We're only doing integrated ads of 60-90s. Our value is €850." — the format in one sentence, the price in the
+ * next (Ancient Gameplays, Dec 2 2026). Read only when the email names exactly one amount and exactly one format,
+ * the amount is said as their price (our / my value, rate, price, fee, cost, "we charge"…), and nothing about it is
+ * a question, a range, a per-unit fee, a stat, your offer or a deposit.
+ */
+const OUR_PRICE = /\b(?:(?:our|my)\s+(?:value|rate|price|fee|cost|pricing|charge)|(?:we|i)\s+(?:charge|ask(?:\s+for)?|bill)|it(?:['’]s|\s+is|\s+would\s+be|\s+will\s+be)\s+[$€£]|(?:the\s+)?(?:price|rate|fee|cost)\s+(?:is|would\s+be|will\s+be))\b/i;
+function soleEmailPrice(own: string): PriceHit | null {
+  const all = sentences(own);
+  const priced = all.map((sentence) => ({ sentence, plain: withoutDurations(withoutOld(sentence)) })).filter((x) => new RegExp(MONEY.source, "i").test(x.plain));
+  if (priced.length !== 1) return null;
+  const { sentence, plain } = priced[0];
+  const money = Array.from(plain.matchAll(MONEY));
+  if (money.length !== 1 || sentence.includes("?") || RANGE.test(plain) || PER_UNIT.test(plain) || STATS.test(plain) || THEIR_OFFER.test(plain)) return null;
+  if (!OUR_PRICE.test(plain) || NOT_FEE.test(plain.replace(/\b(our|my)\s+value\b/gi, " "))) return null;
+  const g = money[0].groups || {};
+  const amount = parseAmount(g.a || g.b || "", !!(g.ka || g.kb));
+  if (amount < 25 || amount > 1_000_000) return null;
+  // The format comes from the rest of the email (links and signatures left out): exactly one.
+  const keys = new Set(all.filter((x) => x !== sentence && !/https?:\/\/|www\.|@/i.test(x)).map(formatOf).filter((k): k is RateKey => !!k));
+  if (keys.size !== 1) return null;
+  return { key: [...keys][0], amount, currency: CURRENCY(g.pre || g.post || "$"), quote: sentence.slice(0, 300) };
 }
 
 /**

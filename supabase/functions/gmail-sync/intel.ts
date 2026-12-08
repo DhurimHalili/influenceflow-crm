@@ -102,6 +102,39 @@ export const sniff = (b: Uint8Array): string | null => {
   if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
   return null;
 };
+/** Pixel width × height of a PNG / JPEG / WEBP from its first bytes, or null. */
+export function imageSize(b: Uint8Array): { w: number; h: number } | null {
+  const u32 = (i: number) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+  const u16 = (i: number) => (b[i] << 8) | b[i + 1];
+  const le16 = (i: number) => b[i] | (b[i + 1] << 8);
+  const le24 = (i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+  const kind = sniff(b);
+  if (kind === "image/png" && b.length >= 24) return { w: u32(16), h: u32(20) };
+  if (kind === "image/jpeg") {
+    for (let i = 2; i + 9 < b.length && i < 2_000_000;) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const marker = b[i + 1];
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { w: u16(i + 7), h: u16(i + 5) };
+      i += 2 + u16(i + 2);
+    }
+    return null;
+  }
+  if (kind === "image/webp" && b.length >= 30) {
+    const chunk = String.fromCharCode(b[12], b[13], b[14], b[15]);
+    if (chunk === "VP8X") return { w: le24(24) + 1, h: le24(27) + 1 };
+    if (chunk === "VP8 ") return { w: le16(26) & 0x3fff, h: le16(28) & 0x3fff };
+    if (chunk === "VP8L") { const v = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24); return { w: (v & 0x3fff) + 1, h: ((v >>> 14) & 0x3fff) + 1 }; }
+  }
+  return null;
+}
+/**
+ * A picture pasted into the email body: a logo or signature banner, or the creator's stats pasted straight in
+ * (YouTube Studio screenshots, Ancient Gameplays Dec 8 2026). Logos and banners are small or thin; a screenshot is
+ * at least 600 × 300.
+ */
+export const looksLikeScreenshot = (size: { w: number; h: number } | null) => !!size && size.w >= 600 && size.h >= 300 && size.w / size.h <= 6;
+
 const sha256 = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b as Uint8Array<ArrayBuffer>)), (x) => x.toString(16).padStart(2, "0")).join("");
 const safeName = (name: string) => name.replace(/[^\w.\- ()]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 120) || "file";
 const KIT_WORDS = /media[\s_-]?kit|rate[\s_-]?card|\brates\b|press[\s_-]?kit|\bkit\b|\bstats\b|insights|analytics|demographic|audience|\bdeck\b|one[\s_-]?pager|portfolio/i;
@@ -159,7 +192,18 @@ class Profile {
   private money(list: { key: RateKey; amount: number; currency: string }[]) {
     return Object.fromEntries(list.filter((r) => !r.currency || r.currency === this.currency).map((r) => [r.key, r.amount])) as Partial<Record<RateKey, number>>;
   }
+  /**
+   * A price in another currency than yours is never converted (no guessed exchange rate on money): it isn't saved
+   * on the card, but it is said in the activity log instead of vanishing — and the status still moves.
+   */
+  foreign(list: { key: RateKey; amount: number; currency: string }[], who: "they" | "you") {
+    const other = list.filter((r) => r.currency && r.currency !== this.currency);
+    if (!other.length) return;
+    const what = other.map((r) => `${MONEY_SIGN[r.currency] || ""}${r.amount.toLocaleString("en-US")}${MONEY_SIGN[r.currency] ? "" : ` ${r.currency}`} for ${RATE_WORD[r.key] || r.key}`).join(", ");
+    this.activities.push(`${who === "they" ? `${this.c.name} asked` : `You offered ${this.c.name}`} ${what} by email — not saved on the rate card: your prices are in ${this.currency} (Settings → Currency)`);
+  }
   listPrices(list: { key: RateKey; amount: number; currency: string }[], at: string, source: "email" | "media_kit", evidence: string, historical: boolean, label: string) {
+    if (source === "email" && !historical) this.foreign(list, "they"); // said once, when the email arrives
     const prices = this.allowed(this.money(list), at, historical);
     if (!Object.keys(prices).length) return false;
     // A kit is a price list. A price in an email is read against the asking
@@ -172,8 +216,8 @@ class Profile {
     return true;
   }
   /** A price you put on the table: kept in the history (nothing on the card changes). */
-  offered(offer: { key: RateKey; amount: number; currency: string; quote?: string }, at: string, mail?: string) {
-    if (offer.currency && offer.currency !== this.currency) return false;
+  offered(offer: { key: RateKey; amount: number; currency: string; quote?: string }, at: string, mail?: string, historical = false) {
+    if (offer.currency && offer.currency !== this.currency) { if (!historical) this.foreign([offer], "you"); return false; }
     const event = offerEvent(this.rates, this.meta, this.history, offer, { at, evidence: offer.quote ? `“${offer.quote}”` : "", mail });
     if (!event) return false;
     // Newest first — an offer read from older mail goes where it belongs in time.
@@ -276,7 +320,8 @@ class Profile {
     const now = RANK[row.pipeline_status as string];
     // Signed and Denied are yours; a status you set by hand wins over older mail.
     if (now === undefined || RANK[stage.status] <= now) return;
-    if (row.status_updated_at && stage.at <= row.status_updated_at) return;
+    // Compared as times, not text ("…47.000Z" vs "…47+00:00"): the email that moved them to Replied may also carry prices.
+    if (row.status_updated_at && Date.parse(stage.at) < Date.parse(row.status_updated_at)) return;
     const at = stage.at > new Date().toISOString() ? new Date().toISOString() : stage.at;
     const patch: Record<string, unknown> = { pipeline_status: stage.status, status_updated_at: at, status_source: "gmail" };
     if (stage.status === "roster") patch.on_roster = true;
@@ -532,6 +577,12 @@ async function tryAi(ctx: MailCtx) {
   return ctx.budget.ai > 0 && (await aiAllowed(ctx.admin, ctx.userId));
 }
 
+const MONEY_SIGN: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
+const RATE_WORD: Partial<Record<RateKey, string>> = { video: "an integration", extended: "an extended integration", dedicated: "a dedicated video", bundle: "a bundle", short: "a short", post: "a post", carousel: "a carousel", story: "a story", stream: "a stream", podcast: "a podcast", ugc: "UGC", link_in_bio: "a link in bio", usage_rights: "usage rights", exclusivity: "exclusivity" };
+
+/** Pictures in email bodies already measured as logos (per instance; a signature repeats in every email). */
+const LOGOS = new Set<string>();
+
 export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; creatorId: string }) {
   const { admin, userId, message } = ctx;
   const p = await loadProfile(admin, userId, ctx.creatorId, ctx.currency);
@@ -547,7 +598,10 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
   for (const att of attachments) {
     if (ctx.budget.files <= 0) break;
     if (!declaredOk(att) || att.size > MAX_GMAIL || att.size < 15_000) continue; // signature logos & oversize
-    if (att.inline && att.mime.startsWith("image/") && !looksLikeKit(att.filename) && att.size < 150_000) continue; // pictures in the signature/body
+    // A small picture in the body: a signature logo — or their stats pasted in. Downloaded and measured (Gmail, not
+    // our storage): only a screenshot-sized one is kept. A picture judged a logo isn't downloaded again this run.
+    const pasted = att.inline && att.mime.startsWith("image/") && !looksLikeKit(att.filename) && att.size < 150_000;
+    if (pasted && LOGOS.has(`${att.filename}:${att.size}`)) continue;
     if (att.size > MAX_STORE) {
       // Too big to hold in memory here: keep it in Gmail and record it. Its real type is checked when you download it.
       if (await keepInGmail(ctx, p, att, message.id, at)) saved++;
@@ -560,7 +614,8 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
     const bytes = b64urlToBytes(res.data);
     const real = sniff(bytes);
     if (!real || bytes.length > MAX_GMAIL) continue; // renamed executables, broken files…
-    const row = await storeFile(ctx, p, { bytes, mime: real, filename: att.filename, at, gmailId: message.id, partId: att.partId });
+    if (pasted && !looksLikeScreenshot(imageSize(bytes))) { if (LOGOS.size > 500) LOGOS.clear(); LOGOS.add(`${att.filename}:${att.size}`); continue; }
+    const row = await storeFile(ctx, p, { bytes, mime: real, filename: pasted && !/\.\w{3,4}$/.test(att.filename) ? `${att.filename || "pasted image"}.${ALLOWED[real]}` : att.filename, at, gmailId: message.id, partId: att.partId });
     if (!row) continue;
     saved++;
     if (await tryAi(ctx)) {
@@ -691,7 +746,7 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
     p.agree([mine.accepted], at, `You agreed: “${mine.accepted.quote}”`, !!ctx.historical, "Agreed by email with");
     p.reach("roster", at, `you agreed ${mine.accepted.amount.toLocaleString("en-US")} by email`);
   } else if (mine.offer) {
-    p.offered(mine.offer, at, ctx.message.id);
+    p.offered(mine.offer, at, ctx.message.id, !!ctx.historical);
     p.reach("negotiating", at, `you offered ${mine.offer.amount.toLocaleString("en-US")} by email`);
   }
   await p.save();
