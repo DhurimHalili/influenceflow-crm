@@ -208,6 +208,8 @@ if (process.env.FIX) {
       if (process.env.BENCH !== 'quiet') creators.push(cr('c11', 'Gadget Grove', 'roster', { ...low(28000), status_source: 'gmail', status_updated_at: iso(now - 0.3 * day), ...bench(5, 'negotiating', 'hard', 28000) }));
       events.push({ ...ev('out', 6, 'c12', 'c12@mail.com', 'th-c12'), entity_type: 'creator', subject: 'Brand deals for you?' }, { ...ev('in', 1, 'c12', 'c12@mail.com', 'th-c12'), entity_type: 'creator', subject: 'Re: Brand deals for you?', snippet: 'What would the rate be?' });
       events.push({ ...ev('out', 1, 'c8', 'c8@mail.com', 'th-c8'), entity_type: 'creator', subject: 'Quick idea for your channel' });
+      // Dec 8 2026 (Granit): a benched Roster creator who wrote last stays on the board, but Roster counts 1 fewer + the mark 1.
+      events.push({ ...ev('out', 12, 'c9', 'c9@mail.com', 'th-c9'), entity_type: 'creator', subject: 'You are on our roster' }, { ...ev('in', 2, 'c9', 'c9@mail.com', 'th-c9'), entity_type: 'creator', subject: 'Re: You are on our roster', snippet: 'Can you send the brief again?' });
     }
   }
   // WEEKEND=1 (Dec 8 2026 — "on the weekend it said 8 for Monday, on Monday I had 30"): first emails sent on

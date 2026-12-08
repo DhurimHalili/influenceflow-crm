@@ -13,7 +13,7 @@
 // Rules only, pure, shared by gmail-sync and the app (web/src/lib/brandReply.ts). The order matters:
 // a company-wide no wins over everything, a redirect wins over a personal no and over interest
 // ("send your deck to marketing@acme.com" is a redirect, not interest).
-import { brandInterest, declineLevel, looksAutomated, stripQuoted } from "./replyReader.ts";
+import { brandInterest, declineLevel, looksAutomated, outOfOffice, stripQuoted } from "./replyReader.ts";
 
 export type BrandIntent = "" | "interested" | "redirect" | "away" | "no_brand" | "no_person";
 export type BrandReading = { intent: BrandIntent; to: string; until: string | null; why: string };
@@ -118,7 +118,7 @@ export function readBrandReply(input: { text: string; subject?: string; kind?: s
     // An out-of-office: when they're back, and who to write meanwhile. Any other machine answer ("we've received your
     // request and will review it") is nothing — the brand hasn't answered yet.
     const ooo = /\b(?:out of (?:the )?office|on (?:parental |maternity |paternity |sick |annual |medical )?(?:leave|vacation|holiday|holidays|pto)|away from (?:the office|my desk|email)|(?:i am|i'm|i will be) (?:currently )?(?:away|out|off)|limited access to (?:my )?email|back (?:in the office|on|at work))\b/i.test(body);
-    if (!ooo) return none;
+    if (!ooo && !outOfOffice({ subject: input.subject || "", text: body })) return none;
     const until = backOn(body, input.sentAt || "");
     return { intent: "away", to, until, why: until ? `away until ${until}` : "out of office" };
   }

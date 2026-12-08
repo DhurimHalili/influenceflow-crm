@@ -28,7 +28,7 @@
 
 export type IncomingKind = "" | "no" | "maybe_no" | "team" | "auto" | "managed_no" | "reaction";
 /** Bump when the rules below change: stored replies are read again with the new rules. */
-export const READER_VERSION = 6;
+export const READER_VERSION = 7;
 /** Came from their side but isn't a reply: an autoresponder, or an emoji reaction. */
 export const notAReply = (kind: string | null | undefined) => kind === "auto" || kind === "reaction";
 export type ReplyIntent = "yes" | "no" | "";
@@ -75,17 +75,55 @@ const DECLINE = [
   /\bunfortunately,? (?:we|i)(?:'re| are| am|'m|'ll| will| can(?:'|no)t| won't| have| don't)\b/i,
 ];
 
+// Machine-only wording: an autoresponder said it, whatever else the text says.
 const AUTO_TEXT = [
   /\b(?:this is an? )?automat(?:ed|ic) (?:reply|response|message|email)\b/i,
   /\bauto[- ]?(?:reply|response|responder)\b/i,
-  /\bout of (?:the )?office\b/i,
-  /\b(?:i am|i'm|i will be) (?:currently )?(?:away|on (?:vacation|holiday|leave)|out of office)\b/i,
   /\b(?:this|the) (?:inbox|mailbox|email address) is not monitored\b/i,
   /\bplease do not reply to this (?:email|message)\b/i,
   /\bwe do not follow up on rejection/i,
-  /\bwe (?:have )?received your (?:email|message|inquiry|enquiry) and will\b/i,
+  /\bwe(?: have|'ve)? received your (?:email|message|inquiry|enquiry|request|information|application|submission) and (?:will|we'll)\b/i,
   /\bthank(?:s| you) for (?:your|reaching out|contacting)[^.]{0,80}\b(?:we will|we'll|someone will) (?:get back|respond|review)\b/i,
+  /\babwesenheitsnotiz\b/i,
 ];
+
+// Out-of-office wording (owner, Dec 8 2026 — "make sure out-of-office emails never count as a brand's reply"). Mail
+// clients usually mark these with a header; when one doesn't, the words have to tell. A person can write the same
+// words in a real answer ("I'm travelling until Monday, but yes — send the rates"), so these count only when the
+// rest isn't an answer (see `looksAutomated`).
+const OOO_TEXT = [
+  /\bout of (?:the )?office\b/i,
+  /\b(?:i am|i'm|i will be|i'll be|i am currently|i'm currently) (?:currently )?(?:away|off|out|travel(?:l)?ing|abroad|offline|unavailable|on (?:\w+ ){0,2}(?:leave|vacation|holidays?|pto|sabbatical|(?:a )?business trip|annual leave))\b/i,
+  /\b(?:i am|i'm) (?:currently )?(?:ooo|oof)\b/i,
+  /\b(?:on|in) (?:parental|maternity|paternity|sick|annual|medical|family|garden|study|bereavement) leave\b/i,
+  /\b(?:limited|no|restricted|intermittent|sporadic|reduced) access to (?:my )?(?:e-?mails?|inbox|messages|the internet)\b/i,
+  /\b(?:upon|on|after) my return\b/i,
+  /\b(?:i will|i'll|will) (?:respond|reply|get back to you|answer|be back)\b[^.!?]{0,50}\b(?:when|once|as soon as) i(?:'m| am)? (?:back|return)/i,
+  /\bback (?:in the office|at (?:my desk|work)|online)\b/i,
+  /\bfor (?:urgent|immediate|time[- ]sensitive) (?:matters|requests|inquiries|enquiries|questions|issues|support)\b/i,
+  // Other languages brands write in (the rest of the email is often English).
+  /\bich bin (?:bis|vom|ab|derzeit|zurzeit|momentan|aktuell|leider|nicht)\b(?:[^.!?]|\d\.){0,60}(?:abwesend|nicht im (?:büro|haus)|außer haus|im urlaub|in elternzeit)/i,
+  /\b(?:estoy|estaré|me encuentro) (?:fuera de la oficina|de vacaciones|ausente)/i,
+  /\bje suis (?:actuellement |absente? |en )?(?:absente?|congés?|vacances|en dehors du bureau|en congé)/i,
+  /\bik ben (?:momenteel |tot en met |tot |niet )?[^.!?]{0,30}(?:afwezig|met vakantie|op vakantie|niet op kantoor|met verlof)/i,
+  /\bsono (?:attualmente )?(?:fuori (?:ufficio|sede)|in ferie|assente)/i,
+  /\bestou (?:fora do escritório|de férias|ausente)/i,
+  /\b(?:jag är|jeg er|jeg har) (?:[^.!?]{0,20})?(?:på semester|ledig|tjänstledig|föräldraledig|på ferie|fraværende|ikke på kontoret|på barsel|i barselsorlov)/i,
+  /\bolen (?:\S+ )?(?:lomalla|poissa|vanhempainvapaalla|äitiyslomalla|isyyslomalla)/i,
+];
+// The subject line mail clients put on an automatic answer, in the languages brands write in.
+const AUTO_SUBJECT = /^\s*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response|responder)|autoreply|out of (?:the )?office|ooo|away from (?:the )?office|abwesen(?:heit(?:snotiz)?|d)|automatische antwort|réponse automatique|absence du bureau|absent(?:e)?|respuesta automática|fuera de la oficina|risposta automatica|fuori (?:sede|ufficio)|resposta automática|automatisch antwoord|afwezig|autosvar|frånvaro|fravær|automaattinen vastaus|poissa|automatyczna odpowiedź|automatická odpověď|automatikus válasz|otomatik yanıt|automatski odgovor|αυτόματη απάντηση|автоматический ответ|автоматична відповідь|自动回复|自動回覆|自動返信|自動応答|자동 ?회신|자동 ?응답)(?=$|[\s:：\-–—(\[])/i;
+
+/** An out-of-office by its words (subject or text). */
+export function outOfOffice(input: { subject?: string; text?: string }) {
+  const subject = input.subject || "";
+  if (/^\s*(?:out of (?:the )?office|ooo|away from (?:the )?office|abwesen|absence du bureau|fuera de la oficina|fuori (?:sede|ufficio)|afwezig|frånvaro|fravær|poissa)/i.test(subject)) return true;
+  const text = stripQuoted(input.text || "");
+  return OOO_TEXT.some((re) => re.test(text));
+}
+
+/** The text also answers you ("…but yes, send the rates"): a person wrote it, not an out-of-office. */
+const realAnswer = (text: string) => brandInterest(text) || /\b(?:yes|yeah|yep|sure thing|absolutely|count (?:me|us) in|sounds (?:good|great|interesting))\b/i.test(text);
 
 /** Gmail-style headers (any case) that mark machine-sent mail. */
 export function automatedByHeaders(headers: Record<string, string>) {
@@ -98,9 +136,10 @@ export function automatedByHeaders(headers: Record<string, string>) {
 
 export function looksAutomated(input: { headers?: Record<string, string>; subject?: string; text?: string }) {
   if (automatedByHeaders(input.headers || {})) return true;
-  if (/^\s*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office|autoreply|abwesenheit|réponse automatique)\b/i.test(input.subject || "")) return true;
+  if (AUTO_SUBJECT.test(input.subject || "")) return true;
   const text = stripQuoted(input.text || "");
-  return AUTO_TEXT.some((re) => re.test(text));
+  if (AUTO_TEXT.some((re) => re.test(text))) return true;
+  return OOO_TEXT.some((re) => re.test(text)) && !realAnswer(text);
 }
 
 // A whole answer that is just "No." / "Nope" / "Nah, thanks" (after a greeting) —
