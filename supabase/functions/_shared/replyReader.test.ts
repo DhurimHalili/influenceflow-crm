@@ -124,6 +124,14 @@ check("your own company address is never their team", referralOf("Contact my man
 check("real: Gmail emoji reaction", classifyIncoming({ subject: "Re: A Big Letdown...", text: "👌 Deniel reacted via Gmail On Thu, Nov 12, 2026 at 2:27 PM Dhurim Halili <dhurim@mimibridge.com> wrote: Great to have you on board." }), "reaction");
 check("reaction from a team address is still a reaction", classifyIncoming({ fromOther: true, text: "👍 Jane reacted via Gmail" }), "reaction");
 check("Outlook-style reaction", isReaction("Sam reacted to your message"), true);
+check("Gmail reaction in Portuguese (Ancient Gameplays)", isReaction("🙏 Ancient Gameplays reagiu através do Gmail Dhurim Halili <dhurimi@mimibridge.com> escreveu (quarta, 9/12/2026 à(s) 10:35): We can work with €790 since this would also be our first collaboration."), true);
+check("Gmail reaction in Spanish", isReaction("👍 Lucía reaccionó a través de Gmail"), true);
+check("Gmail reaction in French", isReaction("❤️ Jean a réagi via Gmail"), true);
+check("Gmail reaction in German", isReaction("😂 Max hat über Gmail reagiert"), true);
+check("Gmail reaction in Italian", isReaction("👏 Giulia ha reagito tramite Gmail"), true);
+check("a reaction classifies as a reaction, not a reply", classifyIncoming({ text: "🙏 Ancient Gameplays reagiu através do Gmail" }), "reaction");
+check("a real reply that starts with an emoji is a reply", isReaction("🙏 Thanks Dhurim! I'll send the script via Gmail tomorrow, our audience reacted well last time."), false);
+check("an emoji reply with no Gmail line is a reply", isReaction("👍 Sounds good, reach out when the brief is ready"), false);
 check("talking about a reaction is not one", isReaction("Hi! My audience reacted really well to the last sponsor, happy to share numbers. They reacted via Gmail comments too."), false);
 check("a reaction is not a reply", [notAReply("reaction"), notAReply("auto"), notAReply(""), notAReply("no")], [true, true, false, false]);
 check("AI never overrides a reaction", mergeReading("reaction", { answer: "interested", writer: "creator", confidence: 0.95 }), "reaction");
