@@ -81,6 +81,17 @@ check("autoresponder thread isn't picked", auto.thread?.id, "real");
 const freshStart = plan([ev("2026-10-20T10:00:00", { thread_id: "old" }), ev("2026-10-21T10:00:00", { thread_id: "old", direction: "in", reply_kind: "no" }), ev("2026-11-14T09:00:00", { thread_id: "new", subject: "do they work?" })]);
 check("new thread → reply in it, said as the new thread", [freshStart.mode, freshStart.thread?.id, freshStart.status.text], ["reply", "new", "New thread today · 1st follow-up Tuesday"]);
 
+// Your answer to their no INSIDE the new thread (Dec 9 2026 — Sam Beckman: "fully booked until next year", you wrote
+// back in the same thread "pitching for next year — still interested?"): round 1 again, but not a new thread.
+const answeredNo = plan([
+  ev("2026-10-01T10:00:00", { thread_id: "old" }), ev("2026-10-01T20:00:00", { thread_id: "old", direction: "in" }),
+  ev("2026-11-02T10:00:00", { thread_id: "new", subject: "the right ones?" }), ev("2026-11-04T10:00:00", { thread_id: "new", direction: "in", reply_kind: "no", subject: "Re: the right ones?" }),
+  ev("2026-11-14T09:00:00", { thread_id: "new", subject: "Re: the right ones?" }),
+]);
+check("answer in the same thread after their no → not called a new thread", [answeredNo.mode, answeredNo.thread?.id, answeredNo.status.text], ["reply", "new", "You wrote today · 1st follow-up Tuesday"]);
+const thirdOut = plan([ev("2026-11-02T10:00:00"), ev("2026-11-04T10:00:00", { subject: "Re: Collab with Monitors" }), ev("2026-11-13T10:00:00", { subject: "Re: Collab with Monitors" })]);
+check("waiting words name the follow-up", thirdOut.status.text.includes("3rd follow-up") || thirdOut.status.tone === "due", true);
+
 // Words.
 check("ago", [ago("2026-11-14T08:00:00", NOW), ago("2026-11-13T23:00:00", NOW), ago("2026-11-04T08:00:00", NOW), ago("2026-10-20T08:00:00", NOW)], ["today", "yesterday", "10 days ago", "3 weeks ago"]);
 check("when", [when("2026-11-14T15:30:00", NOW), when("2026-11-15T09:00:00", NOW), when("2026-11-17T09:00:00", NOW)], ["today 15:30", "tomorrow 09:00", "Tue 09:00"]);
