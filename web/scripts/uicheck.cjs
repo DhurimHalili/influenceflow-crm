@@ -311,6 +311,13 @@ if (process.env.FX) {
   }
   creators.push(c);
 }
+// SHEET=1 (Dec 9 2026 — TMT): Gmail set "Replied" when his team answered the November thread; the December thread has
+// no answer, so it's Autopilot's — the profile shows "Send 2nd follow-up". Open /#/app/influencers/sh1, click .write-auto.
+if (process.env.SHEET) {
+  creators.push({ id: 'sh1', user_id: U, name: 'TMT', contact_email: 'tmt@mail.com', channel_link: 'https://youtube.com/@tmt', niche: 'Tech', avg_views: 88000, platform: 'YouTube', pipeline_status: 'replied', status_source: 'gmail', status_updated_at: iso(now - 33 * day), on_roster: false, date_contacted: iso(now - 40 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 60 * day), contact_channel: 'email', email_followups: true });
+  const se = (dir, d, thread, extra = {}) => ({ ...ev(dir, d, 'sh1', 'tmt@mail.com', thread), entity_type: 'creator', mailbox: 'dhurim@agency.com', subject: dir === 'in' ? 'Re: Brand deal' : 'Brand deal', snippet: dir === 'in' ? 'Hi, this is Bojana from his team — can you send details?' : 'Hey TMT, quick idea…', ...extra });
+  events.push(se('out', 40, 'sh00000000000001'), se('in', 33, 'sh00000000000001', { reply_kind: 'team', counterpart: 'bojana@itbm.com' }), se('out', 21, 'sh00000000000001', { snippet: 'Is this a bad time?' }), se('out', 6, 'sh00000000000002', { subject: 'not that easy?' }), se('out', 4, 'sh00000000000002', { subject: 'Re: not that easy?', snippet: 'In case you missed our email…' }));
+}
 if (process.env.NEWTHREAD) {
   const nt = process.env.NEWTHREAD;
   const subj = nt === 'long' ? 'Do they work? A quick question about the two handheld reviews you posted last month, the sponsor slots in your next upload, and whether a three-video package for January could fit your schedule at all' : 'do they work?';
@@ -387,6 +394,16 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
         if (process.env.FIX && p.endsWith('/gmail-sync') && (!body.action || body.action === 'status')) return json({ configured: true, connected: true, mailboxes: [{ id: 'm1', email: 'dhurim@agency.com', canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 3 }, ...(process.env.RAMP ? ['dhurimi@agency.com', 'partnerships.and.sponsorships.team@mimibridge-creators.com'].slice(0, process.env.RAMP === 'two' ? 1 : 2).map((email, i) => ({ id: 'm' + (i + 2), email, canRead: true, canSend: true, canModify: true, lastSyncAt: iso(now - 60000), error: '', connectedAt: iso(now - 40 * day), sentToday: 0 })) : [])], maxMailboxes: 5, ai: true });
           // read_mail (Dec 8 2026): whole emails for the reader — long bodies, a quote, a link, an attachment, a 200-char name.
           // MAILERR=1: the first thread's mailbox isn't connected (the reader shows what sync saw, with the fix).
+        // SHEET=1 (Dec 9 2026): the follow-up sheet's ranked templates — one they already got in an earlier thread
+        // ("Sent to them in an earlier thread"), one that asks the last question again, one that clashes, a long one.
+        if (process.env.SHEET && p.endsWith('/gmail-sync') && body.action === 'autopilot_prepare') return json({ ok: true, round: 2, mailbox: 'dhurim@agency.com', threadId: 'th-sheet', subject: 'Paid partnership idea', zones: ['America/New_York'], country: 'United States', asked: 'Would you be interested in this brand partnership opportunity?', ai: false,
+          question: { text: 'Would you be interested in this brand partnership opportunity?', kind: 'interested' }, noAnswer: false,
+          templates: [
+            { id: 'a', name: '2nd · Different words', text: 'Is this bad timing? Happy to come back after the holidays.', score: 0.78, echo: false, clash: false, again: false, why: 'asks it differently', by: 'rules' },
+            { id: 'b', name: '2nd · The long-form version we send to channels that already worked with two of our brands last year', text: 'We are close to finalizing the influencer list for the spring campaign and would hate for you to miss it — the brand asked for your channel by name.', score: 0.66, echo: false, clash: false, again: false, why: '', by: 'rules' },
+            { id: 'c', name: '2nd · Bad time', text: 'Is this a bad time?', score: 0.4, echo: false, clash: false, again: true, why: 'they got these words in an earlier thread', by: 'rules' },
+            { id: 'd', name: '2nd · Again', text: 'Would you be interested in this?', score: 0.05, echo: true, clash: false, again: false, why: 'asks your last question again', by: 'rules' },
+          ], smart: { at: now + 3 * 3600000, theirClock: '10:41', offBy: 12 }, asleep: null, firstAt: now - 3 * day, lastAt: now - 2 * day, window: { from: now, until: now + 8 * 3600000 }, theirNow: '7:41' });
         if (p.endsWith('/gmail-sync') && body.action === 'read_mail') {
             const long = ['Thanks so much for reaching out — we love the channel and the way you walk people through a build.', '', 'Before we lock anything in, a few things from our side:', '• We plan a 60–90 second integration in the first third of the video', '• Usage rights for 30 days on our paid social', '• Draft due 5 business days before publishing', '', 'Our brief is here: https://www.northstarlabs.com/creators/briefs/2026/winter-launch/gpu-dock?utm_source=email&utm_campaign=creator-outreach', '', ...Array.from({ length: 18 }, (_, i) => `Point ${i + 1}: details on deliverables, timing and the talking points we would love you to cover in your own words.`), '', 'Looking forward to hearing back,', 'Anna Berg-Lindqvist', 'Brand partnerships lead'].join('\n');
             const threads = (body.threadIds || []).map((id, ti) => {

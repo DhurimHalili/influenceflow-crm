@@ -29,7 +29,8 @@ import type { FollowupState, Lane } from "./followupEngine.ts";
 import { zonesOf } from "./zones.ts";
 import { tldCountry } from "./geo.ts";
 import type { Hours } from "./smartTime.ts";
-import { answerKind, clashWhy, lastQuestion, pairFit, questionKind, type QuestionKind } from "./followupPairing.ts";
+import { answerKind, clashWhy, lastQuestion, ownWords, pairFit, questionKind, type QuestionKind } from "./followupPairing.ts";
+import { decodeEntities } from "./entities.ts";
 
 export const ROUNDS = [1, 2, 3, 4] as const;
 export type Round = (typeof ROUNDS)[number];
@@ -144,6 +145,20 @@ export type Pool = { ready: Ready[]; byHand: ByHand[]; held: Held[]; queued: str
 
 const LIVE = new Set(["contacted", "no_reply"]);
 
+/**
+ * May Autopilot write in the thread that began at `started`? Contacted / No reply, yes. "Replied" too, when that
+ * status is older than the thread (owner, Dec 9 2026 — TMT: his team answered in November, you started a new thread
+ * in December and it sat "Follow up by hand": "the new thread treat it as a new email"). Call it only once
+ * `answeredInThread` said nobody answered this thread. A "Replied" set after the thread began (by you, by hand), an
+ * unknown date, or any later stage (negotiating, signed…) stays yours.
+ */
+export function liveStatus(c: { pipeline_status: string; status_updated_at?: string | null }, started: string): boolean {
+  if (LIVE.has(c.pipeline_status)) return true;
+  if (c.pipeline_status !== "replied" || !started || !c.status_updated_at) return false;
+  const set = new Date(c.status_updated_at).getTime(), t0 = new Date(started).getTime();
+  return !Number.isNaN(set) && !Number.isNaN(t0) && set < t0;
+}
+
 /** Did this person ever answer you — email (anyone on their side, any kind but an out-of-office) or logged by hand? */
 export function everReplied(id: string, events: EmailEvent[], followups: Followup[]): boolean {
   return events.some((e) => e.entity_id === id && e.direction === "in" && (e.reply_kind || "") !== "auto")
@@ -175,7 +190,7 @@ export const firstOut = (events: Pick<EmailEvent, "direction" | "thread_id" | "a
 export const threadStart = (s: Pick<FollowupState, "thread">, mail: Pick<EmailEvent, "at">[]) => s.thread?.activeStarted || mail[0]?.at || "";
 
 type PoolInput = {
-  creators: Pick<Creator, "id" | "name" | "country" | "pipeline_status" | "archived_at" | "contact_channel" | "email_followups" | "youtube">[];
+  creators: (Pick<Creator, "id" | "name" | "country" | "pipeline_status" | "archived_at" | "contact_channel" | "email_followups" | "youtube"> & { status_updated_at?: string | null })[];
   followups: Followup[];
   events: EmailEvent[];
   states: Map<string, FollowupState>;
@@ -213,10 +228,12 @@ export function autopilotPool(input: PoolInput): Pool {
     const mine = answers.get(c.id) || [];
     const thread = s.thread?.active || s.last.threadId || "";
     const yours = (byId.get(c.id) || []).filter((e) => e.direction === "out" && !!thread && e.thread_id === thread).sort((a, b) => a.at.localeCompare(b.at));
-    if (answeredInThread(mine, thread, threadStart(s, yours))) { out.byHand.push({ id: c.id, name: c.name, round, why: "replied" }); continue; }
+    const started = threadStart(s, yours);
+    if (answeredInThread(mine, thread, started)) { out.byHand.push({ id: c.id, name: c.name, round, why: "replied" }); continue; }
     // Status "Replied" with no reply anywhere (no email from their side, nothing logged): probably a click by mistake.
-    // Still yours (never guess), but the app says why and offers one tap back to Contacted.
-    if (!LIVE.has(c.pipeline_status)) { out.byHand.push({ id: c.id, name: c.name, round, why: c.pipeline_status !== "replied" ? "conversation" : mine.length ? "replied" : "marked" }); continue; }
+    // Still yours (never guess), but the app says why and offers one tap back to Contacted. A "Replied" from before
+    // this thread began (nobody answered it) is Autopilot's: the new thread is a new email.
+    if (!liveStatus(c, started)) { out.byHand.push({ id: c.id, name: c.name, round, why: c.pipeline_status !== "replied" ? "conversation" : mine.length ? "replied" : "marked" }); continue; }
     if (input.queued?.has(c.id)) { out.queued.push(c.id); continue; }
     const hold = (why: HoldWhy, mailbox?: string) => out.held.push({ id: c.id, name: c.name, round, why, ...(mailbox ? { mailbox } : {}) });
     if (input.paused) { hold("paused"); continue; }
@@ -260,8 +277,11 @@ export function shiftToZone(zone: string, offsetOf: (zone: string, ms: number) =
 
 // ----- which words ------------------------------------------------------------------------
 
-/** clash = it answers a different question than your last email asked — never sent, whatever an AI thinks. */
-export type Fit = { score: number; echo: boolean; why: string; clash?: boolean };
+/**
+ * clash = it answers a different question than your last email asked — never sent, whatever an AI thinks.
+ * again = they already got these words from you in an earlier thread — avoided whenever another template can go.
+ */
+export type Fit = { score: number; echo: boolean; why: string; clash?: boolean; again?: boolean };
 
 const STOP = new Set("a an the and or but so to of in on for with at by from this that these those it its is are was were be been am i you we they he she my your our their me us them just still any some do does did would could should will can may might there here what which who how about if then than as".split(" "));
 const words = (s: string) => s.toLowerCase().replace(/[’']/g, "").match(/[a-z0-9]+/g) || [];
@@ -297,12 +317,48 @@ const lead = (q: string) => words(q).slice(0, 3).join(" ");
 /** A yes/no question about timing or interest ("Is this a bad time?") — the next one should answer it. */
 const ASKS_TIMING = /\b(bad|good|wrong|right|better|busy) time\b|\btoo busy\b|\bstill interested\b|\bnot (for|a fit)\b|\bwrong person\b|\bany interest\b|\bnot interested\b/i;
 
+const sentences = (t: string) => t.replace(/\n+/g, " \n ").split(/(?<=[?!.])\s+|\n/).map((x) => x.trim()).filter(Boolean);
+const bare = (t: string) => t.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Did one of your emails in an earlier thread already say this template's words? (owner, Dec 9 2026: a person on
+ * their 2nd, 3rd or 5th thread must not get the old thread's follow-ups again — after "Is this a bad time?" there,
+ * the new thread says it another way, or it reads like a bot.) `earlier` = your emails to them in OTHER threads,
+ * full text or Gmail's one-line preview (the quote is cut off here). Same = one contains the other, the same
+ * content words (Jaccard ≥ .6), or a sentence of it in nearly the same words. Returns the earlier words, or "".
+ */
+export function saidBefore(earlier: string[], template: string): string {
+  const mine = ownWords(freshPart(template.replace(/\{[a-z_]+\}/g, " ")));
+  const tFlat = bare(mine), tSet = content(mine);
+  const tLines = sentences(mine).map(content).filter((x) => x.size >= 2);
+  if (!tFlat) return "";
+  for (const raw of earlier) {
+    const was = ownWords(decodeEntities(String(raw || "")));
+    const wFlat = bare(was);
+    if (!wFlat) continue;
+    const short = was.length <= 400; // a follow-up, not a whole pitch (a preview is cut at ~200 characters)
+    if ((tFlat.length > 12 && wFlat.includes(tFlat)) || (short && wFlat.length > 12 && tFlat.includes(wFlat))) return was;
+    if (short && jaccard(tSet, content(was)) >= 0.6) return was;
+    const wLines = sentences(was).map(content).filter((x) => x.size >= 2);
+    if (tLines.some((a) => wLines.some((b) => jaccard(a, b) >= 0.6))) return was;
+  }
+  return "";
+}
+
 /**
  * How well one of your templates follows the email it answers (your last one).
  * echo = it asks the same question again in the same words — avoided whenever
- * another template can go.
+ * another template can go. `earlier` = your emails to them in other threads
+ * (`saidBefore`): words they already got there are marked `again`.
  */
-export function ruleFit(previous: string, template: string, round: number): Fit {
+export function ruleFit(previous: string, template: string, round: number, earlier: string[] = []): Fit {
+  const again = earlier.length ? !!saidBefore(earlier, template) : false;
+  const fit = ruleFitOne(previous, template, round);
+  if (!again || fit.clash) return fit;
+  return { ...fit, score: Math.max(0, fit.score - 0.3), again: true, why: "they got these words in an earlier thread" };
+}
+
+function ruleFitOne(previous: string, template: string, round: number): Fit {
   const prevQ = ctaOf(previous);
   const tplQ = ctaOf(template);
   const tplText = freshPart(template).toLowerCase();
@@ -415,7 +471,7 @@ export function assignTemplates(rows: ToAssign[], book: TemplateBook, recent: Re
         const t = tpls[s.tpl];
         const fit = row.fits?.[t.id];
         const jitter = ((Math.imul(seed + i * 7919 + s.tpl * 104729, 2654435761) >>> 0) % 1000) / 200000;
-        return seatCost(s.q) + (1 - (fit ? fit.score : 0.6)) + (fit?.echo ? 5 : 0) + (used[t.id] || 0) * 0.004 + jitter;
+        return seatCost(s.q) + (1 - (fit ? fit.score : 0.6)) + (fit?.echo ? 5 : 0) + (fit?.again ? 3 : 0) + (used[t.id] || 0) * 0.004 + jitter;
       }));
       const pick = hungarian(cost);
       list.forEach((row, i) => { const id = tpls[seats[pick[i]].tpl].id; out.set(row.id, id); used[id] = (used[id] || 0) + 1; });

@@ -18,7 +18,7 @@
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { answerKind, lastQuestion, pairFit, questionKind, type QuestionKind } from "../../../web/src/lib/followupPairing.ts";
-import { answeredInThread, assignTemplates, autopilotPool, dayCap, firstOut, fillNeed, fillTemplate, minutesOf, pickWithin, readAutopilot, readTemplates, roomMap, ruleFit, shiftToZone, type Answer, type BoxDay, type Fit, type Ready, type Round, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
+import { answeredInThread, assignTemplates, autopilotPool, dayCap, firstOut, fillNeed, fillTemplate, liveStatus, minutesOf, pickWithin, readAutopilot, readTemplates, roomMap, ruleFit, shiftToZone, type Answer, type BoxDay, type Fit, type Ready, type Round, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
 import { mailboxLimits, rampDay, rampPlan, rampStarts, readChecked, readPins, readRamp } from "../../../web/src/lib/goalRamp.ts";
 import { readGuard } from "../../../web/src/lib/mailboxGuard.ts";
 import { followupState, rulesFrom, type FollowupState } from "../../../web/src/lib/followupEngine.ts";
@@ -81,7 +81,7 @@ export async function loadWorld(admin: Admin, userId: string, only?: string[]): 
   const prefs = (profile?.preferences || {}) as Prefs;
   const tz = validZone(prefs.timezone) ? prefs.timezone! : "UTC";
   const goal = Number(prefs.daily_email_goal) >= 5 && Number(prefs.daily_email_goal) <= 500 ? Math.round(Number(prefs.daily_email_goal)) : 50;
-  let q = admin.from("creators").select(CREATOR_COLS).eq("user_id", userId).is("archived_at", null).in("pipeline_status", ["contacted", "no_reply"]);
+  let q = admin.from("creators").select(CREATOR_COLS).eq("user_id", userId).is("archived_at", null).in("pipeline_status", ["contacted", "no_reply", "replied"]);
   if (only?.length) q = q.in("id", only);
   const { data: cs } = await q.limit(5000);
   const creators = ((cs || []) as Record<string, unknown>[]).map((c) => ({ ...c, name: text(c.name), contact_channel: text(c.contact_channel) || "email", email_followups: c.email_followups !== false })) as unknown as Creator[];
@@ -177,13 +177,36 @@ async function previousOf(kit: Kit, rows: Row[], ready: Ready[]): Promise<Map<st
 
 export type Scored = Record<string, Fit & { by: "ai" | "rules" }>;
 
+/**
+ * Your emails to each influencer in their OTHER threads (Gmail's preview of each, newest 12), so a 2nd / 3rd / 5th
+ * thread never repeats the words they already got (`saidBefore`). Only people with another thread are read, only
+ * those previews (one query per 200 emails): nothing for the many with one thread.
+ */
+async function earlierOf(admin: Admin, w: World, ready: Ready[]): Promise<Map<string, string[]>> {
+  const want = new Map<string, string>(); // gmail id → person
+  for (const r of ready) {
+    if (r.brand) continue;
+    const other = w.events.filter((e) => e.entity_id === r.id && e.direction === "out" && !!e.thread_id && e.thread_id !== r.threadId && !e.scheduled).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12);
+    for (const e of other) want.set(e.gmail_id, r.id);
+  }
+  const out = new Map<string, string[]>();
+  for (const part of chunk([...want.keys()], 200)) {
+    const { data } = await admin.from("email_events").select("gmail_id, snippet").eq("user_id", w.userId).in("gmail_id", part).limit(400);
+    for (const e of (data || []) as { gmail_id: string; snippet: string | null }[]) {
+      const id = want.get(e.gmail_id);
+      if (id && e.snippet) out.set(id, [...(out.get(id) || []), e.snippet]);
+    }
+  }
+  return out;
+}
+
 /** Each template's fit for each email: the rules always, an AI's opinion on top when it answers. */
-async function fitsOf(ready: Ready[], prev: Map<string, Prev>, book: TemplateBook): Promise<{ fits: Map<string, Scored>; ai: boolean }> {
+async function fitsOf(ready: Ready[], prev: Map<string, Prev>, book: TemplateBook, earlier: Map<string, string[]> = new Map()): Promise<{ fits: Map<string, Scored>; ai: boolean }> {
   const fits = new Map<string, Scored>();
   for (const r of ready) {
     const p = prev.get(r.id)?.text || "";
     const s: Scored = {};
-    for (const t of book[r.round]) s[t.id] = { ...ruleFit(p, t.text, r.round), by: "rules" };
+    for (const t of book[r.round]) s[t.id] = { ...ruleFit(p, t.text, r.round, earlier.get(r.id) || []), by: "rules" };
     fits.set(r.id, s);
   }
   let ai = false;
@@ -206,7 +229,9 @@ async function fitsOf(ready: Ready[], prev: Map<string, Prev>, book: TemplateBoo
         if (rule.clash) continue;
         // The rules' "asks the same question again" stands; otherwise the AI weighs most.
         const echo = rule.echo || (a.repeats && a.fit < 0.35);
-        s[tid] = { score: echo ? Math.min(rule.score, a.fit, 0.1) : 0.6 * a.fit + 0.4 * rule.score, echo, why: a.why || rule.why, by: "ai" };
+        // Words they already got in an earlier thread stay marked, whatever an AI thinks of them.
+        const score = echo ? Math.min(rule.score, a.fit, 0.1) : 0.6 * a.fit + 0.4 * rule.score;
+        s[tid] = rule.again ? { score: Math.min(score, rule.score), echo, again: true, why: rule.why, by: "ai" } : { score, echo, why: a.why || rule.why, by: "ai" };
         ai = true;
       }
     }
@@ -247,7 +272,7 @@ export async function planFor(admin: Admin, kit: Kit, w: World, rows: Row[], rea
   const placed = new Map(plan.placed.map((p) => [p.id, p]));
   const going = chosen.filter((r) => placed.has(r.id));
   const prev = await previousOf(kit, rows, going);
-  const { fits: scored, ai } = await fitsOf(going, prev, w.templates);
+  const { fits: scored, ai } = await fitsOf(going, prev, w.templates, await earlierOf(admin, w, going));
   const pick = assignTemplates(going.map((r) => ({ id: r.id, round: r.round, fits: scored.get(r.id) })), w.templates, await recentUse(admin, w.userId), seed);
   const byName = new Map(w.creators.map((c) => [c.id, c.name]));
   // A brand's person is addressed by their own name (the general inbox: "there") and the brand fills {company}.
@@ -415,7 +440,10 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
     ...mine.filter((e) => e.direction === "in" && (e.reply_kind || "") !== "auto").map((e) => ({ at: e.at, thread: e.thread_id || "" })),
     ...w.followups.filter((f) => f.creator_id === q.creator_id && f.kind === "reply").map((f) => ({ at: f.at, thread: "" })),
   ];
-  if (answeredInThread(answers, q.thread_id, firstOut(mine, q.thread_id))) return "replied";
+  const started = firstOut(mine, q.thread_id);
+  if (answeredInThread(answers, q.thread_id, started)) return "replied";
+  // "Replied" only from before this thread began (a new thread is a new email); any other stage is yours.
+  if (!liveStatus(c, started)) return "status";
   if (c.contact_channel && c.contact_channel !== "email") return "status";
   const ours = await ourSends(admin, w.userId, q);
   const queuedAt = new Date(q.created_at).getTime() - 60_000;
@@ -689,7 +717,7 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
   const waiting = (data || []) as { id: string; creator_id: string; thread_id: string; created_at: string; round: number }[];
   if (!waiting.length) return brandsDone;
   const ids = Array.from(new Set(waiting.map((w) => w.creator_id)));
-  const notLive = new Set<string>(), benched = new Set<string>(), manual = new Map<string, string>();
+  const notLive = new Set<string>(), benched = new Set<string>(), manual = new Map<string, string>(), repliedAt = new Map<string, string>();
   const answers = new Map<string, Answer[]>();
   const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
   type Out = { entity_id: string; gmail_id: string; scheduled: boolean; at: string; created_at: string };
@@ -699,18 +727,26 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
     for (const e of (ins || []) as { entity_id: string; reply_kind: string | null; thread_id: string | null; at: string }[]) if ((e.reply_kind || "") !== "auto") add(e.entity_id, { at: e.at, thread: e.thread_id || "" });
     const { data: fu } = await admin.from("followups").select("creator_id, kind, at").eq("user_id", userId).in("creator_id", part).limit(2000);
     for (const f of (fu || []) as { creator_id: string; kind: string; at: string }[]) if (f.kind === "reply") add(f.creator_id, { at: f.at, thread: "" }); else manual.set(f.creator_id, f.at > (manual.get(f.creator_id) || "") ? f.at : manual.get(f.creator_id) || "");
-    const { data: cs } = await admin.from("creators").select("id, pipeline_status, archived_at, benched_at").eq("user_id", userId).in("id", part);
-    for (const c of (cs || []) as { id: string; pipeline_status: string; archived_at: string | null; benched_at?: string | null }[]) { if (c.archived_at || (!c.benched_at && !["contacted", "no_reply"].includes(c.pipeline_status))) notLive.add(c.id); else if (c.benched_at) benched.add(c.id); }
+    const { data: cs } = await admin.from("creators").select("id, pipeline_status, status_updated_at, archived_at, benched_at").eq("user_id", userId).in("id", part);
+    for (const c of (cs || []) as { id: string; pipeline_status: string; status_updated_at: string | null; archived_at: string | null; benched_at?: string | null }[]) {
+      if (c.archived_at) notLive.add(c.id);
+      else if (c.benched_at) benched.add(c.id);
+      else if (c.pipeline_status === "replied") repliedAt.set(c.id, c.status_updated_at || "");
+      else if (!["contacted", "no_reply"].includes(c.pipeline_status)) notLive.add(c.id);
+    }
     // Your own emails to them since the oldest waiting row was queued: ONE query per batch (it was one per row, every sync).
     const since = waiting.filter((w) => part.includes(w.creator_id)).map((w) => w.created_at).sort()[0];
     const { data: outs } = await admin.from("email_events").select("entity_id, gmail_id, scheduled, at, created_at").eq("user_id", userId).eq("direction", "out").in("entity_id", part).or(`at.gt."${since}",created_at.gt."${since}"`).limit(2000);
     for (const e of (outs || []) as Out[]) sentSince.set(e.entity_id, [...(sentSince.get(e.entity_id) || []), e]);
   }
   // An answer outside the queued thread counts only from that thread's start: read the starts just for those rows.
-  const starts = await threadStarts(admin, userId, waiting.filter((q) => (answers.get(q.creator_id) || []).some((a) => a.thread !== q.thread_id)).map((q) => q.thread_id));
+  // Status "Replied" needs the start too: it holds only when set before the thread began.
+  const starts = await threadStarts(admin, userId, waiting.filter((q) => repliedAt.has(q.creator_id) || (answers.get(q.creator_id) || []).some((a) => a.thread !== q.thread_id)).map((q) => q.thread_id));
   let n = 0;
   for (const q of waiting) {
-    let reason = benched.has(q.creator_id) ? "bench" : notLive.has(q.creator_id) ? "status" : answeredInThread(answers.get(q.creator_id) || [], q.thread_id, starts.get(q.thread_id) || "") ? "replied" : "";
+    const started = starts.get(q.thread_id) || "";
+    const stale = repliedAt.has(q.creator_id) && !liveStatus({ pipeline_status: "replied", status_updated_at: repliedAt.get(q.creator_id) }, started);
+    let reason = benched.has(q.creator_id) ? "bench" : notLive.has(q.creator_id) ? "status" : answeredInThread(answers.get(q.creator_id) || [], q.thread_id, started) ? "replied" : stale ? "status" : "";
     if (!reason && (manual.get(q.creator_id) || "") > q.created_at) reason = "you_followed_up";
     if (!reason) {
       // An email you wrote them yourself — sent, or waiting in Gmail's Scheduled folder — since this was queued.
@@ -755,10 +791,10 @@ export async function prepareOne(admin: Admin, kit: Kit, userId: string, creator
     return { ok: false as const, code: hand ? hand.why : held ? held.why : "not_due", round: hand?.round ?? held?.round };
   }
   const prev = await previousOf(kit, rows, [r]);
-  const { fits, ai } = await fitsOf([r], prev, w.templates);
+  const { fits, ai } = await fitsOf([r], prev, w.templates, await earlierOf(admin, w, [r]));
   const s = fits.get(r.id) || {};
   const name = w.creators.find((c) => c.id === creatorId)?.name || r.name;
-  const ranked = w.templates[r.round].map((t) => ({ id: t.id, name: t.name, text: fillTemplate(t.text, { name, my_name: w.name, agency: w.prefs.agency_name }), score: Math.round((s[t.id]?.score ?? 0.6) * 100) / 100, echo: !!s[t.id]?.echo, clash: !!s[t.id]?.clash, why: s[t.id]?.why || "", by: s[t.id]?.by || "rules" })).sort((a, b) => Number(a.clash) - Number(b.clash) || Number(a.echo) - Number(b.echo) || b.score - a.score);
+  const ranked = w.templates[r.round].map((t) => ({ id: t.id, name: t.name, text: fillTemplate(t.text, { name, my_name: w.name, agency: w.prefs.agency_name }), score: Math.round((s[t.id]?.score ?? 0.6) * 100) / 100, echo: !!s[t.id]?.echo, clash: !!s[t.id]?.clash, again: !!s[t.id]?.again, why: s[t.id]?.why || "", by: s[t.id]?.by || "rules" })).sort((a, b) => Number(a.clash) - Number(b.clash) || Number(a.echo) - Number(b.echo) || Number(a.again) - Number(b.again) || b.score - a.score);
   const prevText = prev.get(r.id)?.text || "";
   const taken = pending.map((p) => ({ mailbox: p.mailbox, at: new Date(p.send_at).getTime() }));
   const smart = planTimes([{ id: r.id, mailbox: r.mailbox, zones: r.zones, firstAt: r.firstAt, lastAt: r.lastAt, ...(r.hours ? { hours: r.hours } : {}) }], { now, userZone: w.tz, taken, seed: hash(r.id) % 1000 });

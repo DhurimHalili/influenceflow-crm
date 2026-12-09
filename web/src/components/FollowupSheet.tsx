@@ -128,11 +128,11 @@ export function FollowupSheet({ creatorId, name, open, onClose }: { creatorId: s
           : ok.asked && <p className="fs-asked"><Sparkles size={14} aria-hidden="true" /><span>Your last email asked <q>{ok.asked}</q>. {ok.templates.length > 1 ? `The best fit is on top${ok.ai ? " (checked by AI)" : ""}; ones that don't answer it are greyed out.` : "Your template follows it."}</span></p>}
         <div className="fs-grid">
           {ok.templates.length > 0 && <div className="fs-picks" role="radiogroup" aria-label="Template">
-            {ok.templates.map((t, i) => <button key={t.id} type="button" role="radio" aria-checked={pick === t.id && !edited} aria-disabled={t.clash || undefined} className={`fs-pick${pick === t.id ? " on" : ""}${t.echo ? " echo" : ""}${t.clash ? " clash" : ""}`} onClick={() => choose(t.id)} title={t.clash ? "Doesn't answer their last email — never sent" : undefined}>
+            {ok.templates.map((t, i) => <button key={t.id} type="button" role="radio" aria-checked={pick === t.id && !edited} aria-disabled={t.clash || undefined} className={`fs-pick${pick === t.id ? " on" : ""}${t.echo || t.again ? " echo" : ""}${t.clash ? " clash" : ""}`} onClick={() => choose(t.id)} title={t.clash ? "Doesn't answer their last email — never sent" : undefined}>
               <span className="fs-dot" aria-hidden="true">{pick === t.id && <Check size={11} />}</span>
               <span className="fs-pick-body">
-                <b>{t.name}{i === 0 && ok.templates.length > 1 && !t.echo && !t.clash && <em className="fs-best">Best fit</em>}</b>
-                {t.clash ? <small className="warn">{t.why || "Doesn't answer their last email"}</small> : t.echo ? <small className="warn">Asks your last question again</small> : t.why ? <small>{t.why.charAt(0).toUpperCase() + t.why.slice(1)}</small> : null}
+                <b>{t.name}{i === 0 && ok.templates.length > 1 && !t.echo && !t.again && !t.clash && <em className="fs-best">Best fit</em>}</b>
+                {t.clash ? <small className="warn">{t.why || "Doesn't answer their last email"}</small> : t.echo ? <small className="warn">Asks your last question again</small> : t.again ? <small className="warn">Sent to them in an earlier thread</small> : t.why ? <small>{t.why.charAt(0).toUpperCase() + t.why.slice(1)}</small> : null}
                 <span className="fs-snip">{t.text.split("\n").filter(Boolean).slice(0, 2).join(" ")}</span>
               </span>
             </button>)}
