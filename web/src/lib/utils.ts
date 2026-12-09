@@ -25,6 +25,15 @@ export const currencySymbol = () =>
 export const money = (value: number) =>
   numberFmt({ style: "currency", currency: activeCurrency, maximumFractionDigits: 0 }).format(value || 0);
 
+/** The workspace currency code ("USD"). */
+export const activeCurrencyCode = () => activeCurrency;
+
+/** An amount in a given currency ("€850", "CHF 1,200"); in the workspace currency when none or the same. */
+export const moneyIn = (value: number, currency?: string | null) =>
+  currency && currency !== activeCurrency && /^[A-Z]{3}$/.test(currency)
+    ? numberFmt({ style: "currency", currency, maximumFractionDigits: 0 }).format(value || 0)
+    : money(value);
+
 export const compact = (value: number) =>
   numberFmt({ notation: "compact", maximumFractionDigits: 1 }).format(value || 0);
 

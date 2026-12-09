@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/negotiation.test.ts
-import { applySamePct, backfillList, dropMailOffers, dropRepeatOffers, negotiate, offerEvent, openOffers, priceTrail, reanchor, setListPrices, theirPrices, undoEvent, type RateEvent } from "./negotiation.ts";
+import { applySamePct, awaitingYours, backfillList, dropMailOffers, dropRepeatOffers, negotiate, normalizeRateMeta, offerEvent, openOffers, priceTrail, reanchor, setListPrices, setYourPrice, theirPrices, undoEvent, type RateEvent } from "./negotiation.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -175,6 +175,48 @@ eq("media kit list", [h.rates.video, h.meta.video?.status, h.meta.video?.list], 
   eq("when they move again, that offer shows as what moved them", priceTrail([...h, ev("2026-12-03T10:00:00Z", { changes: ch(4200, 3900, "counter") })], "video").map((s) => `${s.label} ${s.amount}`), ["Asked 4500", "You offered 3450", "They came down to 4200", "You offered 3200", "They came down to 3900"]);
   eq("an offer from an email you unsent is dropped", dropMailOffers([{ ...off("2026-11-24T20:56:50Z", 4000), mail: "m1" }, ...h], ["m1"]).length, h.length);
   eq("offers open before a date", openOffers(h, "2026-11-19T01:57:22Z").map((o) => o.amount), [3450]);
+}
+
+// Prices in their currency (owner, Dec 2026 — Ancient Gameplays asked €850, you offered €700; your prices are in USD).
+{
+  const at0 = "2026-12-01T10:00:00Z";
+  const ask = theirPrices({ video: 0, short: 300 }, {}, { video: 850 }, { source: "email", at: at0, cur: "EUR" });
+  eq("their € price is kept as they said it", ask.meta.video?.fx, { cur: "EUR", amount: 850, list: 850 });
+  eq("…and counts nowhere until you set yours", [ask.rates.video, awaitingYours(ask.rates, ask.meta, "video"), ask.rates.short], [0, true, 300]);
+  eq("summary in their currency", ask.event?.summary, "New asking prices: Integrated €850");
+  eq("the change carries the currency", [ask.event?.changes[0].cur, ask.event?.changes[0].to], ["EUR", 850]);
+  const again = theirPrices(ask.rates, ask.meta, { video: 850 }, { source: "email", at: "2026-12-02T10:00:00Z", cur: "EUR" });
+  eq("the same € price said again changes nothing", again.event, null);
+  const offer = offerEvent(ask.rates, ask.meta, [ask.event!], { key: "video", amount: 700, cur: "EUR" }, { at: "2026-12-02T14:23:47Z" });
+  eq("your € offer, measured from their € ask", [offer?.summary, offer?.offer], ["You offered €700 for Integrated (-17.6% from €850)", { key: "video", amount: 700, cur: "EUR" }]);
+  const usd = offerEvent(ask.rates, ask.meta, [ask.event!, offer!], { key: "video", amount: 700 }, { at: "2026-12-03T10:00:00Z" });
+  eq("$700 after €700 is a different offer, never measured from euros", usd?.summary, "You offered 700 for Integrated");
+  const down = theirPrices(ask.rates, ask.meta, { video: 800 }, { source: "email", at: "2026-12-04T10:00:00Z", cur: "EUR" });
+  eq("a lower € price while fresh = their counter", [down.meta.video?.status, down.meta.video?.fx, down.meta.video?.pct], ["counter", { cur: "EUR", amount: 800, list: 850 }, -5.9]);
+  eq("counter summary", down.event?.summary, "They came down: Integrated €850 → €800 (-5.9%)");
+  const deal = negotiate(down.rates, down.meta, { video: 750 }, { source: "email", at: "2026-12-05T10:00:00Z", cur: "EUR" });
+  eq("a € deal, measured from their first € ask", [deal.meta.video?.status, deal.meta.video?.pct, deal.meta.video?.note, deal.rates.video], ["negotiated", -11.8, "Negotiated -11.8% from €850", 0]);
+  const hist = [deal.event!, down.event!, offer!, ask.event!];
+  eq("the trail stays in their currency", priceTrail(hist, "video").map((x) => `${x.label} ${x.amount} ${x.cur}`), ["Asked 850 EUR", "You offered 700 EUR", "They came down to 800 EUR", "Agreed 750 EUR"]);
+  // You enter your own price: $815 for their €750.
+  const mine = setYourPrice(deal.rates, deal.meta, "video", 815, { home: "USD", at: "2026-12-05T11:00:00Z" });
+  eq("your price goes on the card", [mine.rates.video, awaitingYours(mine.rates, mine.meta, "video")], [815, false]);
+  eq("their ask follows by your rate; the % stays", [mine.meta.video?.list, mine.meta.video?.pct, mine.meta.video?.fx?.rate], [924, -11.8, 1.0867]);
+  eq("conversion summary", mine.event?.summary, "Integrated: their €750 = $815 (your price)");
+  eq("your price isn't a step of the negotiation", priceTrail([mine.event!, ...hist], "video").length, 4);
+  const back = undoEvent(mine.rates, mine.meta, mine.event!);
+  eq("undo puts it back to waiting", [back.rates.video, awaitingYours(back.rates, back.meta, "video")], [0, true]);
+  const next = theirPrices(mine.rates, mine.meta, { video: 900 }, { source: "email", at: "2027-06-01T10:00:00Z", cur: "EUR" });
+  eq("a new € price waits for yours again, your last rate kept for the prefill", [next.rates.video, next.meta.video?.fx], [0, { cur: "EUR", amount: 900, list: 900, rate: 1.0867 }]);
+  const inUsd = theirPrices(ask.rates, ask.meta, { video: 950 }, { source: "email", at: "2026-12-06T10:00:00Z" });
+  eq("a price in your currency replaces the € one", [inUsd.rates.video, inUsd.meta.video?.fx, inUsd.meta.video?.status], [950, undefined, "list"]);
+  // Family: the integration agreed in € → a dedicated priced in $ follows by the same %.
+  const fam = negotiate({ video: 0, dedicated: 2000 }, { video: { list: 0, status: "list", pct: 0, at: at0, source: "email", note: "", fx: { cur: "EUR", amount: 1000, list: 1000 } } }, { video: 800 }, { source: "email", cur: "EUR", at: "2026-12-02T10:00:00Z" });
+  eq("the $ dedicated follows the € deal by its %", [fam.rates.dedicated, fam.meta.dedicated?.status, fam.meta.dedicated?.pct], [1600, "auto", -20]);
+  const kit = setListPrices({}, {}, { video: 1200, short: 400 }, { source: "media_kit", cur: "CHF" });
+  eq("a kit in CHF", [kit.event?.summary, kit.meta.short?.fx?.cur], ["New asking prices: Integrated CHF\u00a01,200, Short CHF\u00a0400", "CHF"]);
+  eq("the stored record is checked on read", normalizeRateMeta({ video: { list: 0, status: "list", fx: { cur: "ZWL", amount: 5 } }, short: { list: 0, status: "list", fx: { cur: "GBP", amount: 300, rate: "x" } } }), { video: { list: 0, status: "list", pct: 0, at: "", source: "manual", note: "" }, short: { list: 0, status: "list", pct: 0, at: "", source: "manual", note: "", fx: { cur: "GBP", amount: 300, list: 300 } } });
+  eq("reanchor leaves € histories alone", reanchor(down.rates, down.meta, [down.event!, ask.event!]), null);
 }
 
 console.log(fail ? `${fail} failed` : "all passed");

@@ -143,4 +143,27 @@ eq("a word ending in usd letters is not money", moneyMentions("I have 400 subscr
 eq("yes to their glued price = agreed", readMine("We can work with $400 for an integration. Could you also send the audience metrics so we can review the details?", { video: 400 }).accepted?.amount, 400);
 eq("first collaboration at their only price = agreed", readMine("Thanks for sharing the media kit. We are willing to work at $400 for our first collaboration.", { video: 400 }, { soleKey: "video" }).accepted?.amount, 400);
 
+// The six currencies of Settings (owner, Dec 2026: "usd, euro, pounds or swiss — the big ones").
+const cur = (body: string) => readPrices(body).stated.map((h) => `${h.key} ${h.amount} ${h.currency}`);
+eq("CHF before the number", cur("My rate for an integration is CHF 1,200."), ["video 1200 CHF"]);
+eq("CHF after the number, Swiss thousands", cur("An integration is 1'200 CHF"), ["video 1200 CHF"]);
+eq("CHF glued", cur("Integration: 900CHF"), ["video 900 CHF"]);
+eq("Swiss francs", cur("I charge 800 Swiss francs for a dedicated video."), ["dedicated 800 CHF"]);
+eq("CA$", cur("Integration CA$1,500 / Short CA$400"), ["video 1500 CAD", "short 400 CAD"]);
+eq("C$", cur("A dedicated video is C$3,000."), ["dedicated 3000 CAD"]);
+eq("Canadian dollars", cur("Integrations are 1,000 Canadian dollars."), ["video 1000 CAD"]);
+eq("A$ and AUD", cur("Integration A$2,000 and a short 500 AUD"), ["video 2000 AUD", "short 500 AUD"]);
+eq("a bare $ is still US dollars", cur("Integration $1,500"), ["video 1500 USD"]);
+eq("US$", cur("Integration US$1,500"), ["video 1500 USD"]);
+eq("a word before $ is not a currency", cur("Our rate for an integration: $1,500"), ["video 1500 USD"]);
+eq("a price list that names CHF", cur("My rates (CHF):\nIntegration: 1,200\nShort: 400"), ["video 1200 CHF", "short 400 CHF"]);
+// Read against your offer: only in the same currency (you offered €700; your prices are in USD).
+const eur = { offers: [{ key: "video" as const, amount: 700, cur: "EUR" }], asking: { video: 850 }, cur: { video: "EUR" }, home: "USD" };
+eq("yes to your €700 = agreed", readAgainstOffer("€700 works for us, let's do it.", eur).agreed.map((h) => `${h.amount} ${h.currency}`), ["700 EUR"]);
+eq("$700 is not your €700", readAgainstOffer("$700 works for us, let's do it.", eur).agreed.length, 0);
+eq("€800 between your €700 and their €850 = they came down", readAgainstOffer("I could do €800.", eur).countered.map((h) => `${h.amount} ${h.currency}`), ["800 EUR"]);
+eq("$800 is not read against euros", readAgainstOffer("I could do $800.", eur).countered.length, 0);
+eq("you accept their €850", readMine("The €850 works for us.", { video: 850 }, { cur: { video: "EUR" }, home: "USD" }).accepted?.currency, "EUR");
+eq("your $850 is not a yes to their €850", readMine("The $850 works for us.", { video: 850 }, { cur: { video: "EUR" }, home: "USD", soleKey: "video" }).accepted, null);
+
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all price-reader tests pass");

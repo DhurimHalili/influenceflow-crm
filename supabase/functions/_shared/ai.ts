@@ -669,8 +669,8 @@ const audienceFrom = (v: unknown): AudienceFacts => {
 };
 export const hasAudience = (a: AudienceFacts) => a.topCountries.length > 0 || a.ageRanges.length > 0 || a.genderFemalePct > 0 || a.avgViews > 0 || a.followers.length > 0 || a.engagementRate > 0;
 
-export async function readCreatorEmail(input: { creator: string; subject: string; body: string; currentRates: Partial<Record<RateKey, number>>; asking?: Partial<Record<RateKey, number>>; offers?: { key: RateKey; amount: number }[] }): Promise<Claims | null> {
-  const offers = (input.offers || []).map((o) => `${o.amount} for ${o.key}`).join(", ");
+export async function readCreatorEmail(input: { creator: string; subject: string; body: string; currentRates: Partial<Record<RateKey, number>>; asking?: Partial<Record<RateKey, number | string>>; offers?: { key: RateKey; amount: number; cur?: string }[] }): Promise<Claims | null> {
+  const offers = (input.offers || []).map((o) => `${o.cur ? `${o.cur} ` : ""}${o.amount} for ${o.key}`).join(", ");
   const schema = obj({
     stated_rates: { type: "array", items: RATE_ITEM },
     stated_quote: { type: "string" },
