@@ -48,10 +48,11 @@ const FORMATS: [RateKey, RegExp][] = [
   ["post", /\b(feed\s+post|ig\s+post|instagram\s+post|static\s+post|community\s+post|linkedin\s+post|x\s+post|posts?|tweets?)\b/i],
 ];
 
-const NUM = String.raw`\d{1,3}(?:[,.\s]\d{3})+|\d+(?:[.,]\d{1,2})?`;
+// Swiss write thousands with an apostrophe: "1'200 CHF".
+const NUM = String.raw`\d{1,3}(?:[,.\s'’]\d{3})+|\d+(?:[.,]\d{1,2})?`;
 // A currency word may sit right on the number with no space ("400usd", "1.5kEUR", "300bucks") — creators write it that way.
-const POST_WORD = String.raw`(?:\b|(?<=\d|k))(?:usd|eur|gbp|dollars?|euros?|pounds?|bucks)\b`;
-const MONEY = new RegExp(String.raw`(?:(?<pre>[$€£]|\b(?:usd|eur|gbp|us\$)\s?)\s?(?<a>${NUM})\s?(?<ka>k\b)?|(?<b>${NUM})\s?(?<kb>k(?=\b|usd|eur|gbp|dollar|euro|pound|buck))?\s?(?<post>[$€£]|${POST_WORD}))`, "gi");
+const POST_WORD = String.raw`(?:\b|(?<=\d|k))(?:usd|eur|gbp|chf|cad|aud|(?:(?:us|american|canadian|australian|aussie|swiss)\s)?(?:dollars?|francs?)|euros?|pounds?|bucks)\b`;
+const MONEY = new RegExp(String.raw`(?:(?<pre>(?:\b(?:us|ca|c|au|a))?\$|[€£]|\b(?:usd|eur|gbp|chf|cad|aud)\.?\s?)\s?(?<a>${NUM})\s?(?<ka>k\b)?|(?<b>${NUM})\s?(?<kb>k(?=\b|usd|eur|gbp|chf|cad|aud|dollar|euro|pound|franc|buck))?\s?(?<post>[$€£]|${POST_WORD}))`, "gi");
 const RANGE = /(\d[\d,.\s]*k?)\s*(?:-|–|—|to)\s*[$€£]?\s*\d/i;
 // "60–90 sec", "(2-3 min)", "30s", "a 2 minute" — a length, not a price range.
 const DURATION = /\(?\s*(\d{1,3})(?:\s*(?:-|–|—|to)\s*(\d{1,3}))?\s*-?\s*(sec(?:ond)?s?|s|min(?:ute)?s?)\b\s*\)?/gi;
@@ -66,7 +67,7 @@ const secondsIn = (sentence: string) => {
 };
 const withoutDurations = (sentence: string) => sentence.replace(DURATION, " ");
 // The old price next to the one quoted now: "(usually $2,500)", "normally €900", "down from $3k", "~~$2,500~~".
-const WAS = new RegExp(String.raw`\((?:[^()]*?\b(?:usually|normally|regularly|was|instead\s+of|reg\.?|list|retail|value|down\s+from|originally)\b[^()]*)\)|\b(?:usually|normally|regularly|instead\s+of|down\s+from|originally|was)\s*:?\s*(?:[$€£]|usd|eur|gbp)?\s*(?:${NUM})\s?k?\b\s*(?:usd|eur|gbp)?|~~[^~]+~~`, "gi");
+const WAS = new RegExp(String.raw`\((?:[^()]*?\b(?:usually|normally|regularly|was|instead\s+of|reg\.?|list|retail|value|down\s+from|originally)\b[^()]*)\)|\b(?:usually|normally|regularly|instead\s+of|down\s+from|originally|was)\s*:?\s*(?:[$€£]|usd|eur|gbp|chf|cad|aud)?\s*(?:${NUM})\s?k?\b\s*(?:usd|eur|gbp|chf|cad|aud)?|~~[^~]+~~`, "gi");
 const withoutOld = (sentence: string) => sentence.replace(WAS, " ");
 const PER_UNIT_WORDS = /\b(cpm|cpv|cpc|cpa|rpm|per\s+(1,?000|thousand|view|click|sale|sign-?up|install|month|week)|\/\s?(view|click|1k|mo|month|week|wk)\b|rev(enue)?\s*share|commission|retainer|monthly)/i;
 // A percentage makes a price per-unit only in the amount's own clause ("$500 + 10%", "€700 or 15% of sales"). A share
@@ -92,21 +93,26 @@ const STATS = /\b(views?|subs|subscribers?|followers?|impressions?|reach|ctr|ret
 const MONTHS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|q[1-4]|year)\b/i;
 // A price list heading ("My rates:", "Pricing (USD)", "Rate card").
 const LIST_HEAD = /\b(rates?|pricing|price\s*list|prices|rate\s*card|packages?|fees?|investment|cost)\b/i;
-const CURRENCY_WORD = /[$€£]|(?:\b|(?<=\d))(usd|eur|gbp|us\$|dollars?|euros?|pounds?|bucks)\b/i;
+const CURRENCY_WORD = /(?:\b(?:us|ca|c|au|a))?\$|[€£]|(?:\b|(?<=\d))(usd|eur|gbp|chf|cad|aud|(?:(?:us|american|canadian|australian|aussie|swiss)\s)?(?:dollars?|francs?)|euros?|pounds?|bucks)\b/i;
 // "Integration: 1,500" / "Dedicated video — 4k" / "Shorts - 600 USD": a label, a separator, one amount.
-const LIST_LINE = new RegExp(String.raw`^[^\d$€£]{2,80}?[:\-–—=]\s*(?:[$€£]|usd|eur|gbp)?\s*(?<n>${NUM})\s?(?<k>k\b)?\s*(?:[$€£]|usd|eur|gbp|dollars?|euros?|pounds?)?\s*(?:(?:per|\/|each)\s*\w*)?\s*\.?\s*$`, "i");
+const LIST_LINE = new RegExp(String.raw`^[^\d$€£]{2,80}?[:\-–—=]\s*(?:[$€£]|usd|eur|gbp|chf|cad|aud)?\s*(?<n>${NUM})\s?(?<k>k\b)?\s*(?:[$€£]|usd|eur|gbp|chf|cad|aud|dollars?|euros?|pounds?|francs?)?\s*(?:(?:per|\/|each)\s*\w*)?\s*\.?\s*$`, "i");
 
+// The currencies prices are read in (owner, Dec 2026: "usd, euro, pounds or swiss — the big ones"; plus Canadian
+// and Australian dollars, as in Settings). A bare "$" is US dollars; "CA$" / "C$" / "A$" / "AU$" say otherwise.
 const CURRENCY = (marker: string) => {
-  const m = marker.toLowerCase().trim();
+  const m = marker.toLowerCase().replace(/\s+/g, " ").trim();
   if (m === "€" || m.startsWith("eur")) return "EUR";
   if (m === "£" || m.startsWith("gbp") || m.startsWith("pound")) return "GBP";
+  if (m.startsWith("chf") || /franc/.test(m)) return "CHF";
+  if (/^c(a)?\$$/.test(m) || m.startsWith("cad") || m.startsWith("canadian")) return "CAD";
+  if (/^a(u)?\$$/.test(m) || m.startsWith("aud") || m.startsWith("australian") || m.startsWith("aussie")) return "AUD";
   return "USD";
 };
 
 const parseAmount = (raw: string, k: boolean) => {
   let s = raw.replace(/\s/g, "");
   // "1,500" / "1.500" (thousands) vs "2.5" (decimal)
-  if (/^\d{1,3}([,.]\d{3})+$/.test(s)) s = s.replace(/[,.]/g, "");
+  if (/^\d{1,3}([,.'’]\d{3})+$/.test(s)) s = s.replace(/[,.'’]/g, "");
   else s = s.replace(",", ".");
   const n = Number(s) * (k ? 1000 : 1);
   return Number.isFinite(n) ? Math.round(n) : 0;
@@ -271,7 +277,7 @@ export const statesAudience = (body: string) => /\b\d{1,3}(?:[.,]\d+)?\s?%/.test
 const AUDIENCE_ABROAD = /(?<!\p{L})(público|publico|audiência|audiencia|espectadores|seguidores|inscritos|idade|edad|feminino|femenino|masculino|países|paises|publikum|zuschauer|abonnenten|altersgruppen?|weiblich|männlich|länder|spectateurs|abonnés|âge|féminin|masculin|pubblico|iscritti|età|femminile|maschile|paesi|widzowie|odbiorcy|wiek|kobiety|mężczyźni|kraje|kijkers|volgers|leeftijd|izleyici|takipçi|yaş|kadın|erkek|ülke)(?!\p{L})/iu;
 
 /** Does the email look like it talks about money or audience at all? (saves AI calls) */
-export const mentionsMoneyOrAudience = (body: string) => /[$€£]|\d\s?(usd|eur|gbp|bucks)\b|\b(usd|eur|gbp|rate|rates|price|pricing|fee|cost|charge|budget|media\s?kit|demographic|audience|countries|age|female|male|views|subscribers|followers)\b/i.test(ownText(body)) || statesAudience(body);
+export const mentionsMoneyOrAudience = (body: string) => /[$€£]|\d\s?(usd|eur|gbp|chf|cad|aud|bucks)\b|\b(usd|eur|gbp|chf|cad|aud|rate|rates|price|pricing|fee|cost|charge|budget|media\s?kit|demographic|audience|countries|age|female|male|views|subscribers|followers)\b/i.test(ownText(body)) || statesAudience(body);
 
 /** The amount is literally written in the sender's own words ("4,500", "4.5k", "4500") — what an AI reports must be on the page. */
 export const saysAmount = (body: string, amount: number) => {
@@ -331,25 +337,28 @@ const oneAmount = (sentence: string) => {
  *               said with price words ("for you I can do $4,500")
  * Two different counters in one email are ambiguous: none is read.
  */
-export function readAgainstOffer(body: string, ctx: { offers: { key: RateKey; amount: number }[]; asking: Partial<Record<RateKey, number>> }): { agreed: PriceHit[]; countered: PriceHit[] } {
+export function readAgainstOffer(body: string, ctx: { offers: { key: RateKey; amount: number; cur?: string }[]; asking: Partial<Record<RateKey, number>>; cur?: Partial<Record<RateKey, string>>; home?: string }): { agreed: PriceHit[]; countered: PriceHit[] } {
   const agreed: PriceHit[] = [];
   const countered: PriceHit[] = [];
-  const priced = (Object.keys(ctx.asking) as RateKey[]).filter((k) => Number(ctx.asking[k]) > 0);
+  // With `home` (your currency) known, a number is only read against prices in its own currency: "€700" is never your "$700".
+  const inCur = (cur: string | undefined, said: string) => !ctx.home || (cur || ctx.home) === said;
   for (const sentence of sentences(ownText(body))) {
     const one = oneAmount(sentence);
     if (!one || formatOf(sentence)) continue;
     const quote = sentence.slice(0, 300);
-    const same = ctx.offers.filter((o) => o.amount === one.amount);
+    const offers = ctx.offers.filter((o) => inCur(o.cur, one.currency));
+    const priced = (Object.keys(ctx.asking) as RateKey[]).filter((k) => Number(ctx.asking[k]) > 0 && inCur(ctx.cur?.[k], one.currency));
+    const same = offers.filter((o) => o.amount === one.amount);
     if (same.length === 1) {
       if (YES.test(one.plain) && !COUNTER.test(one.plain) && !sentence.includes("?")) agreed.push({ key: same[0].key, amount: one.amount, currency: one.currency, quote });
       continue;
     }
     if (NOT_FEE.test(one.plain) || STATS.test(one.plain)) continue;
-    if (ctx.offers.length === 1) {
-      const o = ctx.offers[0];
-      const ask = Number(ctx.asking[o.key]) || 0;
+    if (offers.length === 1 && ctx.offers.length === 1) {
+      const o = offers[0];
+      const ask = inCur(ctx.cur?.[o.key], one.currency) ? Number(ctx.asking[o.key]) || 0 : 0;
       if (ask && one.amount > o.amount && one.amount < ask) countered.push({ key: o.key, amount: one.amount, currency: one.currency, quote });
-    } else if (!ctx.offers.length && priced.length === 1 && PRICE_CUE.test(one.plain) && !THEIR_OFFER.test(one.plain.replace(/\boffer\b/gi, " "))) {
+    } else if (!ctx.offers.length && priced.length === 1 && (Object.keys(ctx.asking) as RateKey[]).filter((k) => Number(ctx.asking[k]) > 0).length === 1 && PRICE_CUE.test(one.plain) && !THEIR_OFFER.test(one.plain.replace(/\boffer\b/gi, " "))) {
       const ask = Number(ctx.asking[priced[0]]);
       if (one.amount < ask && one.amount >= ask * 0.4) countered.push({ key: priced[0], amount: one.amount, currency: one.currency, quote });
     }
@@ -371,7 +380,7 @@ export function readAgainstOffer(body: string, ctx: { offers: { key: RateKey; am
  * for our first collaboration") — the only one they priced, or the one you
  * offered on before.
  */
-export function readMine(body: string, theirPrices: Partial<Record<RateKey, number>>, opts: { current?: Partial<Record<RateKey, number>>; soleKey?: RateKey | null } = {}): { accepted: PriceHit | null; offer: PriceHit | null } {
+export function readMine(body: string, theirPrices: Partial<Record<RateKey, number>>, opts: { current?: Partial<Record<RateKey, number>>; soleKey?: RateKey | null; cur?: Partial<Record<RateKey, string>>; home?: string } = {}): { accepted: PriceHit | null; offer: PriceHit | null } {
   let accepted: PriceHit | null = null;
   let offer: PriceHit | null = null;
   for (const sentence of sentences(ownText(body))) {
@@ -383,14 +392,18 @@ export function readMine(body: string, theirPrices: Partial<Record<RateKey, numb
     const amount = parseAmount(m.a || m.b || "", !!(m.ka || m.kb));
     if (amount < 25 || amount > 1_000_000) continue;
     const named = formatOf(sentence);
-    const current = opts.current || {};
-    const theirs = Array.from(new Set([...(Object.keys(theirPrices) as RateKey[]).filter((k) => theirPrices[k] === amount), ...(Object.keys(current) as RateKey[]).filter((k) => current[k] === amount)]));
+    const said = CURRENCY(m.pre || m.post || "$");
+    // Their price in another currency than the one you wrote is never "the same number".
+    const inCur = (k: RateKey) => !opts.home || (opts.cur?.[k] || opts.home) === said;
+    const current = Object.fromEntries(Object.entries(opts.current || {}).filter(([k]) => inCur(k as RateKey))) as Partial<Record<RateKey, number>>;
+    const priced = Object.fromEntries(Object.entries(theirPrices).filter(([k]) => inCur(k as RateKey))) as Partial<Record<RateKey, number>>;
+    const theirs = Array.from(new Set([...(Object.keys(priced) as RateKey[]).filter((k) => priced[k] === amount), ...(Object.keys(current) as RateKey[]).filter((k) => current[k] === amount)]));
     const unnamed = opts.soleKey && PRICE_CUE.test(plain) && !NOT_FEE.test(plain) && !STATS.test(plain) ? opts.soleKey : null;
     const key = named || (theirs.length === 1 ? theirs[0] : null) || unnamed;
     if (!key) continue;
-    const hit = { key, amount, currency: CURRENCY(m.pre || m.post || "$"), quote: sentence.slice(0, 300) };
+    const hit = { key, amount, currency: said, quote: sentence.slice(0, 300) };
     const yes = YES.test(plain) && !COUNTER.test(plain) && !sentence.includes("?");
-    if (yes && (theirPrices[key] === amount || current[key] === amount)) accepted = accepted || hit;
+    if (yes && (priced[key] === amount || current[key] === amount)) accepted = accepted || hit;
     else offer = offer || hit;
   }
   return { accepted, offer: accepted ? null : offer };

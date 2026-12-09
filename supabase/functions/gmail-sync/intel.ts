@@ -2,7 +2,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { aiCan, aiEnabled, aiReadyAt, hasAudience, QuotaExhausted, readAttachment, readCreatorEmail, type AudienceFacts, type FileReading } from "../_shared/ai.ts";
 import { decodeEntities } from "../_shared/leadScanner.ts";
 import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
-import { backfillList, dropRepeatOffers, negotiate, normalizeRateHistory, normalizeRateMeta, offerEvent, openOffers, reanchor, setListPrices, theirPrices, type RateEvent, type RateKey, type RateMetaMap, type Rates } from "../_shared/negotiation.ts";
+import { awaitingYours, backfillList, dropRepeatOffers, isRateCurrency, negotiate, normalizeRateHistory, normalizeRateMeta, offerEvent, openOffers, reanchor, setListPrices, theirPrices, type RateCurrency, type RateEvent, type RateKey, type RateMetaMap, type Rates } from "../_shared/negotiation.ts";
 import { isPlainYes, mentionsMoneyOrAudience, moneyMentions, ownText, readAgainstOffer, readMine, readOffer, readPrices, saysAmount, statesAudience, type PriceHit } from "../_shared/priceReader.ts";
 import { listPrice } from "../_shared/negotiation.ts";
 import { joinReadings } from "../../../web/src/lib/audience.ts";
@@ -189,36 +189,54 @@ class Profile {
       return !changed || changed <= at;
     })) as Partial<Record<RateKey, number>>;
   }
+  /** Prices in your currency (cur = undefined), and in each other currency the card keeps — never mixed. */
+  private byCurrency(list: { key: RateKey; amount: number; currency: string }[]) {
+    const out = new Map<RateCurrency | undefined, Partial<Record<RateKey, number>>>();
+    for (const r of list) {
+      const said = (r.currency || this.currency).toUpperCase();
+      if (said !== this.currency && !isRateCurrency(said)) continue; // see `unkept`
+      const cur = said === this.currency ? undefined : (said as RateCurrency);
+      out.set(cur, { ...(out.get(cur) || {}), [r.key]: r.amount });
+    }
+    return out;
+  }
   private money(list: { key: RateKey; amount: number; currency: string }[]) {
-    return Object.fromEntries(list.filter((r) => !r.currency || r.currency === this.currency).map((r) => [r.key, r.amount])) as Partial<Record<RateKey, number>>;
+    return this.byCurrency(list).get(undefined) || {};
   }
   /**
-   * A price in another currency than yours is never converted (no guessed exchange rate on money): it isn't saved
-   * on the card, but it is said in the activity log instead of vanishing — and the status still moves.
+   * A price in a currency the card doesn't keep (only the big six are read) is never converted or saved: it is
+   * said in the activity log instead of vanishing — and the status still moves.
    */
-  foreign(list: { key: RateKey; amount: number; currency: string }[], who: "they" | "you") {
-    const other = list.filter((r) => r.currency && r.currency !== this.currency);
+  private unkept(list: { key: RateKey; amount: number; currency: string }[], who: "they" | "you") {
+    const other = list.filter((r) => r.currency && r.currency.toUpperCase() !== this.currency && !isRateCurrency(r.currency.toUpperCase()));
     if (!other.length) return;
-    const what = other.map((r) => `${MONEY_SIGN[r.currency] || ""}${r.amount.toLocaleString("en-US")}${MONEY_SIGN[r.currency] ? "" : ` ${r.currency}`} for ${RATE_WORD[r.key] || r.key}`).join(", ");
-    this.activities.push(`${who === "they" ? `${this.c.name} asked` : `You offered ${this.c.name}`} ${what} by email — not saved on the rate card: your prices are in ${this.currency} (Settings → Currency)`);
+    const what = other.map((r) => `${r.amount.toLocaleString("en-US")} ${r.currency.toUpperCase().slice(0, 8)} for ${RATE_WORD[r.key] || r.key}`).join(", ");
+    this.activities.push(`${who === "they" ? `${this.c.name} asked` : `You offered ${this.c.name}`} ${what} by email — not saved on the rate card: it keeps USD, EUR, GBP, CHF, CAD and AUD`);
   }
   listPrices(list: { key: RateKey; amount: number; currency: string }[], at: string, source: "email" | "media_kit", evidence: string, historical: boolean, label: string) {
-    if (source === "email" && !historical) this.foreign(list, "they"); // said once, when the email arrives
-    const prices = this.allowed(this.money(list), at, historical);
-    if (!Object.keys(prices).length) return false;
-    // A kit is a price list. A price in an email is read against the asking
-    // price on file: lower while it is fresh = they came down (a counter).
-    const done = source === "email" ? theirPrices(this.rates, this.meta, prices, { at, source, evidence }) : setListPrices(this.rates, this.meta, prices, { at, source, evidence });
-    if (!done.event) return false;
-    this.rates = done.rates; this.meta = done.meta; this.history.unshift(done.event); this.touched = true;
-    const down = done.event.changes.some((c) => c.kind === "counter");
-    this.activities.push(down ? `${this.c.name} ${done.event.summary.replace(/^They came down/, "came down")}` : `${this.c.name}: ${label}${done.event.summary.replace(/^New asking prices: /, "")}`);
-    return true;
+    if (source === "email" && !historical) this.unkept(list, "they"); // said once, when the email arrives
+    let any = false;
+    for (const [cur, all] of this.byCurrency(list)) {
+      const prices = this.allowed(all, at, historical);
+      if (!Object.keys(prices).length) continue;
+      // A kit is a price list. A price in an email is read against the asking
+      // price on file: lower while it is fresh = they came down (a counter).
+      // In another currency it is kept as they said it, waiting for your own price.
+      const done = source === "email" ? theirPrices(this.rates, this.meta, prices, { at, source, evidence, cur }) : setListPrices(this.rates, this.meta, prices, { at, source, evidence, cur });
+      if (!done.event) continue;
+      this.rates = done.rates; this.meta = done.meta; this.history.unshift(done.event); this.touched = true; any = true;
+      const down = done.event.changes.some((c) => c.kind === "counter");
+      const yours = cur ? ` — in ${cur}: set your ${this.currency} price on the rate card` : "";
+      this.activities.push(`${down ? `${this.c.name} ${done.event.summary.replace(/^They came down/, "came down")}` : `${this.c.name}: ${label}${done.event.summary.replace(/^New asking prices: /, "")}`}${yours}`);
+    }
+    return any;
   }
   /** A price you put on the table: kept in the history (nothing on the card changes). */
   offered(offer: { key: RateKey; amount: number; currency: string; quote?: string }, at: string, mail?: string, historical = false) {
-    if (offer.currency && offer.currency !== this.currency) { if (!historical) this.foreign([offer], "you"); return false; }
-    const event = offerEvent(this.rates, this.meta, this.history, offer, { at, evidence: offer.quote ? `“${offer.quote}”` : "", mail });
+    const said = (offer.currency || this.currency).toUpperCase();
+    if (said !== this.currency && !isRateCurrency(said)) { if (!historical) this.unkept([offer], "you"); return false; }
+    const cur = said === this.currency ? undefined : (said as RateCurrency);
+    const event = offerEvent(this.rates, this.meta, this.history, { key: offer.key, amount: offer.amount, cur }, { at, evidence: offer.quote ? `“${offer.quote}”` : "", mail });
     if (!event) return false;
     // Newest first — an offer read from older mail goes where it belongs in time.
     const i = this.history.findIndex((e) => e.at <= event.at);
@@ -230,8 +248,25 @@ class Profile {
   }
   /** Your offers still open (at the time of `at` when an older email is read again), and each format's asking price. */
   table(at?: string) {
-    const asking = Object.fromEntries((Object.keys(this.rates) as RateKey[]).filter((k) => Number(this.rates[k]) > 0).map((k) => [k, listPrice(this.rates, this.meta, k)])) as Partial<Record<RateKey, number>>;
-    return { offers: openOffers(this.history, at), asking };
+    const asking: Partial<Record<RateKey, number>> = {};
+    const cur: Partial<Record<RateKey, string>> = {};
+    for (const k of new Set([...Object.keys(this.rates), ...Object.keys(this.meta)] as RateKey[])) {
+      const fx = this.meta[k]?.fx;
+      // A price still in their currency is read in it; once you set yours, in yours.
+      if (fx && awaitingYours(this.rates, this.meta, k)) { asking[k] = fx.list; cur[k] = fx.cur; }
+      else if (Number(this.rates[k]) > 0) asking[k] = listPrice(this.rates, this.meta, k);
+    }
+    return { offers: openOffers(this.history, at), asking, cur, home: this.currency };
+  }
+  /** Where each price stands now when they came down (their counter), in the currency it is in. */
+  current() {
+    const out: Partial<Record<RateKey, number>> = {};
+    for (const k of Object.keys(this.meta) as RateKey[]) {
+      if (this.meta[k]?.status !== "counter") continue;
+      if (awaitingYours(this.rates, this.meta, k)) out[k] = this.meta[k]!.fx!.amount;
+      else if (Number(this.rates[k]) > 0) out[k] = Number(this.rates[k]);
+    }
+    return out;
   }
   /** Their kit's asking price for each key (latest kit sent on or before `at`, else the latest one). */
   kitAsking(at?: string) {
@@ -252,8 +287,18 @@ class Profile {
     return true;
   }
   agree(list: { key: RateKey; amount: number; currency: string }[], at: string, evidence: string, historical: boolean, label: string) {
+    let any = false;
+    // A deal in another currency is kept in it (the family follows by the same %), waiting for your own price.
+    for (const [cur, all] of this.byCurrency(list)) {
+      if (!cur) continue;
+      const prices = this.allowed(all, at, historical);
+      const done = Object.keys(prices).length ? negotiate(this.rates, this.meta, prices, { at, source: "email", evidence, cur }) : null;
+      if (!done?.event) continue;
+      this.rates = done.rates; this.meta = done.meta; this.history.unshift(done.event); this.touched = true; any = true;
+      this.activities.push(`${label} ${this.c.name}: ${done.event.summary} — in ${cur}: set your ${this.currency} price on the rate card`);
+    }
     const prices = this.allowed(this.money(list), at, historical);
-    if (!Object.keys(prices).length) return false;
+    if (!Object.keys(prices).length) return any;
     // No asking price on file for what they agreed, but their media kit has one:
     // that's the price you negotiated from.
     const asking = this.kitAsking(at);
@@ -264,7 +309,7 @@ class Profile {
       if (listed.event) { this.rates = listed.rates; this.meta = listed.meta; this.history.unshift(listed.event); this.touched = true; }
     }
     const done = negotiate(this.rates, this.meta, prices, { at, source: "email", evidence });
-    if (!done.event) return false;
+    if (!done.event) return any;
     this.rates = done.rates; this.meta = done.meta; this.history.unshift(done.event); this.touched = true;
     this.activities.push(`${label} ${this.c.name}: ${done.event.summary}`);
     return true;
@@ -577,7 +622,6 @@ async function tryAi(ctx: MailCtx) {
   return ctx.budget.ai > 0 && (await aiAllowed(ctx.admin, ctx.userId));
 }
 
-const MONEY_SIGN: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
 const RATE_WORD: Partial<Record<RateKey, string>> = { video: "an integration", extended: "an extended integration", dedicated: "a dedicated video", bundle: "a bundle", short: "a short", post: "a post", carousel: "a carousel", story: "a story", stream: "a stream", podcast: "a podcast", ugc: "UGC", link_in_bio: "a link in bio", usage_rights: "usage rights", exclusivity: "exclusivity" };
 
 /** Pictures in email bodies already measured as logos (per instance; a signature repeats in every email). */
@@ -687,7 +731,7 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
   if (text.length > 20 && worthAi && mentionsMoneyOrAudience(text) && (await tryAi(ctx))) {
     ctx.budget.ai--;
     try {
-      const claims = await readCreatorEmail({ creator: p.c.name, subject, body: ownText(text) || text, currentRates: p.rates, asking: table.asking, offers: table.offers });
+      const claims = await readCreatorEmail({ creator: p.c.name, subject, body: ownText(text) || text, currentRates: p.rates, asking: Object.fromEntries(Object.entries(table.asking).map(([k, v]) => [k, table.cur[k as RateKey] ? `${table.cur[k as RateKey]} ${v}` : v])), offers: table.offers });
       if (claims && !claims.suspicious && claims.confidence >= 0.7) {
         const add = <T extends { key: RateKey }>(base: T[], extra: T[]) => [...base, ...extra.filter((x) => !base.some((b) => b.key === x.key))];
         // Nothing the AI reports is used unless that number is written in their own words.
@@ -735,13 +779,13 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
   const { text } = bodyOf(ctx.message);
   const at = ctx.message.internalDate ? new Date(Number(ctx.message.internalDate)).toISOString() : new Date().toISOString();
   // Their asking prices (what they first listed) and where each price stands now (their counter).
-  const { asking, offers } = p.table(at);
-  const current = Object.fromEntries((Object.keys(p.meta) as RateKey[]).filter((k) => p.meta[k]?.status === "counter" && Number(p.rates[k]) > 0).map((k) => [k, Number(p.rates[k])])) as Partial<Record<RateKey, number>>;
+  const { asking, offers, cur, home } = p.table(at);
+  const current = p.current();
   // "We can offer $3,500 for our first collaboration" names no format: it is about
   // the only one they priced, else the one you offered on before.
   const priced = Object.keys(asking) as RateKey[];
   const soleKey = priced.length === 1 ? priced[0] : offers.length === 1 ? offers[0].key : null;
-  const mine = readMine(text, asking, { current, soleKey });
+  const mine = readMine(text, asking, { current, soleKey, cur, home });
   if (mine.accepted) {
     p.agree([mine.accepted], at, `You agreed: “${mine.accepted.quote}”`, !!ctx.historical, "Agreed by email with");
     p.reach("roster", at, `you agreed ${mine.accepted.amount.toLocaleString("en-US")} by email`);

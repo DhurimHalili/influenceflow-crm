@@ -294,6 +294,23 @@ if (process.env.SPLIT) {
 // NEWTHREAD=wa|email|long (Dec 8 2026 — Nicholas): said no in an old thread four weeks ago, then you started a NEW
 // thread today. wa = he's on WhatsApp with email reminders off (a WhatsApp ping before the no); long = a 200-character
 // subject. Also gives Dev at Lumen Audio (b3) a second thread, so the brand strip shows. Open /#/app/influencers/nt1.
+// FX=wait|mixed|won (Dec 8 2026 — Ancient Gameplays asked €850, you offered €700; your card is in USD). wait = one price
+// in euros waiting for yours; mixed = a € counter, a CHF price you already set, $ prices, a long A$ amount and a € add-on;
+// won = on the roster with your € offer never confirmed. Open /#/app/influencers/fx1.
+if (process.env.FX) {
+  const fx = process.env.FX;
+  const m = (status, cur, amount, list, extra = {}) => ({ list: 0, status, pct: list && list !== amount ? Math.round(((amount - list) / list) * 1000) / 10 : 0, at: iso(now - 2 * day), source: 'email', note: status === 'counter' ? `Their counter from ${list}` : 'Their asking price', fx: { cur, amount, list }, ...extra });
+  const hist = [
+    { id: 'fxo', at: iso(now - day), source: 'email', summary: 'You offered €700 for Integrated (-17.6% from €850)', changes: [], offer: { key: 'video', amount: 700, cur: 'EUR' }, evidence: '“we can offer €700 for an integration”' },
+    { id: 'fxa', at: iso(now - 3 * day), source: 'email', summary: 'New asking prices: Integrated €850', changes: [{ key: 'video', from: 0, to: 850, list: 850, kind: 'list', note: 'Their asking price', prev: null, cur: 'EUR' }], evidence: 'Read by rules: “Our value is €850.”' },
+  ];
+  const c = { id: 'fx1', user_id: U, name: 'Ancient Gameplays', contact_email: 'fx1@mail.com', channel_link: 'https://youtube.com/@ancientgameplays', niche: 'Gaming', avg_views: 61000, platform: 'YouTube', pipeline_status: fx === 'won' ? 'roster' : 'negotiating', status_source: 'gmail', on_roster: fx === 'won', date_contacted: iso(now - 12 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 30 * day), updated_at: iso(now - day), status_updated_at: iso(now - day), priority: 'none', rates: { video: 0, short: 300 }, rate_meta: { video: m('list', 'EUR', 850, 850) }, rate_history: hist, socials: [], country: 'Portugal' };
+  if (fx === 'mixed') {
+    hist.unshift({ id: 'fxc', at: iso(now - 0.5 * day), source: 'email', summary: 'They came down: Integrated €850 → €800 (-5.9%)', changes: [{ key: 'video', from: 0, to: 800, list: 850, kind: 'counter', note: 'Their counter -5.9% from €850', prev: null, cur: 'EUR' }] });
+    Object.assign(c, { rates: { video: 0, dedicated: 2100, short: 300, post: 1450, carousel: 0, usage_rights: 0 }, rate_meta: { video: m('counter', 'EUR', 800, 850), dedicated: { list: 2100, status: 'list', pct: 0, at: iso(now - 4 * day), source: 'media_kit', note: 'From their media kit', fx: { cur: 'CHF', amount: 1900, list: 1900, rate: 1.1053 } }, carousel: m('list', 'AUD', 12500, 12500), usage_rights: m('list', 'EUR', 1000, 1000) } });
+  }
+  creators.push(c);
+}
 if (process.env.NEWTHREAD) {
   const nt = process.env.NEWTHREAD;
   const subj = nt === 'long' ? 'Do they work? A quick question about the two handheld reviews you posted last month, the sponsor slots in your next upload, and whether a three-video package for January could fit your schedule at all' : 'do they work?';
