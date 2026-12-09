@@ -20,6 +20,7 @@ import { answerKind, pairFit, questionKind } from "../../../web/src/lib/followup
 import { canFollow, cancelOnReply, doneWithToday, fillFor, flushOne, insertQueue, loadWorld, mailboxDays, planFor, poolOf, prepareOne, rowsOf, tick, type Kit, type PlanRow, type Row as AutoRow } from "./autopilot.ts";
 import { brandPoolOf, brandQueued, loadBrandWorld, splitLane } from "./brandAutopilot.ts";
 import { guardMailboxes } from "./guard.ts";
+import { opensThread, restartOnNewThread } from "./statusRules.ts";
 import { awakeAt, planTimes } from "../../../web/src/lib/smartTime.ts";
 import { dayEndIn, dayKeyIn, validZone } from "../../../web/src/lib/zones.ts";
 import { fillTemplate, readAutopilot, readTemplates, roomMap, ROUNDS, type Round } from "../../../web/src/lib/autopilot.ts";
@@ -528,15 +529,21 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
       for (const ev of (events || []).filter((e) => e.entity_id === record.id)) {
         first = first || ev.at;
         const t = new Date(ev.at).getTime();
-        const newThread = ev.direction === "out" && !ev.scheduled && !!ev.thread_id && !threads.has(ev.thread_id);
+        const newThread = opensThread(ev, threads);
+        // Replied → Contacted when this email starts a new conversation (statusRules.ts); read before the thread is seen.
+        const restart = restartOnNewThread(status, ev, threads);
+        const personRestart = record.kind === "brand" ? restartOnNewThread("replied", ev, threads) : "";
         if (ev.thread_id) threads.add(ev.thread_id);
         // A person at a brand who said no (or you closed by hand) and gets a NEW thread from you afterwards is
-        // open again — that new thread is the conversation now (their old no stays in its own thread).
+        // open again — that new thread is the conversation now (their old no stays in its own thread). One who
+        // replied and gets a new thread is Contacted again, like the brand (a stamp is needed: an unstamped Replied
+        // can't be placed against this email).
         if (record.kind === "brand" && newThread) {
           const to = team.find((c) => lower(c.email) === lower(ev.counterpart));
           const now = to ? personMoves.get(to.id)?.status ?? to.pipeline_status : "";
           const stamp = to?.status_updated_at ? new Date(to.status_updated_at).getTime() : 0;
           if (to && now === "denied" && (personMoves.has(to.id) || t > stamp)) personMoves.set(to.id, { status: "contacted", why: ev.subject || "", at: ev.at });
+          else if (to && now === "replied" && personRestart && (personMoves.has(to.id) || (stamp > 0 && t > stamp))) personMoves.set(to.id, { status: "contacted", why: ev.subject || "", at: ev.at });
         }
         // Only mail newer than your last status change can move it.
         if (byGmail ? t < changedAt : t <= changedAt) continue;
@@ -558,15 +565,17 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
         if (isBrand && intent === "no_person" && !brandNo) personNos.push(`${team.find((c) => lower(c.email) === from)?.first_name || from} said no for themselves — ${verdict.open} ${verdict.open === 1 ? "other is" : "others are"} still open at ${record.name}`);
         const contact = isBrand ? team.find((c) => lower(c.email) === from) : undefined;
         if (contact) {
-          const next = intent === "no_brand" || intent === "no_person" ? "denied" : intent === "interested" ? "interested" : ["new", "contacted", "no_reply"].includes(contact.pipeline_status) ? "replied" : "";
-          if (next && next !== contact.pipeline_status && contact.pipeline_status !== "signed") personMoves.set(contact.id, { status: next, why: ev.subject || "" });
+          const was = personMoves.get(contact.id)?.status ?? contact.pipeline_status;
+          const next = intent === "no_brand" || intent === "no_person" ? "denied" : intent === "interested" ? "interested" : ["new", "contacted", "no_reply"].includes(was) ? "replied" : "";
+          // Stamped with their email, so a later new thread to them can be placed after it.
+          if (next && next !== was && contact.pipeline_status !== "signed") personMoves.set(contact.id, { status: next, why: ev.subject || "", at: ev.at });
         }
         const saidNo = ev.direction === "in" && (record.kind === "brand" ? brandNo : ev.reply_kind === "no") && deniable(record.kind, status) ? "denied" : "";
         // A brand asking for more ("send over some options", "let's set up a call") is Interested; "talk to Jane" is a plain reply.
         const keen = isBrand && intent === "interested";
         const unsaid = !saidNo && status === "denied" && (byGmail || at) && ev.direction === "in" && ev.reply_kind !== "no" && ev.reply_kind !== "maybe_no" ? (keen ? "interested" : "replied") : "";
         const interest = !saidNo && !unsaid && keen && BRAND_EARLY.has(status) ? "interested" : "";
-        const next = reopen || saidNo || unsaid || interest || NEXT[status]?.[ev.direction as "out" | "in"];
+        const next = reopen || restart || saidNo || unsaid || interest || NEXT[status]?.[ev.direction as "out" | "in"];
         if (next && next !== status) {
           status = next;
           sinceT = t;
@@ -574,7 +583,7 @@ async function applyStatuses(admin: Admin, userId: string, entityIds: string[], 
           at = ev.at > nowIso ? nowIso : ev.at;
           const via = ev.mailbox ? ` (${ev.mailbox})` : "";
           const subj = `“${ev.subject || "(no subject)"}”${via}`;
-          why = reopen ? newThread ? `you started a new thread after they passed — ${subj}` : `you emailed again after they passed — ${subj}` : saidNo ? (everyone ? `everyone you wrote to there has said no — last in ${subj}` : `they said no in ${subj}`) : interest ? `they asked for more in ${subj}` : unsaid ? `they wrote again — ${subj}` : ev.direction === "out" ? `you emailed ${subj}` : `they emailed ${subj}`;
+          why = restart ? `you started a new thread after their reply — ${subj}` : reopen ? newThread ? `you started a new thread after they passed — ${subj}` : `you emailed again after they passed — ${subj}` : saidNo ? (everyone ? `everyone you wrote to there has said no — last in ${subj}` : `they said no in ${subj}`) : interest ? `they asked for more in ${subj}` : unsaid ? `they wrote again — ${subj}` : ev.direction === "out" ? `you emailed ${subj}` : `they emailed ${subj}`;
         }
       }
       // The people at a brand move on their own (a person's no closes only them).

@@ -145,19 +145,6 @@ export type Pool = { ready: Ready[]; byHand: ByHand[]; held: Held[]; queued: str
 
 const LIVE = new Set(["contacted", "no_reply"]);
 
-/**
- * May Autopilot write in the thread that began at `started`? Contacted / No reply, yes. "Replied" too, when that
- * status is older than the thread (owner, Dec 9 2026 — TMT: his team answered in November, you started a new thread
- * in December and it sat "Follow up by hand": "the new thread treat it as a new email"). Call it only once
- * `answeredInThread` said nobody answered this thread. A "Replied" set after the thread began (by you, by hand), an
- * unknown date, or any later stage (negotiating, signed…) stays yours.
- */
-export function liveStatus(c: { pipeline_status: string; status_updated_at?: string | null }, started: string): boolean {
-  if (LIVE.has(c.pipeline_status)) return true;
-  if (c.pipeline_status !== "replied" || !started || !c.status_updated_at) return false;
-  const set = new Date(c.status_updated_at).getTime(), t0 = new Date(started).getTime();
-  return !Number.isNaN(set) && !Number.isNaN(t0) && set < t0;
-}
 
 /** Did this person ever answer you — email (anyone on their side, any kind but an out-of-office) or logged by hand? */
 export function everReplied(id: string, events: EmailEvent[], followups: Followup[]): boolean {
@@ -190,7 +177,7 @@ export const firstOut = (events: Pick<EmailEvent, "direction" | "thread_id" | "a
 export const threadStart = (s: Pick<FollowupState, "thread">, mail: Pick<EmailEvent, "at">[]) => s.thread?.activeStarted || mail[0]?.at || "";
 
 type PoolInput = {
-  creators: (Pick<Creator, "id" | "name" | "country" | "pipeline_status" | "archived_at" | "contact_channel" | "email_followups" | "youtube"> & { status_updated_at?: string | null })[];
+  creators: Pick<Creator, "id" | "name" | "country" | "pipeline_status" | "archived_at" | "contact_channel" | "email_followups" | "youtube">[];
   followups: Followup[];
   events: EmailEvent[];
   states: Map<string, FollowupState>;
@@ -228,12 +215,11 @@ export function autopilotPool(input: PoolInput): Pool {
     const mine = answers.get(c.id) || [];
     const thread = s.thread?.active || s.last.threadId || "";
     const yours = (byId.get(c.id) || []).filter((e) => e.direction === "out" && !!thread && e.thread_id === thread).sort((a, b) => a.at.localeCompare(b.at));
-    const started = threadStart(s, yours);
-    if (answeredInThread(mine, thread, started)) { out.byHand.push({ id: c.id, name: c.name, round, why: "replied" }); continue; }
+    if (answeredInThread(mine, thread, threadStart(s, yours))) { out.byHand.push({ id: c.id, name: c.name, round, why: "replied" }); continue; }
     // Status "Replied" with no reply anywhere (no email from their side, nothing logged): probably a click by mistake.
-    // Still yours (never guess), but the app says why and offers one tap back to Contacted. A "Replied" from before
-    // this thread began (nobody answered it) is Autopilot's: the new thread is a new email.
-    if (!liveStatus(c, started)) { out.byHand.push({ id: c.id, name: c.name, round, why: c.pipeline_status !== "replied" ? "conversation" : mine.length ? "replied" : "marked" }); continue; }
+    // Still yours (never guess), but the app says why and offers one tap back to Contacted. (A new thread after their
+    // reply is Contacted again — Gmail moves it, gmail-sync/statusRules.ts — so it's Autopilot's like anyone's.)
+    if (!LIVE.has(c.pipeline_status)) { out.byHand.push({ id: c.id, name: c.name, round, why: c.pipeline_status !== "replied" ? "conversation" : mine.length ? "replied" : "marked" }); continue; }
     if (input.queued?.has(c.id)) { out.queued.push(c.id); continue; }
     const hold = (why: HoldWhy, mailbox?: string) => out.held.push({ id: c.id, name: c.name, round, why, ...(mailbox ? { mailbox } : {}) });
     if (input.paused) { hold("paused"); continue; }

@@ -18,7 +18,7 @@
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { answerKind, lastQuestion, pairFit, questionKind, type QuestionKind } from "../../../web/src/lib/followupPairing.ts";
-import { answeredInThread, assignTemplates, autopilotPool, dayCap, firstOut, fillNeed, fillTemplate, liveStatus, minutesOf, pickWithin, readAutopilot, readTemplates, roomMap, ruleFit, shiftToZone, type Answer, type BoxDay, type Fit, type Ready, type Round, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
+import { answeredInThread, assignTemplates, autopilotPool, dayCap, firstOut, fillNeed, fillTemplate, minutesOf, pickWithin, readAutopilot, readTemplates, roomMap, ruleFit, shiftToZone, type Answer, type BoxDay, type Fit, type Ready, type Round, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
 import { mailboxLimits, rampDay, rampPlan, rampStarts, readChecked, readPins, readRamp } from "../../../web/src/lib/goalRamp.ts";
 import { readGuard } from "../../../web/src/lib/mailboxGuard.ts";
 import { followupState, rulesFrom, type FollowupState } from "../../../web/src/lib/followupEngine.ts";
@@ -81,7 +81,7 @@ export async function loadWorld(admin: Admin, userId: string, only?: string[]): 
   const prefs = (profile?.preferences || {}) as Prefs;
   const tz = validZone(prefs.timezone) ? prefs.timezone! : "UTC";
   const goal = Number(prefs.daily_email_goal) >= 5 && Number(prefs.daily_email_goal) <= 500 ? Math.round(Number(prefs.daily_email_goal)) : 50;
-  let q = admin.from("creators").select(CREATOR_COLS).eq("user_id", userId).is("archived_at", null).in("pipeline_status", ["contacted", "no_reply", "replied"]);
+  let q = admin.from("creators").select(CREATOR_COLS).eq("user_id", userId).is("archived_at", null).in("pipeline_status", ["contacted", "no_reply"]);
   if (only?.length) q = q.in("id", only);
   const { data: cs } = await q.limit(5000);
   const creators = ((cs || []) as Record<string, unknown>[]).map((c) => ({ ...c, name: text(c.name), contact_channel: text(c.contact_channel) || "email", email_followups: c.email_followups !== false })) as unknown as Creator[];
@@ -440,10 +440,7 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
     ...mine.filter((e) => e.direction === "in" && (e.reply_kind || "") !== "auto").map((e) => ({ at: e.at, thread: e.thread_id || "" })),
     ...w.followups.filter((f) => f.creator_id === q.creator_id && f.kind === "reply").map((f) => ({ at: f.at, thread: "" })),
   ];
-  const started = firstOut(mine, q.thread_id);
-  if (answeredInThread(answers, q.thread_id, started)) return "replied";
-  // "Replied" only from before this thread began (a new thread is a new email); any other stage is yours.
-  if (!liveStatus(c, started)) return "status";
+  if (answeredInThread(answers, q.thread_id, firstOut(mine, q.thread_id))) return "replied";
   if (c.contact_channel && c.contact_channel !== "email") return "status";
   const ours = await ourSends(admin, w.userId, q);
   const queuedAt = new Date(q.created_at).getTime() - 60_000;
@@ -717,7 +714,7 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
   const waiting = (data || []) as { id: string; creator_id: string; thread_id: string; created_at: string; round: number }[];
   if (!waiting.length) return brandsDone;
   const ids = Array.from(new Set(waiting.map((w) => w.creator_id)));
-  const notLive = new Set<string>(), benched = new Set<string>(), manual = new Map<string, string>(), repliedAt = new Map<string, string>();
+  const notLive = new Set<string>(), benched = new Set<string>(), manual = new Map<string, string>();
   const answers = new Map<string, Answer[]>();
   const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
   type Out = { entity_id: string; gmail_id: string; scheduled: boolean; at: string; created_at: string };
@@ -727,26 +724,18 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
     for (const e of (ins || []) as { entity_id: string; reply_kind: string | null; thread_id: string | null; at: string }[]) if ((e.reply_kind || "") !== "auto") add(e.entity_id, { at: e.at, thread: e.thread_id || "" });
     const { data: fu } = await admin.from("followups").select("creator_id, kind, at").eq("user_id", userId).in("creator_id", part).limit(2000);
     for (const f of (fu || []) as { creator_id: string; kind: string; at: string }[]) if (f.kind === "reply") add(f.creator_id, { at: f.at, thread: "" }); else manual.set(f.creator_id, f.at > (manual.get(f.creator_id) || "") ? f.at : manual.get(f.creator_id) || "");
-    const { data: cs } = await admin.from("creators").select("id, pipeline_status, status_updated_at, archived_at, benched_at").eq("user_id", userId).in("id", part);
-    for (const c of (cs || []) as { id: string; pipeline_status: string; status_updated_at: string | null; archived_at: string | null; benched_at?: string | null }[]) {
-      if (c.archived_at) notLive.add(c.id);
-      else if (c.benched_at) benched.add(c.id);
-      else if (c.pipeline_status === "replied") repliedAt.set(c.id, c.status_updated_at || "");
-      else if (!["contacted", "no_reply"].includes(c.pipeline_status)) notLive.add(c.id);
-    }
+    const { data: cs } = await admin.from("creators").select("id, pipeline_status, archived_at, benched_at").eq("user_id", userId).in("id", part);
+    for (const c of (cs || []) as { id: string; pipeline_status: string; archived_at: string | null; benched_at?: string | null }[]) { if (c.archived_at || (!c.benched_at && !["contacted", "no_reply"].includes(c.pipeline_status))) notLive.add(c.id); else if (c.benched_at) benched.add(c.id); }
     // Your own emails to them since the oldest waiting row was queued: ONE query per batch (it was one per row, every sync).
     const since = waiting.filter((w) => part.includes(w.creator_id)).map((w) => w.created_at).sort()[0];
     const { data: outs } = await admin.from("email_events").select("entity_id, gmail_id, scheduled, at, created_at").eq("user_id", userId).eq("direction", "out").in("entity_id", part).or(`at.gt."${since}",created_at.gt."${since}"`).limit(2000);
     for (const e of (outs || []) as Out[]) sentSince.set(e.entity_id, [...(sentSince.get(e.entity_id) || []), e]);
   }
   // An answer outside the queued thread counts only from that thread's start: read the starts just for those rows.
-  // Status "Replied" needs the start too: it holds only when set before the thread began.
-  const starts = await threadStarts(admin, userId, waiting.filter((q) => repliedAt.has(q.creator_id) || (answers.get(q.creator_id) || []).some((a) => a.thread !== q.thread_id)).map((q) => q.thread_id));
+  const starts = await threadStarts(admin, userId, waiting.filter((q) => (answers.get(q.creator_id) || []).some((a) => a.thread !== q.thread_id)).map((q) => q.thread_id));
   let n = 0;
   for (const q of waiting) {
-    const started = starts.get(q.thread_id) || "";
-    const stale = repliedAt.has(q.creator_id) && !liveStatus({ pipeline_status: "replied", status_updated_at: repliedAt.get(q.creator_id) }, started);
-    let reason = benched.has(q.creator_id) ? "bench" : notLive.has(q.creator_id) ? "status" : answeredInThread(answers.get(q.creator_id) || [], q.thread_id, started) ? "replied" : stale ? "status" : "";
+    let reason = benched.has(q.creator_id) ? "bench" : notLive.has(q.creator_id) ? "status" : answeredInThread(answers.get(q.creator_id) || [], q.thread_id, starts.get(q.thread_id) || "") ? "replied" : "";
     if (!reason && (manual.get(q.creator_id) || "") > q.created_at) reason = "you_followed_up";
     if (!reason) {
       // An email you wrote them yourself — sent, or waiting in Gmail's Scheduled folder — since this was queued.

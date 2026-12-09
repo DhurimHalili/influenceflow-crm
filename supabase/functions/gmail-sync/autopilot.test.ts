@@ -124,22 +124,6 @@ const firstAt = NOW - 7 * 86400_000;
   const res = await sendOne(db(), kitWith([mine("g1", firstAt)], sent), q, rows, world([out("x7", firstAt - 32 * 86400_000, { thread_id: "t0" }), oldNo, out("g1", firstAt)]), NOW);
   eq("an old no from before this thread began → still sent", [res.status, sent.length], ["sent", 1]);
 }
-// 4c. TMT (owner, Dec 9 2026): status "Replied" from the old thread (their team answered it), this thread started
-// later and nobody answered it → it goes. A "Replied" set after this thread began, or Negotiating → never.
-{
-  const oldTeam = { ...out("x8", firstAt - 30 * 86400_000), direction: "in" as const, thread_id: "t0", reply_kind: "team" as const };
-  const mail = [out("x7", firstAt - 32 * 86400_000, { thread_id: "t0" }), oldTeam, out("g1", firstAt)];
-  const as = (pipeline_status: string, status_updated_at: string) => world(mail, { creators: [{ id: "c1", name: "Sam Rivera", country: "United States", pipeline_status, status_updated_at, archived_at: null, contact_channel: "email", email_followups: true } as World["creators"][number]] });
-  const sentA: string[] = [];
-  const a = await sendOne(db(), kitWith([mine("g1", firstAt)], sentA), q, rows, as("replied", oldTeam.at), NOW);
-  eq("Replied from before this thread began → still sent", [a.status, sentA.length], ["sent", 1]);
-  const sentB: string[] = [];
-  const b = await sendOne(db(), kitWith([mine("g1", firstAt)], sentB), q, rows, as("replied", new Date(firstAt + 3600_000).toISOString()), NOW);
-  eq("Replied set after this thread began → cancelled (status)", [b.status, b.reason, sentB.length], ["cancelled", "status", 0]);
-  const sentC: string[] = [];
-  const c = await sendOne(db(), kitWith([mine("g1", firstAt)], sentC), q, rows, as("negotiating", oldTeam.at), NOW);
-  eq("Negotiating → cancelled (status)", [c.status, c.reason, sentC.length], ["cancelled", "status", 0]);
-}
 // 5. You followed up yourself in Gmail after it was queued: cancelled.
 {
   const sent: string[] = [];

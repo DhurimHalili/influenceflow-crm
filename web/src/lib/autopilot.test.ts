@@ -1,5 +1,5 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/autopilot.test.ts
-import { answeredInThread, assignTemplates, autopilotPool, liveStatus, saidBefore, brandAnswers, brandAutopilotPool, splitLane, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
+import { answeredInThread, assignTemplates, autopilotPool, saidBefore, brandAnswers, brandAutopilotPool, splitLane, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
 import { awakeAt, DEFAULT_WORK_HOURS, localWeekday, planTimes, readHours } from "./smartTime";
 import { laneCountry } from "./autopilot";
 import { countryCode, dayEndIn, dayKeyIn, dayStartIn, localMinute, offsetMin, zonesOf } from "./zones";
@@ -163,8 +163,8 @@ check("weekend light day: everyone held, nobody sent", autopilotPool({ creators,
   check("only one thread: an answer in it always counts", run(base.filter((e) => e.thread_id === "A").concat(ev("P", "out", "2026-12-02T09:00:00", { thread_id: "A" }))).byHand.map((b) => b.why), ["replied"]);
   check("answeredInThread: unknown start = every answer counts", [answeredInThread([{ at: "2026-01-01T00:00:00Z", thread: "x" }], "B", ""), answeredInThread([], "B", "")], [true, false]);
 }
-// TMT (owner, Dec 9 2026): his team answered thread A in November, so Gmail set "Replied". You started thread B in
-// December and nobody answered it → B is Autopilot's ("the new thread treat it as a new email"), not "by hand".
+// TMT (owner, Dec 9 2026): his team answered thread A in November; you started thread B in December. Gmail moves him
+// back to Contacted (gmail-sync/statusRules.ts), so B is Autopilot's until someone answers B (or A, since B began).
 {
   const at = new Date("2026-12-10T10:00:00");
   const base = [ev("T", "out", "2026-10-30T22:00:00", { thread_id: "A" }), ev("T", "in", "2026-11-06T11:40:00", { thread_id: "A", reply_kind: "team" }), ev("T", "out", "2026-11-18T14:13:00", { thread_id: "A" }), ev("T", "out", "2026-12-07T22:03:00", { thread_id: "B" })];
@@ -172,19 +172,11 @@ check("weekend light day: everyone held, nobody sent", autopilotPool({ creators,
     const st = new Map([["T", followupState({ type: "creator", record: rec }, [], list.filter((e) => e.direction === "out"), rules, at)]]);
     return autopilotPool({ creators: [rec], followups: [], events: list, states: st, mailboxes: ["me@agency.com"], templates: book({ 1: ["Did this reach you?"] }) });
   };
-  const tmt = c("T", { pipeline_status: "replied", status_updated_at: "2026-11-06T11:40:00Z" });
-  const p0 = run(tmt);
-  check("Replied from the old thread, new thread unanswered → ready in B", [p0.ready.map((r) => r.threadId), p0.byHand.length], [["B"], 0]);
-  check("…they answer B → by hand", run(tmt, [...base, ev("T", "in", "2026-12-08T10:00:00", { thread_id: "B" })]).byHand.map((b) => b.why), ["replied"]);
-  check("Replied set after B began (by you) → by hand", run(c("T", { pipeline_status: "replied", status_updated_at: "2026-12-08T09:00:00Z" })).byHand.length, 1);
-  check("Replied with no date → by hand (safe side)", run(c("T", { pipeline_status: "replied", status_updated_at: "" })).byHand.length, 1);
-  check("Negotiating never goes back to Autopilot, new thread or not", run(c("T", { pipeline_status: "negotiating", status_updated_at: "2026-11-06T11:40:00Z" })).byHand.map((b) => b.why), ["conversation"]);
-  check("liveStatus: contacted / no_reply always, replied only before the start", [
-    liveStatus({ pipeline_status: "contacted" }, ""), liveStatus({ pipeline_status: "no_reply" }, ""),
-    liveStatus({ pipeline_status: "replied", status_updated_at: "2026-11-06T00:00:00Z" }, "2026-12-07T22:03:00Z"),
-    liveStatus({ pipeline_status: "replied", status_updated_at: "2026-11-06T00:00:00Z" }, ""),
-    liveStatus({ pipeline_status: "denied", status_updated_at: "2026-11-06T00:00:00Z" }, "2026-12-07T22:03:00Z"),
-  ], [true, true, true, false, false]);
+  const p0 = run(c("T"));
+  check("Contacted again after the new thread, their team's old answer → ready in B", [p0.ready.map((r) => r.threadId), p0.byHand.length], [["B"], 0]);
+  check("…they answer B → by hand", run(c("T"), [...base, ev("T", "in", "2026-12-08T10:00:00", { thread_id: "B" })]).byHand.map((b) => b.why), ["replied"]);
+  check("…a late answer in A after B began → by hand", run(c("T"), [...base, ev("T", "in", "2026-12-08T10:00:00", { thread_id: "A" })]).byHand.map((b) => b.why), ["replied"]);
+  check("Negotiating never goes to Autopilot, new thread or not", run(c("T", { pipeline_status: "negotiating" })).byHand.map((b) => b.why), ["conversation"]);
 }
 // A new thread never repeats the follow-ups of an old one (owner, Dec 9 2026): after "Is this a bad time?" there,
 // "Is this bad timing?" may go, the same words may not. Earlier emails arrive as Gmail previews (quote, &#39;).
