@@ -166,6 +166,15 @@ if (process.env.FIX) {
   // Said no 40 days ago: c5 has a fresh email scheduled (shows "Scheduled", not "Try again"), c6 is the plain try-again.
   creators.push(cr('c5', 'The PC Rehab', 'denied', { lost_at: iso(now - 40 * day), lost_reason: 'Said no by email' }), cr('c6', 'Retro Renew', 'denied', { lost_at: iso(now - 40 * day), lost_reason: 'Said no by email' }));
   events.push({ ...ev('out', -1, 'c5', 'c5@mail.com', 'th-c5-new'), entity_type: 'creator', subject: 'A new idea for your channel', scheduled: true });
+  // Sam Beckman-style (Dec 9 2026): no in an old thread, a new thread, a no there too, then your answer in that thread today.
+  creators.push(cr('c7', 'Sam Beckman', 'contacted', { status_source: 'manual', status_updated_at: iso(now - 0.01 * day) }));
+  events.push(
+    { ...ev('out', 43, 'c7', 'c7@mail.com', 'th-c7-a'), entity_type: 'creator', subject: 'Whole new level?' },
+    { ...ev('in', 42.6, 'c7', 'c7@mail.com', 'th-c7-a'), entity_type: 'creator', subject: 'Re: Whole new level?', snippet: "I'm not looking for any new partnerships right now." },
+    { ...ev('out', 12, 'c7', 'c7@mail.com', 'th-c7-b'), entity_type: 'creator', subject: 'the right ones?' },
+    { ...ev('in', 10, 'c7', 'c7@mail.com', 'th-c7-b'), entity_type: 'creator', subject: 'Re: the right ones?', reply_kind: 'no', snippet: 'My schedule is fully booked until next year, so I will have to pass for now.' },
+    { ...ev('out', 0.02, 'c7', 'c7@mail.com', 'th-c7-b'), entity_type: 'creator', subject: 'Re: the right ones?', snippet: 'We would also be pitching brands for next year. Still interested?' },
+  );
   const bp = (id, first, last, title, extra = {}) => ({ id, brand_id: 'b1', source: 'web', ext_id: id, first_name: first, middle_name: '', last_name: last, last_hint: '', title, seniority: 0, has_email: false, email: '', email_status: '', linkedin_url: `https://www.linkedin.com/in/${first.toLowerCase()}-${last.toLowerCase()}`, location: '', power: '', power_why: '', found_via: 'brave', evidence: '', guesses: [], contact_id: null, found_at: iso(now - day), unlocked_at: null, unlock_via: '', ...extra });
   people.push(
     bp('q1', 'Jane', 'Doe', 'Head of Influencer Marketing', { power: 'budget', power_why: 'Head of creator / partnership work — sets the budget', location: 'Lausanne, Vaud, Switzerland', seniority: 4 }),
