@@ -311,10 +311,10 @@ if (process.env.FX) {
   }
   creators.push(c);
 }
-// SHEET=1 (Dec 9 2026 — TMT): Gmail set "Replied" when his team answered the November thread; the December thread has
-// no answer, so it's Autopilot's — the profile shows "Send 2nd follow-up". Open /#/app/influencers/sh1, click .write-auto.
+// SHEET=1 (Dec 9 2026 — TMT): his team answered the November thread; your December thread moved him back to Contacted
+// (statusRules.ts) and has no answer, so it's Autopilot's — "Send 2nd follow-up". Open /#/app/influencers/sh1, click .write-auto.
 if (process.env.SHEET) {
-  creators.push({ id: 'sh1', user_id: U, name: 'TMT', contact_email: 'tmt@mail.com', channel_link: 'https://youtube.com/@tmt', niche: 'Tech', avg_views: 88000, platform: 'YouTube', pipeline_status: 'replied', status_source: 'gmail', status_updated_at: iso(now - 33 * day), on_roster: false, date_contacted: iso(now - 40 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 60 * day), contact_channel: 'email', email_followups: true });
+  creators.push({ id: 'sh1', user_id: U, name: 'TMT', contact_email: 'tmt@mail.com', channel_link: 'https://youtube.com/@tmt', niche: 'Tech', avg_views: 88000, platform: 'YouTube', pipeline_status: 'contacted', status_source: 'gmail', status_updated_at: iso(now - 6 * day), on_roster: false, date_contacted: iso(now - 40 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 60 * day), contact_channel: 'email', email_followups: true });
   const se = (dir, d, thread, extra = {}) => ({ ...ev(dir, d, 'sh1', 'tmt@mail.com', thread), entity_type: 'creator', mailbox: 'dhurim@agency.com', subject: dir === 'in' ? 'Re: Brand deal' : 'Brand deal', snippet: dir === 'in' ? 'Hi, this is Bojana from his team — can you send details?' : 'Hey TMT, quick idea…', ...extra });
   events.push(se('out', 40, 'sh00000000000001'), se('in', 33, 'sh00000000000001', { reply_kind: 'team', counterpart: 'bojana@itbm.com' }), se('out', 21, 'sh00000000000001', { snippet: 'Is this a bad time?' }), se('out', 6, 'sh00000000000002', { subject: 'not that easy?' }), se('out', 4, 'sh00000000000002', { subject: 'Re: not that easy?', snippet: 'In case you missed our email…' }));
 }
