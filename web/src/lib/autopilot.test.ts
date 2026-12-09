@@ -1,5 +1,5 @@
 // Run (from web/): node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/autopilot.test.ts
-import { answeredInThread, assignTemplates, autopilotPool, brandAnswers, brandAutopilotPool, splitLane, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
+import { answeredInThread, assignTemplates, autopilotPool, liveStatus, saidBefore, brandAnswers, brandAutopilotPool, splitLane, ctaOf, dayCap, everReplied, fillNeed, fillTemplate, hungarian, pickWithin, readAutopilot, readTemplates, ruleFit, shiftToZone, type TemplateBook } from "./autopilot";
 import { awakeAt, DEFAULT_WORK_HOURS, localWeekday, planTimes, readHours } from "./smartTime";
 import { laneCountry } from "./autopilot";
 import { countryCode, dayEndIn, dayKeyIn, dayStartIn, localMinute, offsetMin, zonesOf } from "./zones";
@@ -162,6 +162,49 @@ check("weekend light day: everyone held, nobody sent", autopilotPool({ creators,
   check("a reply you logged before B began → still Autopilot's", run(base, [{ ...logged, at: "2026-11-02T11:00:00Z" }]).ready.length, 1);
   check("only one thread: an answer in it always counts", run(base.filter((e) => e.thread_id === "A").concat(ev("P", "out", "2026-12-02T09:00:00", { thread_id: "A" }))).byHand.map((b) => b.why), ["replied"]);
   check("answeredInThread: unknown start = every answer counts", [answeredInThread([{ at: "2026-01-01T00:00:00Z", thread: "x" }], "B", ""), answeredInThread([], "B", "")], [true, false]);
+}
+// TMT (owner, Dec 9 2026): his team answered thread A in November, so Gmail set "Replied". You started thread B in
+// December and nobody answered it → B is Autopilot's ("the new thread treat it as a new email"), not "by hand".
+{
+  const at = new Date("2026-12-10T10:00:00");
+  const base = [ev("T", "out", "2026-10-30T22:00:00", { thread_id: "A" }), ev("T", "in", "2026-11-06T11:40:00", { thread_id: "A", reply_kind: "team" }), ev("T", "out", "2026-11-18T14:13:00", { thread_id: "A" }), ev("T", "out", "2026-12-07T22:03:00", { thread_id: "B" })];
+  const run = (rec: Creator, list: EmailEvent[] = base) => {
+    const st = new Map([["T", followupState({ type: "creator", record: rec }, [], list.filter((e) => e.direction === "out"), rules, at)]]);
+    return autopilotPool({ creators: [rec], followups: [], events: list, states: st, mailboxes: ["me@agency.com"], templates: book({ 1: ["Did this reach you?"] }) });
+  };
+  const tmt = c("T", { pipeline_status: "replied", status_updated_at: "2026-11-06T11:40:00Z" });
+  const p0 = run(tmt);
+  check("Replied from the old thread, new thread unanswered → ready in B", [p0.ready.map((r) => r.threadId), p0.byHand.length], [["B"], 0]);
+  check("…they answer B → by hand", run(tmt, [...base, ev("T", "in", "2026-12-08T10:00:00", { thread_id: "B" })]).byHand.map((b) => b.why), ["replied"]);
+  check("Replied set after B began (by you) → by hand", run(c("T", { pipeline_status: "replied", status_updated_at: "2026-12-08T09:00:00Z" })).byHand.length, 1);
+  check("Replied with no date → by hand (safe side)", run(c("T", { pipeline_status: "replied", status_updated_at: "" })).byHand.length, 1);
+  check("Negotiating never goes back to Autopilot, new thread or not", run(c("T", { pipeline_status: "negotiating", status_updated_at: "2026-11-06T11:40:00Z" })).byHand.map((b) => b.why), ["conversation"]);
+  check("liveStatus: contacted / no_reply always, replied only before the start", [
+    liveStatus({ pipeline_status: "contacted" }, ""), liveStatus({ pipeline_status: "no_reply" }, ""),
+    liveStatus({ pipeline_status: "replied", status_updated_at: "2026-11-06T00:00:00Z" }, "2026-12-07T22:03:00Z"),
+    liveStatus({ pipeline_status: "replied", status_updated_at: "2026-11-06T00:00:00Z" }, ""),
+    liveStatus({ pipeline_status: "denied", status_updated_at: "2026-11-06T00:00:00Z" }, "2026-12-07T22:03:00Z"),
+  ], [true, true, true, false, false]);
+}
+// A new thread never repeats the follow-ups of an old one (owner, Dec 9 2026): after "Is this a bad time?" there,
+// "Is this bad timing?" may go, the same words may not. Earlier emails arrive as Gmail previews (quote, &#39;).
+{
+  const old = ["Is this a bad time? On Thu, 12 Nov 2026 16:16:00 +0100, Dhurim Halili <d@x.com> wrote: We are close…", "In case you missed my email, are you interested in this brand partnership opportunity? On Fri, Oct 30, 2026 at 23:00 Dhurim wrote: Hey", "Hey TMT, Choosing a phone nowadays may be hard due to the huge number of different options. But what&#39;s easy is seizing this opportunity."];
+  truthy("saidBefore: the same question", !!saidBefore(old, "Is this a bad time?"));
+  truthy("saidBefore: same words with your name token", !!saidBefore(old, "Hey {name},\n\nIs this a bad time?"));
+  truthy("saidBefore: nearly the same sentence (TMT's Dec 9 follow-up)", !!saidBefore(old, "In case you missed our email. Would you be interested in this brand partnership opportunity?"));
+  check("saidBefore: said another way is fine", saidBefore(old, "Is this bad timing?"), "");
+  check("saidBefore: a different line is fine", saidBefore(old, "Did this reach you?"), "");
+  check("saidBefore: nothing earlier = nothing repeated", saidBefore([], "Is this a bad time?"), "");
+  const prev = "Hi Sam,\n\nWe are close to finalizing the influencer list. Wouldn't want you missing out.\n\nDhurim";
+  const f = ruleFit(prev, "Is this a bad time?", 4, old);
+  check("ruleFit: words from an earlier thread → again, lower", [f.again, f.why, f.score < ruleFit(prev, "Is this a bad time?", 4).score], [true, "they got these words in an earlier thread", true]);
+  const b = book({ 4: ["Is this a bad time?", "Is this bad timing?"] });
+  const fits = (earlier: string[]) => Object.fromEntries(b[4].map((t) => [t.id, ruleFit(prev, t.text, 4, earlier)]));
+  const picks = assignTemplates([{ id: "tmt", round: 4, fits: fits(old) }, { id: "new", round: 4, fits: fits([]) }, { id: "new2", round: 4, fits: fits([]) }], b);
+  check("assign: the one who got it before gets the other words", picks.get("tmt"), "r4t1");
+  const solo = book({ 4: ["Is this a bad time?"] });
+  check("assign: only that template on file → it still goes (never stuck)", assignTemplates([{ id: "tmt", round: 4, fits: { r4t0: ruleFit(prev, "Is this a bad time?", 4, old) } }], solo).get("tmt"), "r4t0");
 }
 check("everReplied: logged by hand counts", everReplied("A", [], [{ id: "f", user_id: "u", creator_id: "A", brand_id: null, kind: "reply", channel: "dm", note: "", at: "2026-11-10T10:00:00Z" } as Followup]), true);
 
