@@ -28,7 +28,7 @@
 
 export type IncomingKind = "" | "no" | "maybe_no" | "team" | "auto" | "managed_no" | "reaction";
 /** Bump when the rules below change: stored replies are read again with the new rules. */
-export const READER_VERSION = 7;
+export const READER_VERSION = 8;
 /** Came from their side but isn't a reply: an autoresponder, or an emoji reaction. */
 export const notAReply = (kind: string | null | undefined) => kind === "auto" || kind === "reaction";
 export type ReplyIntent = "yes" | "no" | "";
@@ -47,8 +47,15 @@ export function stripQuoted(text: string) {
 export function isReaction(text: string) {
   const head = stripQuoted(text).slice(0, 140);
   // The whole message is the reaction line: an emoji, a name, "reacted via Gmail".
-  return /^[^.!?,]{0,60}\breacted (?:via gmail|to your (?:message|email))\b/i.test(head);
+  if (/^[^.!?,]{0,60}\breacted (?:via gmail|to your (?:message|email))\b/i.test(head)) return true;
+  // Gmail writes that line in the reader's language (Ancient Gameplays, Dec 9 2026: "🙏 Ancient Gameplays reagiu
+  // através do Gmail"): an emoji first, then — before any sentence ends — "Gmail" and a word for "reacted".
+  const line = head.split(/[.!?\n]/)[0].slice(0, 110);
+  return /^\s*\p{Extended_Pictographic}/u.test(head) && /\bGmail\b/.test(line) && REACTED.test(line);
 }
+// "reacted" in the languages Gmail writes it in: reagiu / reaccionó / a réagi / hat … reagiert / ha reagito /
+// heeft gereageerd / reagerade / zareagował / reagoval / tepki verdi.
+const REACTED = /(?:react|reag|reacc|réag|reakc|reakt|tepki)/i;
 
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
 // "If you're not interested, no worries" / "Not interested?" are not a no.
