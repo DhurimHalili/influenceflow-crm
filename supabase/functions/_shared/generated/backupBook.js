@@ -29,16 +29,31 @@ var dayKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padS
 /** Drops the quoted thread: "On Thu, Oct 29, 2026 at 9:28 PM X <x@y> wrote: …", "From: …", "-----Original Message-----". */
 function stripQuoted(text) {
 	const s = String(text || "").replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, " ").trim();
-	const cut = [
-		/\bOn [^?!]{4,200}? wrote:/i,
-		/\bOn (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? (?:[A-Z][a-z]{2,8}\.? \d{1,2}|\d{1,2} [A-Z][a-z]{2,8}\.?),? \d{4}\b/,
-		/-{2,} ?Original Message ?-{2,}/i,
-		/\bFrom: [^\n]{0,120}?Sent: /i,
-		/\bLe [^?!]{4,200}? a écrit ?:/i,
-		/\bAm [^?!]{4,200}? schrieb /i
-	].map((re) => s.search(re)).filter((i) => i >= 0);
+	const cut = [...QUOTE_HEADS, ...DISCLAIMER].map((re) => s.search(re)).filter((i) => i >= 0);
 	return (cut.length ? s.slice(0, Math.min(...cut)) : s).trim();
 }
+var QUOTE_HEADS = [
+	/\bOn [^?!]{4,200}? wrote:/i,
+	/\bOn (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? (?:[A-Z][a-z]{2,8}\.? \d{1,2}|\d{1,2} [A-Z][a-z]{2,8}\.?),? \d{4}\b/,
+	/-{2,} ?(?:Original Message|Forwarded message|Mensagem original|Mensaje original|Message d'origine|Ursprüngliche Nachricht|Messaggio originale|Oorspronkelijk bericht) ?-{2,}/i,
+	/_{8,} ?(?:From|De|Von|Da|Van|Od|Från|Kimden):/i,
+	/\b(?:From|De|Von|Da|Van|Od|Från|Kimden) ?: [^\n]{0,160}?(?:Sent|Enviado|Envoyé|Gesendet|Inviato|Verzonden|Wysłano|Skickat|Gönderildi|Date|Data|Datum|Fecha|Tarih) ?: /i,
+	/\bLe [^?!]{4,200}? a écrit ?:/i,
+	/\bAm [^?!]{4,200}? schrieb\b/i,
+	/\b(?:Em|No dia) [^?!]{4,200}? escreveu:/i,
+	/\bEl [^?!]{4,200}? escribió:/i,
+	/\bIl [^?!]{4,200}? ha scritto:/i,
+	/\bOp [^?!]{4,200}? (?:schreef|heeft [^?!]{0,80}? geschreven)\b/i,
+	/\bW dniu [^?!]{4,200}? napisał(?:a|\(a\))?:/i,
+	/\bDen [^?!]{4,200}? skrev\b/i,
+	/\btarihinde [^?!]{0,200}?(?:şunu )?yazdı:/i
+];
+var DISCLAIMER = [
+	/\b(?:this|the information in this) (?:e-?mail|message|communication)(?: and any (?:files|attachments)[^.]{0,40})? (?:is|are|may be|may contain|contains?) (?:strictly )?(?:confidential|privileged|intended (?:only|solely))/i,
+	/\b(?:confidentiality notice|disclaimer)\s*:/i,
+	/\bif you (?:are not|have received this (?:e-?mail|message|communication) in error)\b/i,
+	/\bthe (?:content|contents) of this (?:e-?mail|message) (?:is|are) confidential\b/i
+];
 var GREETING = /^(?:hi|hey|hello|dear|yo)\b[^,.!]{0,30}[,.!]?\s*/i;
 var ACK_WORDS = /\b(?:thank(?:s| you)(?: so much| very much| a lot| again)?|thx|got it|noted|received|perfect|great|awesome|amazing|wonderful|excellent|cool|nice|super|lovely|sounds (?:good|great|perfect|fine)|ok(?:ay)?|will do|(?:talk|speak|chat) soon|look(?:ing)? forward(?: to (?:it|this|that|working (?:together|with (?:you|u|you all|you guys))|hearing from you|collaborating|the collab(?:oration)?|our collab(?:oration)?))?|can'?t wait|cheers|appreciate (?:it|that|this|you)|much appreciated|you too|have a (?:great|good|nice|lovely) (?:day|weekend|one|evening|week)|all good|no (?:worries|problem|rush)|sure(?: thing)?|(?:best|kind|warm)(?: regards| wishes)?|regards|sincerely)\b/gi;
 var ACK_FILLER = new Set("for the a an and to it that this so very much i we you your my me us all everything update updates info information details heads up letting know getting back quick fast reply response email message note confirmation confirming sharing sending again really too with soon then".split(" "));

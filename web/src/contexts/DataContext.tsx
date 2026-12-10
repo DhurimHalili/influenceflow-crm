@@ -15,6 +15,7 @@ import { mergeBriefs } from "../lib/brandBrief";
 import { mergeSocialLists } from "../lib/socials";
 import { withDealMath } from "../lib/deal";
 import { rememberTheme } from "../lib/boot";
+import { copyStoreOk, readPair, writePair } from "../lib/workspaceCopy";
 
 type NewCreator = Omit<Creator, "id" | "user_id" | "created_at" | "status_updated_at" | "archived_at" | "on_roster" | "followup_count" | "last_followup_at" | "lost_reason" | "lost_at" | "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label"> &
   Partial<Pick<Creator, "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label">>;
@@ -268,16 +269,59 @@ export function DataProvider({ children }: { children: ReactNode }) {
     writeDeleted({ ...cur, [kind]: [...new Set([...(cur[kind] || []), ...ids])] });
   }, [writeDeleted]);
 
+  // This device's saved copy (lib/workspaceCopy): the workspace and its base are written together, from one
+  // moment, shortly after a change (and at once when the tab is hidden or closed). IndexedDB where the browser
+  // has it; localStorage only where it doesn't — and there a copy that no longer fits is removed, never left stale.
+  const storeMode = useRef<"idb" | "local">("local");
+  const readyRef = useRef(false);
+  const persistTimer = useRef<number | undefined>(undefined);
+  const legacyDropped = useRef(false);
+  const persistNow = useCallback(() => {
+    window.clearTimeout(persistTimer.current);
+    persistTimer.current = undefined;
+    if (!readyRef.current) return;
+    const owner = userRef.current;
+    const ws = dataRef.current;
+    const base = baseRef.current;
+    if (storeMode.current === "idb") {
+      void writePair(owner, { ws, base, at: new Date().toISOString() }).then((ok) => {
+        // The old localStorage copy (often days old once it stopped fitting) goes once IndexedDB holds this one.
+        if (!ok || legacyDropped.current || userRef.current !== owner) return;
+        legacyDropped.current = true;
+        try {
+          localStorage.removeItem(storageKey);
+          localStorage.removeItem(baseKey);
+        } catch {
+          // storage unavailable
+        }
+      });
+      return;
+    }
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(ws));
+      if (base) localStorage.setItem(baseKey, JSON.stringify(base));
+      else localStorage.removeItem(baseKey);
+    } catch {
+      // Too big for localStorage: an older copy left here would open next time as if it were now — drop both.
+      try {
+        localStorage.removeItem(storageKey);
+        localStorage.removeItem(baseKey);
+      } catch {
+        // storage unavailable: the cloud stays the source of truth
+      }
+    }
+  }, [storageKey, baseKey]);
+  const persistSoon = useCallback(() => {
+    if (persistTimer.current !== undefined) return;
+    persistTimer.current = window.setTimeout(persistNow, 250);
+  }, [persistNow]);
+
   const saveBase = useCallback(
     (value: WorkspaceData) => {
       baseRef.current = toBase(value);
-      try {
-        localStorage.setItem(baseKey, JSON.stringify(baseRef.current));
-      } catch {
-        // storage full: the in-memory base still guards this session
-      }
+      persistSoon();
     },
-    [baseKey],
+    [persistSoon],
   );
 
   // Fresh cloud copy, minus rows this browser deleted but has not pushed yet.
@@ -325,53 +369,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // keying on the object re-ran this load mid-session and replaced fresh
   // local edits with the older cloud copy.
   useEffect(() => {
+    // The previous account's last change reaches its own copy before anything switches over.
+    if (persistTimer.current !== undefined) persistNow();
     userRef.current = userId;
     hydratedRef.current = false;
     setHydrated(false);
     setReady(false);
+    readyRef.current = false;
+    legacyDropped.current = false;
+    window.clearTimeout(persistTimer.current);
+    persistTimer.current = undefined;
     retryCount.current = 0;
-    let local = blankWorkspace(userId);
-    let localOk = false;
-    try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) { local = upgradeWorkspace({ ...(JSON.parse(stored) as WorkspaceData), demoSeeded: false }, userId); localOk = true; }
-    } catch {
-      local = blankWorkspace(userId);
-    }
     try {
       const d = JSON.parse(localStorage.getItem(deletedKey) || "{}") as Deleted;
       deletedRef.current = Object.fromEntries(DELETABLE.map((k) => [k, Array.isArray(d?.[k]) ? d[k]!.filter((x) => typeof x === "string") : []]));
     } catch {
       deletedRef.current = {};
     }
-    themeKnown.current = localOk;
-    setRawData(local);
-    // Base: the stored one, else — when nothing was pending — this copy
-    // (it matched the cloud last time). Pending edits with no base can't be
-    // told apart from stale data, so the cloud copy wins for those.
-    baseRef.current = null;
-    try {
-      const storedBase = localStorage.getItem(baseKey);
-      if (storedBase) baseRef.current = upgradeWorkspace(JSON.parse(storedBase) as WorkspaceData, userId);
-    } catch {
-      baseRef.current = null;
-    }
-    // No saved copy on this device (never saved, cleared, or unreadable): there is nothing here to merge — the
-    // cloud copy is the truth. Merging an empty copy against an old base once read the whole workspace as deleted.
-    if (!localOk) { baseRef.current = null; writePending(false); }
-    if (!baseRef.current && !readPending()) baseRef.current = toBase(local);
-    setReady(true);
-    if (!hasSupabase || userId === "guest") {
-      setSyncState("local");
-      return;
-    }
-    setSyncState("loading");
-    const owner = userId;
-    // Another account (or a fresh start): never reuse a previous download.
-    lastCloud.current = null;
-    lastStamps.current = null;
     let cancelled = false;
     let timer: number | undefined;
+    const owner = userId;
     const attempt = (n: number) => {
       // Fingerprints first: whatever changes while the download runs shows up as a change next time.
       void workspaceStamps().catch(() => null)
@@ -405,7 +422,54 @@ export function DataProvider({ children }: { children: ReactNode }) {
           timer = window.setTimeout(() => attempt(n + 1), RETRY_DELAYS[Math.min(n, RETRY_DELAYS.length - 1)]);
         });
     };
-    attempt(0);
+    void (async () => {
+      // This device's saved copy: IndexedDB (lib/workspaceCopy), or the localStorage copy of an older release.
+      const idb = await copyStoreOk();
+      const pair = idb ? await readPair(owner) : null;
+      if (cancelled || userRef.current !== owner) return;
+      storeMode.current = idb ? "idb" : "local";
+      let local = blankWorkspace(owner);
+      let localOk = false;
+      let storedBase: WorkspaceData | null = null;
+      try {
+        if (pair) {
+          local = upgradeWorkspace({ ...pair.ws, demoSeeded: false }, owner);
+          localOk = true;
+          storedBase = pair.base ? upgradeWorkspace(pair.base, owner) : null;
+        } else {
+          const stored = localStorage.getItem(storageKey);
+          if (stored) { local = upgradeWorkspace({ ...(JSON.parse(stored) as WorkspaceData), demoSeeded: false }, owner); localOk = true; }
+          const sb = localStorage.getItem(baseKey);
+          if (sb) storedBase = upgradeWorkspace(JSON.parse(sb) as WorkspaceData, owner);
+        }
+      } catch {
+        local = blankWorkspace(owner);
+        localOk = false;
+        storedBase = null;
+      }
+      themeKnown.current = localOk;
+      setRawData(local);
+      dataRef.current = local;
+      // Base: the stored one, else — when nothing was pending — this copy
+      // (it matched the cloud last time). Pending edits with no base can't be
+      // told apart from stale data, so the cloud copy wins for those.
+      baseRef.current = storedBase;
+      // No saved copy on this device (never saved, cleared, or unreadable): there is nothing here to merge — the
+      // cloud copy is the truth. Merging an empty copy against an old base once read the whole workspace as deleted.
+      if (!localOk) { baseRef.current = null; writePending(false); }
+      if (!baseRef.current && !readPending()) baseRef.current = toBase(local);
+      readyRef.current = true;
+      setReady(true);
+      if (!hasSupabase || owner === "guest") {
+        setSyncState("local");
+        return;
+      }
+      setSyncState("loading");
+      // Another account (or a fresh start): never reuse a previous download.
+      lastCloud.current = null;
+      lastStamps.current = null;
+      attempt(0);
+    })();
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -414,16 +478,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [storageKey, userId, readPending]);
 
   useEffect(() => {
-    if (ready) {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(data));
-      } catch {
-        // Storage full or unavailable: cloud remains the source of truth.
-      }
-    }
+    if (ready) persistSoon();
     // Not before your theme is known: a blank placeholder would flash the default theme over the one you use.
     if (ready && (themeKnown.current || hydrated)) { document.documentElement.dataset.theme = data.profile.theme; rememberTheme(data.profile.theme); }
-  }, [data, ready, hydrated, storageKey]);
+  }, [data, ready, hydrated, persistSoon]);
 
   // Save: one write in flight at a time (an older snapshot can never land
   // after a newer one), the newest state queued behind it, automatic retry
@@ -560,9 +618,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onHide = () => {
-      if (document.visibilityState === "hidden" && readPending()) flush();
+      if (document.visibilityState !== "hidden") return;
+      if (persistTimer.current !== undefined) persistNow();
+      if (readPending()) flush();
     };
     const onLeave = () => {
+      if (persistTimer.current !== undefined) persistNow();
       if (readPending()) flush();
     };
     document.addEventListener("visibilitychange", onHide);
@@ -574,7 +635,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("online", onLeave);
       window.clearTimeout(retryTimer.current);
     };
-  }, [flush, readPending]);
+  }, [flush, readPending, persistNow]);
 
   // First contact date for a record entering the pipeline. Status "new"
   // never carries one; any later stage defaults to today unless given.
