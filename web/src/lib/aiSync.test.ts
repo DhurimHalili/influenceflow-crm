@@ -137,5 +137,20 @@ const maskedRm = planSync(R([P("Rina Nagashima", { group: "top" })], { removed: 
 eq("removed: a hidden last name finds them", maskedRm.leaving.map((l) => [l.c.id, l.named]), [["j", true]]);
 eq("removed: a cut-off answer still removes nobody", planSync(R([P("Rina Nagashima", { group: "top" })], { removed, cut: true }), cookSaved, { brandName: "CookUnity", otherCompany: false, emailed: () => false, at: AT }).leaving, []);
 
+
+// ---- the city (owner, Dec 10 2026): filled when empty, moved while it's the AI's, yours stays
+const ann = P("Ann Holt", { title: "Influencer Lead", group: "top", country: "United States", city: "Anchorage, Alaska" });
+const c1 = sync(R([ann]), [ai("a", P("Ann Holt", { title: "Influencer Lead", group: "top", country: "United States" }), 0)]);
+const a1 = c1.rows[0];
+eq("city: an empty one is filled and remembered as the AI's", a1.kind === "update" ? [a1.patch.city, a1.changes, a1.patch.plan?.got?.city] : a1.kind, ["Anchorage, Alaska", ["adds city"], "Anchorage, Alaska"]);
+const c2 = sync(R([P("Ann Holt", { title: "Influencer Lead", group: "top", country: "United States", city: "Juneau, Alaska" })]), [ai("a", ann, 0, { city: "Anchorage, Alaska" })]);
+const a2 = c2.rows[0];
+eq("city: still the AI's → the new one comes in", a2.kind === "update" ? [a2.patch.city, a2.changes] : a2.kind, ["Juneau, Alaska", ["new city"]]);
+const c3 = sync(R([P("Ann Holt", { title: "Influencer Lead", group: "top", country: "United States", city: "Juneau, Alaska" })]), [ai("a", ann, 0, { city: "Fairbanks" })]);
+const a3 = c3.rows[0];
+eq("city: one you typed stays yours", a3.kind === "update" || a3.kind === "same" ? ["patch" in a3 ? a3.patch.city : undefined, a3.kept] : a3.kind, [undefined, ["city"]]);
+const c4 = sync(R([P("Ann Holt", { title: "Influencer Lead", group: "top", country: "United States" })]), [ai("a", ann, 0, { city: "Anchorage, Alaska" })]);
+const a4 = c4.rows[0];
+eq("city: an answer without one never clears it", a4.kind === "same" ? "same" : a4.kind === "update" ? [a4.patch.city, a4.patch.plan?.got?.city] : a4.kind, "same");
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log("all aiSync tests pass");

@@ -115,8 +115,14 @@ export default function DashboardPage() {
   const soonPage = (items: { type: string }[]) => (items.some((x) => x.type === "creator") ? "/app/influencers" : "/app/brands");
   const nextCreators = new Set(chase.soon.next.filter((x) => x.type === "creator").map((x) => x.id)).size;
   const nextBrands = new Set(chase.soon.next.filter((x) => x.type === "brand").map((x) => x.id)).size;
-  // "Ana Tech, Morning Max + 3 more": who the next day starts with, in the order they open.
-  const nextNames = (type: string) => { const names = [...new Set(chase.soon.next.filter((x) => x.type === type).map((x) => x.name))]; return names.length > 2 ? `${names.slice(0, 2).join(", ")} + ${names.length - 2} more` : names.join(", "); };
+  // "Ana Tech 3:12 AM, Morning Max 9:00 AM + 3 more": who the next day starts with, in the order they open — with the
+  // minute (a brand in China can open at 3 AM your time). A follow-up that opened on a skipped day has no minute.
+  const nextNames = (type: string) => {
+    const seen = new Map<string, string>();
+    for (const x of chase.soon.next) if (x.type === type && !seen.has(x.id)) seen.set(x.id, x.day === chase.soon.nextDay ? `${x.name} ${timeLabel(x.at)}` : x.name);
+    const names = [...seen.values()];
+    return names.length > 2 ? `${names.slice(0, 2).join(", ")} + ${names.length - 2} more` : names.join(", ");
+  };
   const agenda = [
     ...todayMeetings.map((meeting, index) => ({ key: `m-${meeting.id}`, at: meeting.starts_at, node: <button key={`m-${meeting.id}`} onClick={() => navigate(`/app/calendar?open=${meeting.id}`)}><div className="agenda-time"><strong>{timeLabel(meeting.starts_at)}</strong><span>{Math.round((new Date(meeting.ends_at).getTime() - new Date(meeting.starts_at).getTime()) / 60000)} min</span></div><i className={`agenda-line line-${index % 3}`} /><div><strong>{meeting.title}</strong><span>{meeting.kind !== "meeting" ? `${meeting.kind === "task" ? "Task" : "Reminder"}${meeting.done ? " · done" : ""}` : meeting.related_type ? `Linked ${meeting.related_type === "creator" ? "influencer" : meeting.related_type}` : "Meeting"}</span></div><ChevronRightIcon /></button> })),
     ...soonShown.map((x) => ({ key: `s-${x.id}-${x.who}`, at: x.at, node: <button key={`s-${x.id}-${x.who}`} className="agenda-soon" onClick={() => navigate(x.type === "creator" ? `/app/influencers/${x.id}` : `/app/brands/${x.id}`)} title={`Not due yet — ${soonWhat(x)} turns due at ${timeLabel(x.at)}`}><div className="agenda-time"><strong>{timeLabel(x.at)}</strong><span>follow-up</span></div><i className="agenda-line line-soon" /><div><strong>{x.name}</strong><span>{x.who ? `Brand · ${x.who}` : "Influencer"} · {soonWhat(x)} opens</span></div><ChevronRightIcon /></button> })),

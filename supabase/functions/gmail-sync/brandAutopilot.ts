@@ -60,7 +60,7 @@ export async function loadBrandWorld(admin: Admin, w: World, only?: string[]): P
   const bounces: { to: string; at: string }[] = [];
   for (const part of chunk(ids, 120)) {
     const [{ data: cs }, { data: ev }, { data: fu }, { data: bo }] = await Promise.all([
-      admin.from("brand_contacts").select("id, brand_id, first_name, last_name, title, email, country, pipeline_status, date_contacted, lost_at").eq("user_id", w.userId).in("brand_id", part).limit(5000),
+      admin.from("brand_contacts").select("id, brand_id, first_name, last_name, title, email, country, city, pipeline_status, date_contacted, lost_at").eq("user_id", w.userId).in("brand_id", part).limit(5000),
       admin.from("email_events").select(EVENT_COLS).eq("user_id", w.userId).eq("entity_type", "brand").in("entity_id", part).is("bounced_at", null).order("at").limit(8000),
       admin.from("followups").select("id, brand_id, contact_id, kind, channel, at").eq("user_id", w.userId).in("brand_id", part).limit(5000),
       admin.from("email_events").select("bounce_to, bounced_at").eq("user_id", w.userId).eq("entity_type", "brand").in("entity_id", part).not("bounced_at", "is", null).limit(2000),

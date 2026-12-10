@@ -11,6 +11,7 @@
 
 import { rootOf } from "./brandFamily.ts";
 import { countryOfPlace } from "./placeCountry.ts";
+import { cityOnly } from "./placeZone.ts";
 
 export const AI_KIND = "influenceflow-people";
 export const GEMINI_URL = "https://gemini.google.com/app";
@@ -106,12 +107,13 @@ export function aiPrompt(p: PromptIn): string {
     "- \"reports to <name>\" only when a source says it: their profile, the manager's post naming their team, a job post or an org page. Same office, same country or a senior title nearby is not proof.",
     "- \"why\" holds only what you found. No \"likely\", \"probably\", \"seems\", \"presumably\", \"may report\": if a part needs one of those words, leave that part out.",
     "- \"country\" / \"city\" = where they sit, never their market: the location on their current job in LinkedIn's Experience (\"Los Angeles, California · Hybrid\") first, else Apollo's location, else the LinkedIn profile's location (set by the person, can be old).",
+    "- \"city\" sets the hour I email them, so it must be verified: the city and state / province / region exactly as one of those sources shows it, without the country (\"Anchorage, Alaska\", \"Austin, Texas\", \"Toronto, Ontario\", \"Shenzhen, Guangdong\"). A metro area counts (\"San Francisco Bay Area\"). Never the company's headquarters, an office list or a guess from the country — no source shows it → \"city\": \"\".",
     "",
     "## When nobody real can be reached",
     "If the company only has support, assistant or unrelated roles — nobody who can approve a sponsorship — write ONE line above the block: \"No decision maker found at <company> — only support or assistant roles.\" Set \"no_decision_maker\": true and list the closest people as \"backup\".",
     "",
     "## Answer format — every time",
-    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 20 words at most — the evidence: what they run and for which product line; a market or a manager only when a source names it. \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work. \"covers\": Global or the market / region their job covers (\"US\", \"Europe\", \"Germany\") — from their title, their own words, a source or a regional title, never from where they live — else \"\"; \"covers_from\": title, profile, web, regional, or \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess. \"found\": list or search (rule 8); \"found_at\": the page for a \"search\" person, else \"\". \"removed\": who you took off since your last answer for this company, each with \"why\" (15 words at most), else [].",
+    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 20 words at most — the evidence: what they run and for which product line; a market or a manager only when a source names it. \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work; \"city\" only when a source shows it, else \"\". \"covers\": Global or the market / region their job covers (\"US\", \"Europe\", \"Germany\") — from their title, their own words, a source or a regional title, never from where they live — else \"\"; \"covers_from\": title, profile, web, regional, or \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess. \"found\": list or search (rule 8); \"found_at\": the page for a \"search\" person, else \"\". \"removed\": who you took off since your last answer for this company, each with \"why\" (15 words at most), else [].",
     "```json",
     example,
     "```",
@@ -264,8 +266,11 @@ export function readAiPeople(text: string, brand: { name: string; domain: string
     seen.add(key);
     const [first, ...rest] = words;
     const place = clean(o.country ?? o.home_country, 60);
-    const city = clean(o.city ?? o.location, 60);
-    const country = countryOfPlace(place) || countryOfPlace(city ? `${city}, ${place}` : "") || countryOfPlace(city);
+    const where = clean(o.city ?? o.location, 80);
+    const country = countryOfPlace(place) || countryOfPlace(where ? `${where}, ${place}` : "") || countryOfPlace(where);
+    // The city without the country or work mode ("Anchorage, Alaska"); dropped when it names another country than theirs.
+    const placed = countryOfPlace(where);
+    const city = placed && country && placed !== country ? "" : cityOnly(where, country);
     const email = clean(o.email, 120).toLowerCase();
     const emailSource = httpsUrl(o.email_source);
     const emailOk = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email) && !!domain && (email.endsWith(`@${domain}`) || email.endsWith(`.${domain}`)) && !!emailSource;

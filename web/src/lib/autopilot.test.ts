@@ -355,9 +355,14 @@ if (fail) { console.log(`\n${fail} failed`); process.exit(1); }
   const noCountry = planTimes([{ id: "x", mailbox: "a@x.com", zones: [], firstAt: tue21 - 86_400_000, hours: H }], { now: tue21, userZone: "Europe/Belgrade" });
   check("no country: your own working day (21:00 → not today)", noCountry.unplaced.map((u) => u.why), ["closed"]);
   check("hours setting: bad values fall back", [readHours({ from: "09:00", to: "18:30" }), readHours({ from: "17:00", to: "08:00" })], [{ from: 540, to: 1110, workdays: true }, { from: 480, to: 1020, workdays: true }]);
-  check("person's country first", laneCountry({ contact: { country: "Germany" } as never }, { domain: "acme.co.uk" }), { country: "Germany", by: "person" });
-  check("else the brand's website country", laneCountry({ contact: { country: "" } as never }, { domain: "acme.co.uk" }), { country: "GB", by: "brand" });
-  check("else unknown", laneCountry({}, { domain: "acme.com" }), { country: "", by: "" });
+  check("person's country first", laneCountry({ contact: { country: "Germany" } as never }, { domain: "acme.co.uk" }), { country: "Germany", city: "", by: "person", zones: ["Europe/Berlin"] });
+  check("else the brand's website country", laneCountry({ contact: { country: "" } as never }, { domain: "acme.co.uk" }), { country: "GB", city: "", by: "brand", zones: ["Europe/London"] });
+  check("else unknown", laneCountry({}, { domain: "acme.com" }), { country: "", city: "", by: "", zones: [] });
+  // The person's city pins one zone in a many-zone country (owner, Dec 10 2026: "United States … Alaska").
+  check("US + Alaska = Anchorage only", laneCountry({ contact: { country: "United States", city: "Anchorage, Alaska" } as never }, { domain: "acme.com" }), { country: "United States", city: "Anchorage, Alaska", by: "person", zones: ["America/Anchorage"] });
+  check("US, no city = both coasts", laneCountry({ contact: { country: "United States", city: "" } as never }, { domain: "acme.com" }).zones, ["America/New_York", "America/Los_Angeles"]);
+  check("a city with no country still names it", laneCountry({ contact: { country: "", city: "Austin, TX" } as never }, { domain: "acme.de" }), { country: "United States", city: "Austin, TX", by: "person", zones: ["America/Chicago"] });
+  check("a city that doesn't pin a zone isn't claimed", laneCountry({ contact: { country: "United States", city: "Springfield" } as never }, { domain: "acme.com" }).city, "");
   check("default prefs carry 08:00–17:00", readAutopilot(undefined).brand_hours, { from: "08:00", to: "17:00", workdays: true });
 }
 

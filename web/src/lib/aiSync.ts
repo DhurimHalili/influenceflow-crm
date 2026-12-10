@@ -4,7 +4,7 @@
 //   - Only people the AI prompt brought in are the AI's (plan.got, or an older AI-ranked plan). Someone you added by
 //     hand is never changed or removed by an answer, even when the answer lists them.
 //   - On the AI's people, a field still holding what the AI last wrote is the AI's to change (title, name, country,
-//     region, LinkedIn, email); a field you edited since is yours and stays. An email is filled when empty, and
+//     city, region, LinkedIn, email); a field you edited since is yours and stays. An email is filled when empty, and
 //     replaced only while it is still the one the AI gave and you haven't written to it (Apollo's / Hunter's / yours
 //     stay); never cleared.
 //   - A place you set by hand (Top / Backup, the order) stays yours; otherwise the answer's place wins.
@@ -21,9 +21,9 @@ import type { AiGot, Role, StoredPlan } from "./reachPlan.ts";
 
 export type SyncContact = {
   id: string; first_name: string; last_name: string; title: string; email: string; linkedin_url: string;
-  country?: string; scope?: string; pipeline_status: string; date_contacted: string | null; plan?: StoredPlan | null;
+  country?: string; city?: string; scope?: string; pipeline_status: string; date_contacted: string | null; plan?: StoredPlan | null;
 };
-export type SyncPatch = Partial<Pick<SyncContact, "first_name" | "last_name" | "title" | "email" | "linkedin_url" | "country" | "scope">> & { plan?: StoredPlan };
+export type SyncPatch = Partial<Pick<SyncContact, "first_name" | "last_name" | "title" | "email" | "linkedin_url" | "country" | "city" | "scope">> & { plan?: StoredPlan };
 
 export type SyncRow =
   | { kind: "new"; p: AiPerson; plan: StoredPlan }
@@ -42,13 +42,15 @@ const ROLE_WORD: Record<Role, string> = { lead: "Top", backup: "Backup", skip: "
 const fold = (s: string | undefined | null) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9@.]+/g, " ").trim();
 const same = (a: string | undefined | null, b: string | undefined | null) => fold(a) === fold(b);
 const MASKED = /^\p{Lu}[.\-*…]*$/u;
+/** The same stored fields, whatever order their keys were written in (a quiet re-save is a needless write). */
+const sameGot = (a: AiGot | undefined, b: AiGot) => !!a && JSON.stringify(Object.entries(a).sort(([x], [y]) => x.localeCompare(y))) === JSON.stringify(Object.entries(b).sort(([x], [y]) => x.localeCompare(y)));
 
 /** Brought in by the AI prompt (or ranked by the older AI before it): the answer may update or remove them. */
 export const isAiPerson = (c: { plan?: StoredPlan | null }) => !!c.plan?.got || !!c.plan?.ai;
 
 /** The AI's place and fields for one answer person: stored on the contact as plan.got. */
 export function gotOf(p: AiPerson, order: number, linkedin: string): AiGot {
-  return { first: p.first, last: p.last, title: p.title, country: p.country, scope: p.covers.slice(0, 80), linkedin, role: ROLE_OF[p.group], order, why: p.why, ...(p.email ? { email: p.email } : {}), ...(p.group === "undecided" ? { between: p.between === "backup_or_drop" ? "drop" as const : "top" as const } : {}), ...(p.found ? { found: p.found } : {}), ...(p.found === "search" && p.seen ? { seen: p.seen.slice(0, 300) } : {}) };
+  return { first: p.first, last: p.last, title: p.title, country: p.country, ...(p.city ? { city: p.city.slice(0, 80) } : {}), scope: p.covers.slice(0, 80), linkedin, role: ROLE_OF[p.group], order, why: p.why, ...(p.email ? { email: p.email } : {}), ...(p.group === "undecided" ? { between: p.between === "backup_or_drop" ? "drop" as const : "top" as const } : {}), ...(p.found ? { found: p.found } : {}), ...(p.found === "search" && p.seen ? { seen: p.seen.slice(0, 300) } : {}) };
 }
 function planOf(p: AiPerson, order: number, at: string, got: AiGot): StoredPlan {
   return { role: ROLE_OF[p.group], by: "auto", why: p.why, team: "", order, at, title: p.title, ai: true, locked: false, ...(got.between ? { between: got.between } : {}), got };
@@ -110,7 +112,7 @@ export function planSync<C extends SyncContact>(read: AiRead, saved: C[], opts: 
     const changes: string[] = [];
     const kept: string[] = [];
     // A field is the AI's when it's empty or still what the AI last wrote; otherwise you changed it and it stays.
-    const field = (key: "title" | "country" | "scope" | "linkedin_url", next: string, before: string | undefined, label: string) => {
+    const field = (key: "title" | "country" | "city" | "scope" | "linkedin_url", next: string, before: string | undefined, label: string) => {
       const cur = String(c[key] || "").trim();
       if (!next || same(cur, next)) return true;
       if (!cur) { patch[key] = next; changes.push(`adds ${label}`); return true; }
@@ -120,6 +122,7 @@ export function planSync<C extends SyncContact>(read: AiRead, saved: C[], opts: 
     };
     const ownTitle = field("title", p.title, was ? was.title : c.plan?.title, "title");
     const ownCountry = field("country", p.country, was?.country, "country");
+    const ownCity = field("city", got.city || "", was?.city, "city");
     const ownScope = field("scope", got.scope, was?.scope, "region");
     const ownLink = field("linkedin_url", link, was?.linkedin, "LinkedIn");
     // The name: a hidden last name ("L.") becomes the full one; a name the AI wrote can be corrected by it; a name you
@@ -152,6 +155,10 @@ export function planSync<C extends SyncContact>(read: AiRead, saved: C[], opts: 
       title: ownTitle ? got.title : was?.title ?? c.plan?.title ?? "", country: ownCountry ? got.country : was?.country ?? "",
       scope: ownScope ? got.scope : was?.scope ?? "", linkedin: ownLink ? got.linkedin : was?.linkedin ?? "",
     };
+    // The city: the answer's while it's the AI's; one you typed stays what the AI "last wrote" was.
+    delete nextGot.city;
+    const aiCity = ownCity ? got.city || was?.city : was?.city;
+    if (aiCity) nextGot.city = aiCity;
     delete nextGot.email;
     if (aiEmail) nextGot.email = aiEmail;
     // Who found them is a fact of the first answer that said it: a later one (where they sit in "your CRM list") can't
@@ -167,7 +174,7 @@ export function planSync<C extends SyncContact>(read: AiRead, saved: C[], opts: 
     const placeMoved = !mine && (c.plan?.order !== n || (c.plan?.why || "") !== p.why || c.plan?.between !== plan.between);
     if (!changes.length) {
       // Nothing you'd notice — the AI's place inside its group and its note still update quietly.
-      return placeMoved || JSON.stringify(c.plan?.got) !== JSON.stringify(nextGot) ? { kind: "update", p, c, patch: { plan }, changes: [], kept } : { kind: "same", p, c, kept };
+      return placeMoved || !sameGot(c.plan?.got, nextGot) ? { kind: "update", p, c, patch: { plan }, changes: [], kept } : { kind: "same", p, c, kept };
     }
     return { kind: "update", p, c, patch: { ...patch, plan }, changes, kept };
   });

@@ -284,6 +284,7 @@ const normalizeContact = (row: Record<string, unknown>, userId: string): BrandCo
   lost_at: dateOrNull(row.lost_at),
   created_at: typeof row.created_at === "string" && row.created_at ? row.created_at : new Date().toISOString(),
   scope: text(row.scope).replace(/[<>]/g, "").slice(0, 80),
+  city: text(row.city).replace(/[<>]/g, "").slice(0, 80),
   plan: readPlan(row.plan),
   email_added_at: typeof row.email_added_at === "string" && row.email_added_at ? row.email_added_at : null,
   status_updated_at: typeof row.status_updated_at === "string" && row.status_updated_at ? row.status_updated_at : null,
@@ -547,7 +548,7 @@ export async function loadCloudWorkspace(userId: string, opts?: { only?: Set<Wor
 // PostgREST rejects the upsert with an unknown-column error: strip exactly
 // the column it names and retry, so one missing column never blocks the
 // whole save (and never drops the columns that do exist).
-const OPTIONAL_COLUMNS = ["people_hidden", "engagement_rate", "next_action", "deliverables_items", "entity_type", "entity_id", "updated_at", "followup_count", "last_followup_at", "lost_reason", "lost_at", "stars", "stars_consistency", "stars_demographics", "stars_niche", "stars_engagement", "priority", "next_action_date", "kind", "done", "draft_subject", "draft_body", "status_updated_at", "email_templates", "rating_weights", "preferences", "rates", "payment_status", "invoice_due", "paid_at", "payout_status", "socials", "brief", "country", "secondary_email", "secondary_email_label", "payout_model", "creator_fees", "followup_snooze_until", "status_source", "brand_id", "kind", "channel", "brand_terms", "rate_meta", "rate_history", "audience", "contract", "avatar_path", "contact_channel", "email_followups", "primary_thread", "primary_thread_at", "thread_picks", "new_thread_gap", "youtube", "youtube_synced_at", "channels", "team", "match_topics", "discovered", "company_check", "contact_email_label", "contact_id", "plan", "scope", "benched_at", "bench"];
+const OPTIONAL_COLUMNS = ["people_hidden", "engagement_rate", "next_action", "deliverables_items", "entity_type", "entity_id", "updated_at", "followup_count", "last_followup_at", "lost_reason", "lost_at", "stars", "stars_consistency", "stars_demographics", "stars_niche", "stars_engagement", "priority", "next_action_date", "kind", "done", "draft_subject", "draft_body", "status_updated_at", "email_templates", "rating_weights", "preferences", "rates", "payment_status", "invoice_due", "paid_at", "payout_status", "socials", "brief", "country", "secondary_email", "secondary_email_label", "payout_model", "creator_fees", "followup_snooze_until", "status_source", "brand_id", "kind", "channel", "brand_terms", "rate_meta", "rate_history", "audience", "contract", "avatar_path", "contact_channel", "email_followups", "primary_thread", "primary_thread_at", "thread_picks", "new_thread_gap", "youtube", "youtube_synced_at", "channels", "team", "match_topics", "discovered", "company_check", "contact_email_label", "contact_id", "plan", "scope", "city", "benched_at", "bench"];
 
 const missingColumn = (error: { message?: string; details?: string; hint?: string; code?: string }) => {
   const msg = `${error.message || ""} ${error.details || ""} ${error.hint || ""}`;
