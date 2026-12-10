@@ -3,6 +3,7 @@ import type { Session, User } from "@supabase/supabase-js";
 import { authRedirectUrl, hasSupabase, pendingAuthRedirect, supabase } from "../lib/supabase";
 import { clearSessionState } from "../hooks/useSessionState";
 import { dropCopy } from "../lib/matchCache";
+import { dropPair } from "../lib/workspaceCopy";
 
 export type AuthResult = { error: string | null; code?: "invalid_credentials" | "locked" | "network" | "not_confirmed" | "exists" | "rate_limited" | "invalid_email" | "pending" | "revoked" | "other"; attemptsLeft?: number };
 
@@ -273,6 +274,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       // This device's copy of the Match data goes too.
       if (userId) await dropCopy(userId);
+      // And the saved workspace copy (lib/workspaceCopy).
+      if (userId) await dropPair(userId);
     }
     setRecovery(false);
     setSession(null);
