@@ -299,6 +299,17 @@ if (process.env.FIX && process.env.AUD) {
   creators.find((c) => c.id === 'c2').audience = { verified: kit(now - 3 * day, 'f2', 'kit.pdf') };
   // AUD=shots (Dec 8 2026 — Ancient Gameplays): four YouTube Studio screenshots in Portuguese joined into one reading.
   if (process.env.AUD === 'shots') creators.find((c) => c.id === 'c3').audience = { verified: { top_countries: [{ country: 'United States', pct: 14.6 }, { country: 'Germany', pct: 5.7 }, { country: 'Brazil', pct: 5.6 }, { country: 'India', pct: 4.9 }, { country: 'United Kingdom', pct: 4.3 }, { country: 'Poland', pct: 3.3 }, { country: 'France', pct: 3.1 }, { country: 'Philippines', pct: 3 }], age_ranges: [{ range: '13–17', pct: 2.3 }, { range: '18–24', pct: 13.8 }, { range: '25–34', pct: 40.1 }, { range: '35–44', pct: 25.9 }, { range: '45–54', pct: 12.4 }, { range: '55–64', pct: 3.8 }, { range: '65+', pct: 1.7 }], gender_female_pct: 1.6, gender_male_pct: 97.8, avg_views: 0, followers: [], engagement_rate: 0, at: iso(now - day), filename: 'Studio — Geografia.png', files: ['Studio — Idade do visitante.png', 'Studio — Género do visitante.png', 'Studio — Geografia.png', 'Studio — Conteúdo.png'], kind: 'stats_screenshot' } };
+  // AUD=owner (Dec 10 2026 — More Reaxtion): files the check left out get "It's theirs — use it"; long verdicts wrap.
+  if (process.env.AUD === 'owner') {
+    const f = (id, filename, status, verdict, extra = {}) => ({ id, creator_id: 'c3', path: `u/c3/${id}.jpg`, filename, mime: 'image/jpeg', size: 25600, source: 'gmail', mailbox: 'dhurim@mimibridge.com', received_at: iso(now - 14 * 3600000), kind: 'stats_screenshot', status, verdict, storage: 'bucket', url: '', ai_attempts: 9, ...extra });
+    files.push(
+      f('o1', 'geo.JPG', 'stored', "No name on it, and that email also had other creators' files — check it's Ana Tech's"),
+      f('o2', 'age.JPG', 'rejected', 'Belongs to someone else (The Space Race Network Official Channel)'),
+      f('o3', 'YouTube Studio — Audience demographics, last 28 days (Ana Tech main channel).png', 'analyzed', 'YouTube Studio analytics screenshot showing top geographies by views for the last 28 days (no name on it — it came in their email)', { ai_attempts: 1 }),
+      f('o4', 'rates.pdf', 'stored', 'Shows “Ana T.” — check it\'s Ana Tech\'s', { kind: 'rate_card', mime: 'application/pdf', size: 1820000 }),
+      f('o5', 'contract.pdf', 'rejected', 'Not a media kit: A signed sponsorship contract.', { kind: 'other', mime: 'application/pdf' }),
+    );
+  }
   if (process.env.AUD === 'many') for (const c of creators.slice(3, 6)) c.audience = { manual: mine, verified: kit(now - 2 * day, 'f-' + c.id, c.id + '.pdf') };
   files.push({ id: 'f1', creator_id: 'c1', path: 'u/c1/kit.pdf', filename: 'PixelForge_MediaKit_2027_FINAL_v3 (updated rates and audience).pdf', mime: 'application/pdf', size: 2400000, source: 'gmail', mailbox: 'dhurim@agency.com', received_at: iso(now - day), kind: 'media_kit', status: 'done', verdict: '', storage: 'bucket', url: '', ai_attempts: 1 }, { id: 'f2', creator_id: 'c2', path: 'u/c2/kit.pdf', filename: 'kit.pdf', mime: 'application/pdf', size: 800000, source: 'upload', mailbox: '', received_at: iso(now - 3 * day), kind: 'media_kit', status: 'done', verdict: '', storage: 'bucket', url: '', ai_attempts: 1 });
 }

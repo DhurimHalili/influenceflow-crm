@@ -1109,6 +1109,9 @@ body:has(.kit-page) { background: #fbfaf7; }
 .pf-kind.kind-media_kit, .pf-kind.kind-rate_card, .pf-kind.kind-stats_screenshot { background: color-mix(in srgb, var(--success) 14%, transparent); color: color-mix(in srgb, var(--success) 85%, var(--text)); }
 .pf-kind.kind-other { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
 .pf-actions { display: flex; gap: 2px; flex: none; }
+/* "It's theirs — use it": a file the check left out (no name on it, a name read wrongly). */
+.pf-confirm { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; min-height: 24px; }
+.pf-confirm:disabled { opacity: .55; cursor: default; }
 .ai-status { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-alt); }
 .ai-status > svg { flex: none; margin-top: 2px; color: var(--muted); }
 .ai-status.on { border-color: color-mix(in srgb, var(--success) 30%, var(--line)); }

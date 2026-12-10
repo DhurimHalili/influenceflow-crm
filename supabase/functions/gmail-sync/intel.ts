@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { aiCan, aiEnabled, aiReadyAt, checkAgreement, hasAudience, QuotaExhausted, readAttachment, readCreatorEmail, type AudienceFacts, type FileReading } from "../_shared/ai.ts";
+import { aiCan, aiEnabled, aiReadyAt, checkAgreement, hasAudience, QuotaExhausted, readAttachment, readCreatorEmail, storedReading, type AudienceFacts, type FileReading } from "../_shared/ai.ts";
 import { decodeEntities } from "../_shared/leadScanner.ts";
 import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
 import { awaitingYours, backfillList, dropRepeatOffers, isRateCurrency, negotiate, normalizeRateHistory, normalizeRateMeta, offerEvent, openOffers, reanchor, setListPrices, theirPrices, type RateCurrency, type RateEvent, type RateKey, type RateMetaMap, type Rates } from "../_shared/negotiation.ts";
@@ -7,6 +7,7 @@ import { isPlainYes, mentionsMoneyOrAudience, moneyMentions, ownText, readAgains
 import { listPrice } from "../_shared/negotiation.ts";
 import { backsOut, dealHold } from "../_shared/dealWords.ts";
 import { joinReadings } from "../../../web/src/lib/audience.ts";
+import { cleanSeen, ownerNote, ownerOf, type Owner, type OwnerWhy } from "../../../web/src/lib/fileOwner.ts";
 
 // What a creator's email adds to their CRM profile:
 //   • attachments that are a media kit / rate card / stats screenshot: PDF or
@@ -143,7 +144,7 @@ const looksLikeKit = (name: string) => KIT_WORDS.test(name);
 const declaredOk = (att: Attachment) => !!ALLOWED[att.mime] || (/^(application\/(octet-stream|x-pdf|download|force-download)|binary\/octet-stream)$/.test(att.mime) && /\.(pdf|png|jpe?g|webp)$/i.test(att.filename));
 
 type CreatorRow = { pipeline_status?: string; id: string; name: string; rates: Partial<Rates> | null; rate_meta: unknown; rate_history: unknown; audience: Record<string, unknown> | null; socials: { handle?: string }[] | null };
-type FileRow = { id: string; creator_id: string; path: string; filename: string; mime: string; size: number; received_at: string; storage: string; gmail_id: string; part_id: string; mailbox: string; kind: string; ai_attempts: number };
+type FileRow = { id: string; creator_id: string; path: string; filename: string; mime: string; size: number; received_at: string; storage: string; gmail_id: string; part_id: string; mailbox: string; kind: string; ai_attempts: number; source?: string };
 
 export async function aiAllowed(admin: Admin, userId: string) {
   if (!aiEnabled()) return false;
@@ -172,7 +173,7 @@ class Profile {
   private manual: Set<RateKey>;
   /** Prices read from their analyzed media kits / rate cards (oldest first). */
   kits: { at: string; rates: { key: RateKey; amount: number; currency: string }[] }[] = [];
-  constructor(public c: CreatorRow, private admin: Admin, private userId: string, private currency: string) {
+  constructor(public c: CreatorRow, private admin: Admin, readonly userId: string, private currency: string) {
     this.rates = { ...(c.rates || {}) };
     this.meta = normalizeRateMeta(c.rate_meta);
     this.history = normalizeRateHistory(c.rate_history);
@@ -461,30 +462,61 @@ export async function repairAnchors(admin: Admin, userId: string, max = 40) {
   return fixed;
 }
 
-const verdictOf = (r: FileReading, name: string) =>
-  (r.suspicious ? "Not used: the file contained instructions aimed at software" : r.kind === "other" ? `Not a media kit: ${r.summary}` : r.belongs === "no" ? `Belongs to someone else (${r.nameSeen || "another name"})` : r.belongs === "unclear" ? `Couldn't confirm it's ${name}'s — check it` : r.summary).slice(0, 240);
+const verdictOf = (r: FileReading, owner: { owner: Owner; why: OwnerWhy }, name: string) => {
+  const note = ownerNote(owner.why, name);
+  return (r.suspicious ? "Not used: the file contained instructions aimed at software"
+    : r.kind === "other" ? `Not a media kit: ${r.summary}`
+    : owner.owner === "no" ? `Belongs to someone else (${cleanSeen(r.nameSeen) || "another name"})`
+    : owner.owner === "unclear" ? (note ? note[0].toUpperCase() + note.slice(1) : `Shows “${cleanSeen(r.nameSeen)}” — check it's ${name}'s`)
+    : note ? `${r.summary.replace(/\.$/, "")} (${note})` : r.summary).slice(0, 240);
+};
 
-/** Read one stored file with AI and apply what it proves. Throws QuotaExhausted when every key is out. */
-async function readFile(admin: Admin, p: Profile, file: FileRow, bytes: Uint8Array, mime: string, historical: boolean) {
+const handlesOf = (p: Profile) => (p.c.socials || []).map((s) => s.handle || "").filter(Boolean).slice(0, 6);
+
+/** What the AI read on the other files of the same email (the names printed on them). */
+async function namesBeside(admin: Admin, userId: string, file: FileRow): Promise<string[]> {
+  if (!file.gmail_id) return [];
+  const { data } = await admin.from("creator_files").select("id, analysis").eq("user_id", userId).eq("creator_id", file.creator_id).eq("gmail_id", file.gmail_id).neq("id", file.id).limit(12);
+  return (data || []).map((r) => String((r.analysis as { name_seen?: unknown } | null)?.name_seen || "")).filter(Boolean);
+}
+
+/** The AI's reading of one stored file — nothing applied yet. null = no answer (counted as an attempt). Throws QuotaExhausted. */
+async function aiRead(admin: Admin, p: Profile, file: FileRow, bytes: Uint8Array, mime: string): Promise<FileReading | null> {
   if (bytes.length > MAX_AI) {
     await admin.from("creator_files").update({ verdict: "Too large for the AI to read — open it to check", ai_attempts: 9 }).eq("id", file.id);
-    return { verdict: "Too large for the AI to read", useful: false };
+    return null;
   }
-  const handles = (p.c.socials || []).map((s) => s.handle || "").filter(Boolean).slice(0, 6);
   let reading: FileReading | null = null;
   try {
-    reading = await readAttachment({ creator: p.c.name, handles, filename: file.filename, mime, base64: bytesToB64(bytes) });
+    reading = await readAttachment({ creator: p.c.name, handles: handlesOf(p), filename: file.filename, mime, base64: bytesToB64(bytes) });
   } catch (e) {
     if (e instanceof QuotaExhausted) throw e;
   }
-  if (!reading) {
-    await admin.from("creator_files").update({ ai_attempts: (file.ai_attempts || 0) + 1 }).eq("id", file.id);
-    return { verdict: "", useful: false };
-  }
-  const useful = reading.kind !== "other" && reading.belongs === "yes" && !reading.suspicious;
-  const verdict = verdictOf(reading, p.c.name);
-  const status = useful ? "analyzed" : reading.kind === "other" || reading.suspicious || reading.belongs === "no" ? "rejected" : "stored";
-  await admin.from("creator_files").update({ kind: reading.kind, status, verdict, ai_attempts: status === "stored" ? 9 : (file.ai_attempts || 0) + 1, analysis: { rates: reading.rates, audience: reading.audience, name_seen: reading.nameSeen, summary: reading.summary } }).eq("id", file.id);
+  if (!reading) await admin.from("creator_files").update({ ai_attempts: (file.ai_attempts || 0) + 1 }).eq("id", file.id);
+  return reading;
+}
+
+/** Read one stored file with AI and apply what it proves. Throws QuotaExhausted when every key is out. */
+async function readFile(admin: Admin, p: Profile, file: FileRow, bytes: Uint8Array, mime: string, historical: boolean) {
+  const reading = await aiRead(admin, p, file, bytes, mime);
+  if (!reading) return { verdict: bytes.length > MAX_AI ? "Too large for the AI to read" : "", useful: false };
+  return settle(admin, p, file, reading, historical);
+}
+
+/**
+ * Decide whose file it is (lib/fileOwner.ts — in code, never the AI's yes/no alone) and apply what it proves.
+ * `others` = names on the other files of the same email when the caller already has them; else read from the table.
+ * `yours` = you said "It's theirs" (or added the same file again): that wins.
+ */
+async function settle(admin: Admin, p: Profile, file: FileRow, reading: FileReading, historical: boolean, opts: { others?: string[]; yours?: boolean } = {}) {
+  const nameless = !cleanSeen(reading.nameSeen);
+  const others = nameless && !opts.yours ? [...(opts.others || []), ...(await namesBeside(admin, p.userId, file))] : [];
+  const owner: { owner: Owner; why: OwnerWhy } = opts.yours ? { owner: "yes", why: "you" } : ownerOf({ ai: reading.belongs, seen: reading.nameSeen, names: [p.c.name, ...handlesOf(p)], others, from: file.source === "upload" ? "upload" : "email" });
+  const useful = reading.kind !== "other" && owner.owner === "yes" && !reading.suspicious;
+  const verdict = verdictOf(reading, owner, p.c.name);
+  const status = useful ? "analyzed" : reading.kind === "other" || reading.suspicious || owner.owner === "no" ? "rejected" : "stored";
+  // rule: 1 = whose-it-is decided by fileOwner.ts (older readings are re-decided once by `recheckOwners`, no AI).
+  await admin.from("creator_files").update({ kind: reading.kind, status, verdict, ai_attempts: status === "stored" ? 9 : (file.ai_attempts || 0) + 1, analysis: { rates: reading.rates, audience: reading.audience, name_seen: reading.nameSeen, summary: reading.summary, belongs: reading.belongs, suspicious: reading.suspicious, rule: 1 } }).eq("id", file.id);
   if (!useful) return { verdict, useful };
   const at = file.received_at || new Date().toISOString();
   if (hasAudience(reading.audience) && p.setAudience("verified", audienceBlock(reading.audience, { at, file_id: file.id, filename: file.filename, kind: reading.kind }), at)) {
@@ -613,7 +645,7 @@ async function storeFile(ctx: MailCtx, p: Profile, f: { bytes: Uint8Array; mime:
   const { data: row } = await admin.from("creator_files").insert({
     user_id: userId, creator_id: p.c.id, path, filename, mime: f.mime, size: f.bytes.length, sha256: hash, source: "gmail", gmail_id: f.gmailId, part_id: inBucket ? "" : f.partId,
     mailbox: ctx.mailbox, received_at: f.at, kind: looksLikeKit(filename) || f.url ? "media_kit" : "unknown", storage: inBucket ? "bucket" : "gmail", url: f.url || "",
-  }).select("id, creator_id, path, filename, mime, size, received_at, storage, gmail_id, part_id, mailbox, kind, ai_attempts").maybeSingle();
+  }).select("id, creator_id, path, filename, mime, size, received_at, storage, gmail_id, part_id, mailbox, kind, ai_attempts, source").maybeSingle();
   if (!row) return null;
   ctx.budget.files--;
   p.activities.push(`Saved “${filename}” from ${p.c.name}'s email${inBucket ? "" : " (kept in Gmail — too big for storage)"}`);
@@ -673,6 +705,7 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
   const at = message.internalDate ? new Date(Number(message.internalDate)).toISOString() : new Date().toISOString();
   let saved = 0;
   let deferred = false;
+  const readings: { row: FileRow; reading: FileReading }[] = [];
 
   // ---- attachments ----
   for (const att of attachments) {
@@ -700,9 +733,12 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
     saved++;
     if (await tryAi(ctx)) {
       ctx.budget.ai--;
-      try { await readFile(admin, p, row, bytes, real, historical); } catch (e) { if (e instanceof QuotaExhausted) ctx.budget.ai = 0; }
+      try { const reading = await aiRead(admin, p, row, bytes, real); if (reading) readings.push({ row, reading }); } catch (e) { if (e instanceof QuotaExhausted) ctx.budget.ai = 0; }
     }
   }
+  // Whose each file is, decided with every name printed on this email's files: a cropped screenshot with no name
+  // goes with the one that shows their name, whichever was read first.
+  for (const { row, reading } of readings) await settle(admin, p, row, reading, historical, { others: readings.filter((x) => x.row.id !== row.id).map((x) => x.reading.nameSeen) });
 
   // ---- links to a kit (Canva, Drive, Dropbox…) ----
   const from = message.payload?.headers?.find((h) => h.name.toLowerCase() === "from")?.value || "";
@@ -924,7 +960,7 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
 
 // ---- files waiting for the AI (saved while it was off or out of quota) ----------------
 
-const FILE_COLS = "id, creator_id, path, filename, mime, size, received_at, storage, gmail_id, part_id, mailbox, kind, ai_attempts";
+const FILE_COLS = "id, creator_id, path, filename, mime, size, received_at, storage, gmail_id, part_id, mailbox, kind, ai_attempts, source";
 
 /** A storage path that stays inside its own folder: plain segments only, no "..", no "\", no encoded dots. */
 export const safeStoragePath = (path: string) => {
@@ -977,6 +1013,67 @@ export async function drainQueue(ctx: { admin: Admin; userId: string; currency: 
     read++;
   }
   return read;
+}
+
+/**
+ * "It's theirs" on a file the check left out (no name on it, or a name read wrongly), or the same file added again
+ * from the profile: its saved reading is applied as theirs — no AI call, no download. A file never read yet is read
+ * first. A file that carried instructions aimed at software is never used.
+ */
+export async function confirmFile(admin: Admin, userId: string, fileId: string, currency: string, getFor: (mailbox: string) => Fetcher | null) {
+  const { data: file } = await admin.from("creator_files").select(`${FILE_COLS}, analysis, verdict, status`).eq("id", fileId).eq("user_id", userId).maybeSingle();
+  if (!file) return { error: "File not found." };
+  const f = file as FileRow & { analysis: unknown; verdict: string | null; status: string };
+  if (f.status === "analyzed") return { verdict: f.verdict || "Already in use", updated: false };
+  const saved = storedReading(f.kind, f.analysis, f.verdict || "");
+  if (!saved && f.analysis && f.kind === "other") return { error: "The check found no audience numbers or prices in this file — add them with “Enter numbers” instead." };
+  if (saved?.suspicious) return { error: "This file contains instructions aimed at software, so it isn't used. Enter their numbers by hand instead." };
+  const p = await loadProfile(admin, userId, f.creator_id, currency);
+  if (!p) return { error: "Influencer not found." };
+  let reading = saved;
+  if (!reading) {
+    // Never read (saved while AI was off or out of quota): read it now, then it is theirs.
+    if (f.storage === "link") return { error: "That's a link — open it and enter their numbers with “Enter numbers”." };
+    if (!aiEnabled()) return { error: "Add an AI key to read files — Settings → Your API keys (Gemini is free)." };
+    if (!(await aiAllowed(admin, userId))) return { error: "Daily AI limit reached — try again tomorrow." };
+    const bytes = await fileBytes(admin, f, getFor(f.mailbox));
+    const mime = bytes ? sniff(bytes) : null;
+    if (!bytes || !mime) return { error: "Couldn't read the file." };
+    try { reading = await aiRead(admin, p, { ...f, ai_attempts: 0 }, bytes, mime); } catch (e) {
+      if (e instanceof QuotaExhausted) return { error: `Every AI key is out of quota — try “It's theirs” again${e.until ? ` after ${new Date(e.until).toUTCString().slice(17, 22)} UTC` : " later"}.` };
+      throw e;
+    }
+    if (!reading) return { error: "Couldn't read this file — try again later." };
+    if (reading.suspicious || reading.kind === "other") { await settle(admin, p, f, reading, false); await p.save(); return { error: reading.suspicious ? "This file contains instructions aimed at software, so it isn't used." : `It isn't a media kit or stats screenshot: ${reading.summary}` }; }
+  }
+  const res = await settle(admin, p, f, reading, false, { yours: true });
+  await p.save();
+  return { verdict: res.verdict, updated: res.useful };
+}
+
+/**
+ * Readings saved before whose-it-is was decided in code (`analysis.rule` unset): decided again with the saved
+ * reading — no AI, no download (owner, Dec 10 2026: 16 stats screenshots stuck on "Couldn't confirm" or refused
+ * though they showed the creator's own name). Runs on the hourly upkeep clock and on "Check emails"; once a file is
+ * re-decided it is marked and never read here again, so a run normally reads nothing.
+ */
+export async function recheckOwners(admin: Admin, userId: string, currency: string, creatorId?: string, max = 20) {
+  let q = admin.from("creator_files").select(`${FILE_COLS}, analysis, verdict`).eq("user_id", userId).in("status", ["stored", "rejected"]).in("kind", ["media_kit", "rate_card", "stats_screenshot"]).not("analysis", "is", null).is("analysis->rule", null);
+  if (creatorId) q = q.eq("creator_id", creatorId);
+  const { data } = await q.order("received_at", { ascending: true }).limit(max);
+  const rows = (data || []) as (FileRow & { analysis: Record<string, unknown>; verdict: string | null })[];
+  const profiles = new Map<string, Profile | null>();
+  let used = 0;
+  for (const f of rows) {
+    const reading = storedReading(f.kind, f.analysis, f.verdict || "");
+    if (!profiles.has(f.creator_id)) profiles.set(f.creator_id, await loadProfile(admin, userId, f.creator_id, currency));
+    const p = profiles.get(f.creator_id);
+    if (!reading || !p) { await admin.from("creator_files").update({ analysis: { ...f.analysis, rule: 1 } }).eq("id", f.id).eq("user_id", userId); continue; }
+    const res = await settle(admin, p, { ...f, ai_attempts: Math.min(f.ai_attempts || 0, 8) }, reading, true);
+    if (res.useful) used++;
+  }
+  for (const p of profiles.values()) if (p) await p.save();
+  return used;
 }
 
 /** "Check it with AI" on one file (an upload, or one saved before AI was on). */
