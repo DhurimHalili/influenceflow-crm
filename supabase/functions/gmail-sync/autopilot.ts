@@ -21,7 +21,8 @@ import { answerKind, lastQuestion, pairFit, questionKind, type QuestionKind } fr
 import { answeredInThread, assignTemplates, autopilotPool, dayCap, firstOut, fillNeed, fillTemplate, minutesOf, pickWithin, readAutopilot, readTemplates, roomMap, ruleFit, shiftToZone, type Answer, type BoxDay, type Fit, type Ready, type Round, type TemplateBook } from "../../../web/src/lib/autopilot.ts";
 import { mailboxLimits, rampDay, rampPlan, rampStarts, readChecked, readPins, readRamp } from "../../../web/src/lib/goalRamp.ts";
 import { readGuard } from "../../../web/src/lib/mailboxGuard.ts";
-import { followupState, rulesFrom, type FollowupState } from "../../../web/src/lib/followupEngine.ts";
+import { emailLeads, followupState, rulesFrom, type FollowupState } from "../../../web/src/lib/followupEngine.ts";
+import { pushTo } from "../../../web/src/lib/pushTo.ts";
 import { openBounces } from "../../../web/src/lib/bounces.ts";
 import { followupsPaused, modeOn, normalizeWeekend } from "../../../web/src/lib/dayMode.ts";
 import { awakeAt, hash, planTimes, type PlanItem } from "../../../web/src/lib/smartTime.ts";
@@ -107,15 +108,28 @@ export async function loadWorld(admin: Admin, userId: string, only?: string[]): 
 }
 
 /** The follow-up engine read on YOUR calendar (the server runs in UTC). */
-export function statesOf(w: World, now: number): Map<string, FollowupState> {
+export function statesOf(w: World, now: number, only?: Creator[]): Map<string, FollowupState> {
   const { shift, iso: at } = shiftToZone(w.tz, offsetMin);
   const sNow = new Date(shift(now));
+  const who = only || w.creators;
+  const wanted = only ? new Set(only.map((c) => c.id)) : null;
+  // Grouped with push, never by copying arrays: one person with thousands of threads stays linear.
   const byId = new Map<string, EmailEvent[]>();
-  for (const e of w.events) byId.set(e.entity_id, [...(byId.get(e.entity_id) || []), { ...e, at: at(e.at) || e.at }]);
+  for (const e of w.events) {
+    if (wanted && !wanted.has(e.entity_id)) continue;
+    const list = byId.get(e.entity_id);
+    const row = { ...e, at: at(e.at) || e.at };
+    if (list) list.push(row); else byId.set(e.entity_id, [row]);
+  }
   const fu = new Map<string, Followup[]>();
-  for (const f of w.followups) if (f.creator_id) fu.set(f.creator_id, [...(fu.get(f.creator_id) || []), { ...f, at: at(f.at) || f.at }]);
+  for (const f of w.followups) {
+    if (!f.creator_id || (wanted && !wanted.has(f.creator_id))) continue;
+    const list = fu.get(f.creator_id);
+    const row = { ...f, at: at(f.at) || f.at };
+    if (list) list.push(row); else fu.set(f.creator_id, [row]);
+  }
   const out = new Map<string, FollowupState>();
-  for (const c of w.creators) {
+  for (const c of who) {
     const record = { ...c, status_updated_at: at(c.status_updated_at) || c.status_updated_at, lost_at: at(c.lost_at) ?? c.lost_at, primary_thread_at: at(c.primary_thread_at) ?? c.primary_thread_at } as Creator;
     out.set(c.id, followupState({ type: "creator", record }, fu.get(c.id) || [], byId.get(c.id) || [], w.rules, sNow));
   }
@@ -160,7 +174,7 @@ type Prev = { text: string; latest: Msg | null };
 async function previousOf(kit: Kit, rows: Row[], ready: Ready[]): Promise<Map<string, Prev>> {
   const out = new Map<string, Prev>();
   const byBox = new Map<string, Ready[]>();
-  for (const r of ready) byBox.set(r.mailbox, [...(byBox.get(r.mailbox) || []), r]);
+  for (const r of ready) pushTo(byBox, r.mailbox, r);
   await Promise.all([...byBox.entries()].map(async ([box, list]) => {
     const row = rows.find((x) => mailboxOf(x) === box);
     if (!row) return;
@@ -194,7 +208,7 @@ async function earlierOf(admin: Admin, w: World, ready: Ready[]): Promise<Map<st
     const { data } = await admin.from("email_events").select("gmail_id, snippet").eq("user_id", w.userId).in("gmail_id", part).limit(400);
     for (const e of (data || []) as { gmail_id: string; snippet: string | null }[]) {
       const id = want.get(e.gmail_id);
-      if (id && e.snippet) out.set(id, [...(out.get(id) || []), e.snippet]);
+      if (id && e.snippet) pushTo(out, id, e.snippet);
     }
   }
   return out;
@@ -335,7 +349,7 @@ export async function doneToday(admin: Admin, userId: string, tz: string, now: n
   for (const e of (out || []) as { gmail_id: string; entity_id: string; at: string; scheduled: boolean }[]) {
     const t = new Date(e.at).getTime();
     if (e.scheduled && t > now) later.add(e.gmail_id); else sent.add(e.gmail_id);
-    mailAt.set(e.entity_id, [...(mailAt.get(e.entity_id) || []), t]);
+    pushTo(mailAt, e.entity_id, t);
   }
   const { data: fu } = await admin.from("followups").select("creator_id, brand_id, kind, channel, at").eq("user_id", userId).eq("kind", "followup").gte("at", iso(start)).lt("at", iso(now + 1)).limit(2000);
   let manual = 0;
@@ -441,7 +455,9 @@ async function reasonNotToSend(admin: Admin, q: QueueRow, w: World, now: number)
     ...w.followups.filter((f) => f.creator_id === q.creator_id && f.kind === "reply").map((f) => ({ at: f.at, thread: "" })),
   ];
   if (answeredInThread(answers, q.thread_id, firstOut(mine, q.thread_id))) return "replied";
-  if (c.contact_channel && c.contact_channel !== "email") return "status";
+  // Another channel (or email reminders off) since it was queued: only while email still leads — the thread it
+  // follows up began after your last message there (`emailLeads`, the rule the pool used to plan it).
+  if (((c.contact_channel && c.contact_channel !== "email") || c.email_followups === false) && !emailLeads(c, statesOf(w, now, [c]).get(c.id)!)) return "status";
   const ours = await ourSends(admin, w.userId, q);
   const queuedAt = new Date(q.created_at).getTime() - 60_000;
   if (mine.some((e) => e.direction === "out" && !ours.has(e.gmail_id) && new Date(e.at).getTime() > queuedAt && !e.scheduled)) return "you_followed_up";
@@ -716,7 +732,7 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
   const ids = Array.from(new Set(waiting.map((w) => w.creator_id)));
   const notLive = new Set<string>(), benched = new Set<string>(), manual = new Map<string, string>();
   const answers = new Map<string, Answer[]>();
-  const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
+  const add = (id: string, a: Answer) => pushTo(answers, id, a);
   type Out = { entity_id: string; gmail_id: string; scheduled: boolean; at: string; created_at: string };
   const sentSince = new Map<string, Out[]>();
   for (const part of chunk(ids, 150)) {
@@ -729,7 +745,7 @@ export async function cancelOnReply(admin: Admin, userId: string): Promise<numbe
     // Your own emails to them since the oldest waiting row was queued: ONE query per batch (it was one per row, every sync).
     const since = waiting.filter((w) => part.includes(w.creator_id)).map((w) => w.created_at).sort()[0];
     const { data: outs } = await admin.from("email_events").select("entity_id, gmail_id, scheduled, at, created_at").eq("user_id", userId).eq("direction", "out").in("entity_id", part).or(`at.gt."${since}",created_at.gt."${since}"`).limit(2000);
-    for (const e of (outs || []) as Out[]) sentSince.set(e.entity_id, [...(sentSince.get(e.entity_id) || []), e]);
+    for (const e of (outs || []) as Out[]) pushTo(sentSince, e.entity_id, e);
   }
   // An answer outside the queued thread counts only from that thread's start: read the starts just for those rows.
   const starts = await threadStarts(admin, userId, waiting.filter((q) => (answers.get(q.creator_id) || []).some((a) => a.thread !== q.thread_id)).map((q) => q.thread_id));

@@ -336,6 +336,19 @@ if (process.env.NEWTHREAD) {
   if (nt === 'wa') handLogged.push({ id: 'fh-nt', user_id: U, creator_id: 'nt1', brand_id: null, contact_id: null, kind: 'followup', channel: 'whatsapp', note: '', at: iso(now - 33 * day) });
   events.push(ev('out', 0.02, 'b3', 'dev@lumenaudio.co.uk', 'dd00000000000002', { subject: subj, snippet: 'Hi Dev — a fresh idea for your spring launch…' }));
 }
+// MANY=<n> (Dec 10 2026 — owner: "even if I make 5 or 10000 new threads"): Many Threads Co has n email threads, the
+// newest started today, one with a 200-character subject. Open /#/app/influencers/mt1; click '.thread-note button'
+// (the thread chooser) or '.conv-history' (Read all emails).
+if (process.env.MANY) {
+  const n = Math.max(2, Number(process.env.MANY) || 40);
+  creators.push({ id: 'mt1', user_id: U, name: 'Many Threads Co', contact_email: 'many@mail.com', channel_link: 'https://youtube.com/@manythreads', niche: 'Tech', avg_views: 52000, platform: 'YouTube', pipeline_status: 'contacted', status_source: 'gmail', on_roster: false, date_contacted: iso(now - (n + 1) * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - (n + 2) * day), updated_at: iso(now - day), status_updated_at: iso(now - day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'United States', contact_channel: 'email', email_followups: true });
+  for (let i = n - 1; i >= 0; i--) {
+    const th = `mt${String(i).padStart(14, '0')}`;
+    const subject = i === 3 ? 'A quick question about the two handheld reviews you posted last month, the sponsor slots in your next upload, and whether a three-video package for January could fit your schedule' : `Idea #${n - i} for your channel`;
+    events.push({ ...ev('out', i + 0.01, 'mt1', 'many@mail.com', th), entity_type: 'creator', subject, snippet: 'Hi — a fresh idea for your channel…' });
+    if (i % 5 === 2) events.push({ ...ev('in', i, 'mt1', 'many@mail.com', th), entity_type: 'creator', subject: `Re: ${subject}`, reply_kind: 'no', snippet: 'Not right now, thanks.' });
+  }
+}
 const tables = { inbound_leads: inbound, creator_files: files, creator_brands: creatorBrands, creator_web: creatorWeb, profiles: [profile], brands, brand_contacts: contacts, email_events: events, creators, brand_people: people, campaigns: [{ id: 'k1', user_id: U, brand_id: 'b8', name: 'Atlas Q1', status: 'active', agreed_payment: 12000, archived_at: null, created_at: iso(now - 5 * day), start_date: '', due_date: '', creator_ids: [] }], meetings: [], activities, followups: handLogged };
 
 (async () => {
@@ -414,6 +427,7 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
             { id: 'd', name: '2nd · Again', text: 'Would you be interested in this?', score: 0.05, echo: true, clash: false, again: false, why: 'asks your last question again', by: 'rules' },
           ], smart: { at: now + 3 * 3600000, theirClock: '10:41', offBy: 12 }, asleep: null, firstAt: now - 3 * day, lastAt: now - 2 * day, window: { from: now, until: now + 8 * 3600000 }, theirNow: '7:41' });
         if (p.endsWith('/gmail-sync') && body.action === 'read_mail') {
+            if (process.env.MAILLOG) console.log(`READ_MAIL ${(body.threadIds || []).length} threads`);
             const long = ['Thanks so much for reaching out — we love the channel and the way you walk people through a build.', '', 'Before we lock anything in, a few things from our side:', '• We plan a 60–90 second integration in the first third of the video', '• Usage rights for 30 days on our paid social', '• Draft due 5 business days before publishing', '', 'Our brief is here: https://www.northstarlabs.com/creators/briefs/2026/winter-launch/gpu-dock?utm_source=email&utm_campaign=creator-outreach', '', ...Array.from({ length: 18 }, (_, i) => `Point ${i + 1}: details on deliverables, timing and the talking points we would love you to cover in your own words.`), '', 'Looking forward to hearing back,', 'Anna Berg-Lindqvist', 'Brand partnerships lead'].join('\n');
             const threads = (body.threadIds || []).map((id, ti) => {
               if (process.env.MAILERR && ti === 0) return { id, mailbox: 'dhurim@agency.com', error: 'Reconnect dhurim@agency.com in Settings to read these emails.', code: 'not_connected' };

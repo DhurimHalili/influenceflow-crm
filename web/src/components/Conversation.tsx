@@ -6,8 +6,8 @@ import { brandRulesOf } from "../lib/prefs";
 import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
 import { useChase, useDayMode, type DayInfo } from "../hooks/useChase";
-import { businessDaysBetween, CHANNEL_LABELS, dueBy, flagFor, NICE_DONE, lastLabel, lateWords, nextFollowupLabel, pickThread, type Flag, sendsAt, SNOOZE_OFF, threadWindow, type FollowupState, whoTail, type Touch, waitWords } from "../lib/followupEngine";
-import { dateLabel, daysAgoLabel, dayKey, stampLabel } from "../lib/utils";
+import { businessDaysBetween, CHANNEL_LABELS, dueBy, emailLeads, flagFor, NICE_DONE, lastLabel, lateWords, nextFollowupLabel, pickThread, type Flag, sendsAt, SNOOZE_OFF, threadWindow, type FollowupState, whoTail, type Touch, waitWords } from "../lib/followupEngine";
+import { dateKeep, dateLabel, daysAgoLabel, dayKey, stampLabel } from "../lib/utils";
 import type { Brand, Creator } from "../types";
 import { Button, Modal } from "./ui";
 import { useMailApp } from "./MailApp";
@@ -190,11 +190,18 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   };
   // ----- several email threads -----
   const info = state?.thread;
-  const threadRows = info ? Array.from(new Set(touches.filter((t) => t.source === "gmail" && t.threadId).map((t) => t.threadId!))).map((id) => {
-    const mine = touches.filter((t) => t.threadId === id);
-    const first = mine[0];
-    return { id, subject: (first?.detail || "").split(" — ")[0] || "(no subject)", started: first?.at || "", last: mine[mine.length - 1]?.at || "", mailbox: first?.mailbox || "", newest: id === info.newest };
-  }).sort((a, b) => b.started.localeCompare(a.started)) : [];
+  // One pass over the touches (thousands of threads with one person stay fast), then one row per thread.
+  const threadRows = info ? (() => {
+    const byThread = new Map<string, { first: Touch; last: Touch }>();
+    for (const t of touches) {
+      if (!t.threadId) continue;
+      const row = byThread.get(t.threadId);
+      if (row) row.last = t;
+      else if (t.source === "gmail") byThread.set(t.threadId, { first: t, last: t });
+    }
+    return Array.from(byThread, ([id, { first, last }]) => ({ id, subject: (first.detail || "").split(" — ")[0] || "(no subject)", started: first.at || "", last: last.at || "", mailbox: first.mailbox || "", newest: id === info.newest }))
+      .sort((a, b) => b.started.localeCompare(a.started));
+  })() : [];
   // A brand has several people, each with their own threads: the pick is kept per thread (brands.thread_picks),
   // so choosing Anna's thread never undoes the one you chose for Magdalena.
   const brandPicks = type === "brand" ? (record as Brand).thread_picks || {} : null;
@@ -207,6 +214,10 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
     toast(`Reminders now follow “${threadRows.find((t) => t.id === id)?.subject || "that thread"}”`, "success", { label: "Undo", run: () => update(before) });
   };
   const [askThread, setAskThread] = useState(false);
+  // The chooser shows the newest threads first (and the one reminders follow, wherever it is); older ones on request,
+  // so hundreds of threads never become hundreds of buttons at once.
+  const [pickShown, setPickShown] = useState(PICK_FIRST);
+  const pickRows = threadRows.filter((t, i) => i < pickShown || t.id === info?.active);
   // A thread you just started: say once that reminders follow it now (one tap to confirm, or pick another).
   const freshRow = info?.fresh ? threadRows.find((t) => t.id === info.newest) : undefined;
   const olderRows = freshRow ? threadRows.filter((t) => t.id !== freshRow.id) : [];
@@ -218,21 +229,22 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
   };
   // The new thread came after a no (in an older thread, or the record was Denied): a fresh start, said so plainly.
   const noBefore = freshRow ? [...touches].reverse().find((t) => t.dir === "in" && t.at < freshRow.started && (t.kind === "no" || t.kind === "maybe_no")) : undefined;
-  // Email reminders are off (you were on WhatsApp…), but a thread you started after your last message there leads again.
-  const otherLast = emailOff ? [...touches].reverse().find((t) => t.dir === "out" && t.source === "manual" && !!t.channel && t.channel !== "email") : undefined;
-  const emailBack = emailOff && !!otherLast && touches.some((t) => t.revived === "thread" && (!info || t.threadId === info.active));
+  // You talk on WhatsApp… (email reminders off, or on too), but a thread you started after your last message there leads
+  // again — the same rule Autopilot sends by (`emailLeads`), so this note and Autopilot never disagree.
+  const otherLast = via ? [...touches].reverse().find((t) => t.dir === "out" && t.source === "manual" && !!t.channel && t.channel !== "email") : undefined;
+  const emailBack = !!otherLast && ((emailOff && touches.some((t) => t.revived === "thread" && (!info || t.threadId === info.active))) || (!!state && emailLeads(record, state)));
   const backToEmail = () => {
     const before = { contact_channel: record.contact_channel || "email", email_followups: record.email_followups !== false };
     update({ contact_channel: "email", email_followups: true });
     toast(`${record.name} is on email again — every email sets the reminders`, "success", { label: "Undo", run: () => update(before) });
   };
   // When the next follow-up in the fresh thread is due, in words ("due Thu, Dec 10").
-  const freshNext = state && (state.kind === "waiting" || state.kind === "due") && state.next !== "new-thread" ? state.kind === "due" ? "due now" : `due ${dateLabel(state.due)}` : "";
+  const freshNext = state && (state.kind === "waiting" || state.kind === "due") && state.next !== "new-thread" ? state.kind === "due" ? "due now" : `due ${dateKeep(state.due)}` : "";
   // "Your last email was Fri, Oct 16 — 15 business days ago — the first email of your new thread “…”."
   const rules = type === "brand" ? brandRulesOf(data.profile.preferences) : data.profile.preferences?.followup_rules;
   const lastWords = (s: Extract<FollowupState, { kind: "due" | "waiting" }>) => {
     const at = new Date(s.last.at);
-    const day = at.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(at.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
+    const day = at.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(at.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) }).replace(/ /g, "\u00a0");
     const biz = rules ? businessDaysBetween(at, new Date(), rules) : 0;
     const ago = biz === 0 ? "today" : biz === 1 ? "1 business day ago" : `${biz} business days ago`;
     return `Your last message went out ${day} (${ago}) — ${lastLabel(s)}.`;
@@ -301,8 +313,8 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
     <div className={`chase-banner tone-${flag?.tone || (paused ? "muted" : "idle")}`}>
       <span className="chase-icon"><BannerIcon size={18} /></span>
       <div>
-        <strong>{flag ? flag.long : paused ? state.kind === "idle" && state.until === SNOOZE_OFF ? "Follow-up reminders are off for this one" : `Reminders snoozed until ${dateLabel(state.kind === "idle" ? state.until : "")}` : benchIdle ? "On the Bench — no follow-ups, new threads or Autopilot" : closed ? record.pipeline_status === "denied" ? reachOn ? `They said no — a new-thread reminder comes ${dateLabel(reachOn)}` : "Closed — denied, so no follow-ups" : `${record.pipeline_status === "signed" ? "Signed" : "On your roster"} — not chased for follow-ups` : "No conversation yet"}</strong>
-        <small>{cancel ? canCancel ? `“${cancel.detail.split(" — ")[0]}” is still scheduled in ${cancel.mailbox || "Gmail"}. Cancel it here and it never goes out.` : `Open the Scheduled folder${cancel.mailbox ? ` of ${cancel.mailbox}` : ""} and cancel “${cancel.detail.split(" — ")[0]}”. Once it's gone, this clears by itself.` : state?.kind === "managed" ? "This isn't a no from them, so they stay in your pipeline. Log the DM here and the follow-ups restart on that channel." : state?.kind === "reach-back" ? `They said no ${daysAgoLabel(state.since)}${state.wait ? ` (your rule: a new thread after ${state.wait})` : ""}. Start a new thread: a fresh email with a new subject, not a reply to the old one. They move back to Contacted by themselves.` : state?.kind === "waiting" && state.last.scheduled ? `Waiting in Gmail's Scheduled folder${state.last.mailbox ? ` (${state.last.mailbox})` : ""}. Once it goes out, the next follow-up is due ${dateLabel(state.due)} if they stay quiet.` : state?.kind === "due" || state?.kind === "waiting" ? lastWords(state) : state?.kind === "reply-needed" ? `Their message: ${state.last.detail || state.last.label}` : benchIdle ? "Emails to and from them still sync and count. When they write, it shows as Reply needed like anyone else." : !touches.length ? gmail.connected ? "Email them and it shows up here by itself." : "Log a follow-up below, or connect Gmail so emails fill this in by themselves." : `Last touch ${daysAgoLabel(touches[touches.length - 1].at)}.`}</small>
+        <strong>{flag ? flag.long : paused ? state.kind === "idle" && state.until === SNOOZE_OFF ? "Follow-up reminders are off for this one" : `Reminders snoozed until ${dateKeep(state.kind === "idle" ? state.until : "")}` : benchIdle ? "On the Bench — no follow-ups, new threads or Autopilot" : closed ? record.pipeline_status === "denied" ? reachOn ? `They said no — a new-thread reminder comes ${dateKeep(reachOn)}` : "Closed — denied, so no follow-ups" : `${record.pipeline_status === "signed" ? "Signed" : "On your roster"} — not chased for follow-ups` : "No conversation yet"}</strong>
+        <small>{cancel ? canCancel ? `“${cancel.detail.split(" — ")[0]}” is still scheduled in ${cancel.mailbox || "Gmail"}. Cancel it here and it never goes out.` : `Open the Scheduled folder${cancel.mailbox ? ` of ${cancel.mailbox}` : ""} and cancel “${cancel.detail.split(" — ")[0]}”. Once it's gone, this clears by itself.` : state?.kind === "managed" ? "This isn't a no from them, so they stay in your pipeline. Log the DM here and the follow-ups restart on that channel." : state?.kind === "reach-back" ? `They said no ${daysAgoLabel(state.since)}${state.wait ? ` (your rule: a new thread after ${state.wait})` : ""}. Start a new thread: a fresh email with a new subject, not a reply to the old one. They move back to Contacted by themselves.` : state?.kind === "waiting" && state.last.scheduled ? `Waiting in Gmail's Scheduled folder${state.last.mailbox ? ` (${state.last.mailbox})` : ""}. Once it goes out, the next follow-up is due ${dateKeep(state.due)} if they stay quiet.` : state?.kind === "due" || state?.kind === "waiting" ? lastWords(state) : state?.kind === "reply-needed" ? `Their message: ${state.last.detail || state.last.label}` : benchIdle ? "Emails to and from them still sync and count. When they write, it shows as Reply needed like anyone else." : !touches.length ? gmail.connected ? "Email them and it shows up here by itself." : "Log a follow-up below, or connect Gmail so emails fill this in by themselves." : `Last touch ${daysAgoLabel(touches[touches.length - 1].at)}.`}</small>
       </div>
     </div>
 
@@ -335,7 +347,7 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
       <span className="thread-fresh-ico" aria-hidden="true"><MailPlus size={16} /></span>
       <div className="thread-fresh-body">
         <strong>{noBefore ? "Fresh start after their no" : "New thread"}: “{freshRow.subject}”</strong>
-        <small>Started {dayKey(new Date(freshRow.started)) === dayKey(new Date()) ? "today" : dateLabel(freshRow.started)}{freshRow.mailbox ? ` from ${freshRow.mailbox}` : ""}{noBefore ? `, ${gapWords(noBefore.at, freshRow.started)} after they said no` : ""}. Follow-ups count from here{freshNext ? ` — your ${nextLabel} is ${freshNext}` : ""}.{olderRows.length ? ` ${olderRows.length === 1 ? `“${olderRows[0].subject}”` : `${olderRows.length} older threads`} stay${olderRows.length === 1 ? "s" : ""} as history; if they answer there, you'll be asked where to continue.` : ""}{emailBack && otherLast ? ` You were on ${CHANNEL_LABELS[otherLast.channel] || otherLast.channel} — this email thread sets the reminders now.` : ""}</small>
+        <small>Started {dayKey(new Date(freshRow.started)) === dayKey(new Date()) ? "today" : dateKeep(freshRow.started)}{freshRow.mailbox ? ` from ${freshRow.mailbox}` : ""}{noBefore ? `, ${gapWords(noBefore.at, freshRow.started)} after they said no` : ""}. Follow-ups count from here{freshNext ? ` — your ${nextLabel} is ${freshNext}` : ""}.{olderRows.length ? ` ${olderRows.length === 1 ? `“${olderRows[0].subject}”` : `${olderRows.length} older threads`} stay${olderRows.length === 1 ? "s" : ""} as history; if they answer there, you'll be asked where to continue.` : ""}{emailBack && otherLast ? ` You were on ${CHANNEL_LABELS[otherLast.channel] || otherLast.channel} — this email thread sets the reminders now.` : ""}</small>
       </div>
       <div className="thread-fresh-actions">
         <Button size="sm" onClick={confirmFresh}>Got it</Button>
@@ -357,7 +369,7 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
       </div>
       {via && <span className="fu-channel-note">{emailBack && otherLast ? <>Email leads again — your newest thread came after your last {CHANNEL_LABELS[otherLast.channel] || otherLast.channel}{!freshRow && <button type="button" onClick={backToEmail}>Move to email</button>}</> : emailOff ? <>Email reminders off<button type="button" onClick={() => { update({ email_followups: true }); toast("Email follow-up reminders back on"); }}>Turn on</button></> : <>Email reminders on too<button type="button" onClick={() => { update({ email_followups: false }); toast(`Email reminders off — only ${CHANNEL_LABELS[via] || via} follow-ups count`); }}>Turn off</button></>}</span>}
       {via === "whatsapp" && waUrl && <a className="fu-channel-link" href={waUrl} target="_blank" rel="noopener noreferrer">Open WhatsApp chat <ExternalLink size={11} /></a>}
-      {info && <span className="fu-channel-note thread-note" title={threadRows.map((t) => t.subject).join(" · ")}>{info.count} email threads · reminders follow <b>{info.active === info.newest ? "the newest" : "an older one"}</b><button type="button" onClick={() => setAskThread(true)}>Change</button></span>}
+      {info && <span className="fu-channel-note thread-note" title={threadRows.slice(0, 10).map((t) => t.subject).join(" · ") + (threadRows.length > 10 ? ` · and ${threadRows.length - 10} more` : "")}>{info.count} email threads · reminders follow <b>{info.active === info.newest ? "the newest" : "an older one"}</b><button type="button" onClick={() => setAskThread(true)}>Change</button></span>}
       {mailboxes.length > 1 && <span className="fu-channel-note" title={mailboxes.join(", ")}>Emailed from {mailboxes.length} mailboxes — tracked as one conversation</span>}
     </div>
 
@@ -389,13 +401,15 @@ export function ConversationSection({ type, record }: { type: "creator" | "brand
       {!gmail.connected && <Link className="conversation-gmail" to="/app/settings#gmail"><Mail size={13} /> Connect Gmail to track emails automatically</Link>}
     </div>
 
-    <Modal open={askThread && threadRows.length > 1} onClose={() => setAskThread(false)} title={`Which thread do you continue in with ${record.name}?`} description="Both stay tracked and counted. Follow-up reminders follow the one you pick; a reply in the other still flags you.">
-      <div className="thread-pick">{threadRows.map((t) => <button type="button" key={t.id} className={info?.active === t.id ? "on" : ""} onClick={() => continueIn(t.id)}>
+    <Modal open={askThread && threadRows.length > 1} onClose={() => { setAskThread(false); setPickShown(PICK_FIRST); }} title={`Which thread do you continue in with ${record.name}?`} description={threadRows.length > 2 ? `All ${threadRows.length} stay tracked and counted. Follow-up reminders follow the one you pick; a reply in another still flags you.` : "Both stay tracked and counted. Follow-up reminders follow the one you pick; a reply in the other still flags you."}>
+      <div className="thread-pick">{pickRows.map((t) => <button type="button" key={t.id} className={info?.active === t.id ? "on" : ""} onClick={() => continueIn(t.id)}>
         <strong>{t.subject}</strong>
-        <small>{t.newest ? "Newest thread" : "Older thread"} · started {dateLabel(t.started)} · last activity {daysAgoLabel(t.last)}{t.mailbox ? ` · ${t.mailbox}` : ""}</small>
+        <small>{t.newest ? "Newest thread" : "Older thread"} · started {dateKeep(t.started)} · last activity {daysAgoLabel(t.last)}{t.mailbox ? ` · ${t.mailbox}` : ""}</small>
         {info?.active === t.id && <em>Reminders follow this one now</em>}
-      </button>)}</div>
-      <div className="modal-actions"><Button variant="ghost" onClick={() => setAskThread(false)}>Decide later</Button></div>
+      </button>)}
+        {threadRows.length > pickRows.length && <Button variant="ghost" size="sm" onClick={() => setPickShown((n) => n + PICK_MORE)}>Show {Math.min(PICK_MORE, threadRows.length - pickRows.length)} older thread{Math.min(PICK_MORE, threadRows.length - pickRows.length) === 1 ? "" : "s"} · {threadRows.length - pickRows.length} not shown</Button>}
+      </div>
+      <div className="modal-actions"><Button variant="ghost" onClick={() => { setAskThread(false); setPickShown(PICK_FIRST); }}>Decide later</Button></div>
     </Modal>
 
     <Modal open={!!askChannel} onClose={() => setAskChannel("")} title={`Moving ${record.name} to ${CHANNEL_LABELS[askChannel] || askChannel}`} description="You can change this any time from the conversation.">
@@ -443,6 +457,10 @@ function threadRowOf(touches: Touch[], threadId: string) {
   const first = mine.find((t) => t.dir === "out") || mine[0];
   return first ? { subject: (first.detail || "").split(" — ")[0] || "(no subject)", started: first.at } : undefined;
 }
+
+/** Threads the chooser shows at first, and how many more each "Show older threads" adds. */
+const PICK_FIRST = 8;
+const PICK_MORE = 20;
 
 function ThreadDivider({ subject, started }: { subject: string; started: string }) {
   return <li className="thread-divider" role="separator" aria-label={`Follow-ups count from “${subject}”. Older messages are history.`}>

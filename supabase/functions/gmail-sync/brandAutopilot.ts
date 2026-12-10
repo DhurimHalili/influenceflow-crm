@@ -15,6 +15,7 @@ import { answeredInThread, brandAnswers, brandAutopilotPool, firstOut, brandHour
 import { brandLanes, rulesFrom, threadPicksFrom, type Lane } from "../../../web/src/lib/followupEngine.ts";
 import { followupsPaused, modeOn, normalizeWeekend } from "../../../web/src/lib/dayMode.ts";
 import { offsetMin } from "../../../web/src/lib/zones.ts";
+import { pushTo } from "../../../web/src/lib/pushTo.ts";
 import type { Brand, BrandContact, EmailEvent, Followup, FollowupRules } from "../../../web/src/types/index.ts";
 import type { Row, World } from "./autopilot.ts";
 import type { Hours } from "../../../web/src/lib/smartTime.ts";
@@ -158,7 +159,7 @@ export async function cancelBrandOnReply(admin: Admin, userId: string, log: (q: 
   if (!waiting.length) return 0;
   const ids = Array.from(new Set(waiting.map((x) => x.brand_id)));
   const answers = new Map<string, Answer[]>(), live = new Set<string>();
-  const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
+  const add = (id: string, a: Answer) => pushTo(answers, id, a);
   const outs: { entity_id: string; gmail_id: string; counterpart: string; thread_id: string; scheduled: boolean; at: string; created_at: string }[] = [];
   const manual: { brand_id: string; contact_id: string | null; at: string }[] = [];
   const since = waiting.map((x) => x.created_at).sort()[0];

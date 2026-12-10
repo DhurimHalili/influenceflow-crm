@@ -210,20 +210,37 @@ function markCrossed(mail, mine, all) {
 	const byKey = new Map(mine.filter((e) => e.message_key).map((e) => [e.message_key, e]));
 	const replies = mail.filter((t) => t.dir === "in" && !silent(t.kind));
 	if (!replies.length) return;
+	const firstOutAt = /* @__PURE__ */ new Map();
+	const keyed = /* @__PURE__ */ new Set();
+	for (const o of mine) {
+		if (o.direction === "out" && o.thread_id) {
+			const f = firstOutAt.get(o.thread_id);
+			if (f === void 0 || o.at < f) firstOutAt.set(o.thread_id, o.at);
+		}
+		if (o.message_key) keyed.add(o.thread_id || "");
+	}
+	const replyTimes = replies.map((r) => new Date(r.at).getTime()).sort((a, b) => a - b);
+	/** Did a reply come in strictly between these two moments? */
+	const replyBetween = (from, to) => {
+		let lo = 0, hi = replyTimes.length;
+		while (lo < hi) {
+			const mid = lo + hi >> 1;
+			if (replyTimes[mid] <= from) lo = mid + 1;
+			else hi = mid;
+		}
+		return lo < replyTimes.length && replyTimes[lo] < to;
+	};
 	mine.forEach((e, i) => {
 		if (e.direction !== "out") return;
-		if (e.thread_id && !mine.some((o) => o !== e && o.thread_id === e.thread_id && o.direction === "out" && o.at < e.at)) return;
+		if (e.thread_id && !((firstOutAt.get(e.thread_id) ?? e.at) < e.at)) return;
 		const bumped = e.in_reply_to ? byKey.get(e.in_reply_to) : void 0;
-		if (e.in_reply_to && !bumped && mine.some((o) => o.message_key && o.thread_id === e.thread_id)) return;
+		if (e.in_reply_to && !bumped && keyed.has(e.thread_id || "")) return;
 		let since = null;
 		if (bumped) since = bumped.direction === "out" ? new Date(bumped.at).getTime() : null;
 		else since = quotedOwnDate(e.snippet, own)?.getTime() ?? null;
 		if (since === null) return;
 		const at = new Date(e.at).getTime();
-		if (replies.some((r) => {
-			const t = new Date(r.at).getTime();
-			return t > since && t < at;
-		})) {
+		if (replyBetween(since, at)) {
 			mail[i].crossed = true;
 			mail[i].quiet = true;
 			mail[i].label = mail[i].scheduled ? "Scheduled follow-up — they already replied" : "Follow-up sent after they replied";
@@ -488,6 +505,65 @@ function offsetMin(zone, ms) {
 	offsetCache.set(key, off);
 	return off;
 }
+new RegExp([
+	"demand generation",
+	"lead gen(eration)?",
+	"appointment setting",
+	"marketing automation",
+	"sales automation",
+	"outbound (sales|campaigns?)",
+	"cold (email|outreach) (service|campaigns?)",
+	"we can help (you|your)",
+	"we help (agencies|agency owners|brands|companies|businesses|founders|creators)",
+	"helping (agencies|brands|companies|businesses|creators) (to )?(grow|scale|get)",
+	"our (platform|software|tool|app|saas|solution|service|services|product) (helps|can|will|lets|allows)",
+	"(software|saas) (solution|platform)",
+	"free trial",
+	"(book|schedule|hop on) a (quick )?(call|demo|meeting)",
+	"calendly\\.com",
+	"worth a (quick )?chat",
+	"quick call",
+	"am i mistaken",
+	"(more|qualified) (clients|leads|meetings)",
+	"increase (your )?(sales|revenue|roi|conversions)",
+	"case stud(y|ies)",
+	"pricing plans?",
+	"seo",
+	"backlinks?",
+	"guest post",
+	"link (building|insertion)",
+	"web(site)? (design|development|redesign)",
+	"app development",
+	"outsourc\\w*",
+	"virtual assistant",
+	"white[ -]label",
+	"grow your (channel|account|audience|agency|business)",
+	"(buy|get) (more )?(followers|subscribers|views)",
+	"promotion service",
+	"channel (growth|promotion)",
+	"crypto",
+	"bitcoin",
+	"nft",
+	"forex",
+	"casino",
+	"betting",
+	"loan",
+	"investment opportunit(y|ies)",
+	"airdrop",
+	"invoice",
+	"receipt",
+	"order (#|number|confirmation)",
+	"verify your",
+	"verification code",
+	"password",
+	"security alert",
+	"webinar",
+	"newsletter",
+	"\\d+% off",
+	"discount code",
+	"limited time",
+	"unsubscribe"
+].map((p) => `\\b${p}\\b`).join("|"), "i");
 new Set("a an the and or but so to of in on for with at by from this that these those it its is are was were be been am i you we they he she my your our their me us them just still any some do does did would could should will can may might there here what which who how about if then than as".split(" "));
 rulesFrom({});
 var RATE_FIELDS = [

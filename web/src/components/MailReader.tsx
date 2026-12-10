@@ -134,6 +134,10 @@ export function MailMessage({ msg, mailbox, threadId, open = true, onToggle, mar
 // ----- a thread ----------------------------------------------------------------------------------------------
 
 /** The emails sync knows of, shown at once while Gmail answers (subject, first lines, who, when). */
+/** Threads in the rail at first, and how many more each "Show older" adds. */
+const RAIL_FIRST = 60;
+const RAIL_MORE = 100;
+
 function previewOf(events: EmailEvent[], threadId: string, name: string | ((email: string) => string)): MailMsg[] {
   return events.filter((e) => e.thread_id === threadId).sort((a, b) => (a.at < b.at ? -1 : 1)).map((e) => ({
     id: e.gmail_id, at: Date.parse(e.at), from: { name: e.direction === "out" ? "" : typeof name === "function" ? name(e.counterpart || "") : name, email: e.direction === "out" ? e.mailbox || "" : e.counterpart || "" }, to: [], cc: [],
@@ -202,8 +206,24 @@ function HistorySheet({ onClose, entityId, name, person, sub, threads: only, foc
   const events = data.emailEvents || NONE;
   const onlyKey = only?.join(",") || "";
   const ids = useMemo(() => (only ? threadsOf(events.filter((e) => !!e.thread_id && only.includes(e.thread_id)), entityId) : threadsOf(events, entityId, person)), [events, entityId, person, onlyKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { threads, busy, error, retry } = useMailThreads(entityId, ids);
   const [active, setActive] = useState(focus?.threadId && ids.includes(focus.threadId) ? focus.threadId : ids[0] || "");
+  // Whole emails from Gmail: the newest threads (one read) and the one you open — never hundreds at once. Older ones
+  // show what sync saw until you open them.
+  const wanted = useMemo(() => (ids.length <= THREADS_MAX ? ids : Array.from(new Set([...ids.slice(0, THREADS_MAX), active, focus?.threadId || ""].filter((id) => !!id && ids.includes(id))))), [ids, active, focus?.threadId]);
+  const { threads, busy, error, retry } = useMailThreads(entityId, wanted);
+  // This record's emails, grouped by thread once (not every thread against every email).
+  const byThread = useMemo(() => {
+    const want = new Set(ids);
+    const m = new Map<string, EmailEvent[]>();
+    for (const e of events) {
+      if (!e.thread_id || !want.has(e.thread_id)) continue;
+      const l = m.get(e.thread_id); if (l) l.push(e); else m.set(e.thread_id, [e]);
+    }
+    for (const l of m.values()) l.sort((a, b) => (a.at < b.at ? -1 : 1));
+    return m;
+  }, [events, ids]);
+  const evOf = (id: string) => byThread.get(id) || NONE;
+  const [railShown, setRailShown] = useState(RAIL_FIRST);
   const [query, setQuery] = useState("");
   const reduce = useReducedMotion();
   const sheet = useRef<HTMLDivElement>(null);
@@ -233,7 +253,7 @@ function HistorySheet({ onClose, entityId, name, person, sub, threads: only, foc
   const brandWide = people.size > 0 && !person;
   const nameFor = brandWide ? (email: string) => people.get(email.toLowerCase()) || "" : name;
   const metaOf = (id: string) => {
-    const evs = (data.emailEvents || NONE).filter((e) => e.thread_id === id).sort((a, b) => (a.at < b.at ? -1 : 1));
+    const evs = evOf(id);
     const withWho = evs.find((e) => e.counterpart)?.counterpart || "";
     const t = threads.get(id);
     const msgs = t && "messages" in t ? t.messages : null;
@@ -243,9 +263,11 @@ function HistorySheet({ onClose, entityId, name, person, sub, threads: only, foc
     return { subject, count: msgs?.length ?? evs.length, last, theirs, mailbox: (t?.mailbox || evs.find((e) => e.mailbox)?.mailbox || ""), lastMine: msgs ? !!msgs[msgs.length - 1]?.mine : evs[evs.length - 1]?.direction === "out", who: brandWide && withWho ? people.get(withWho.toLowerCase()) || withWho : "" };
   };
   const q = query.trim().toLowerCase();
-  const matches = (id: string) => { if (q.length < 2) return true; const t = threads.get(id); const msgs = t && "messages" in t ? t.messages : previewOf((data.emailEvents || NONE), id, nameFor); return msgs.some((m) => `${m.subject}\n${m.text}\n${m.quoted}`.toLowerCase().includes(q)); };
+  const matches = (id: string) => { if (q.length < 2) return true; const t = threads.get(id); const msgs = t && "messages" in t ? t.messages : previewOf(evOf(id), id, nameFor); return msgs.some((m) => `${m.subject}\n${m.text}\n${m.quoted}`.toLowerCase().includes(q)); };
   const shown = ids.filter(matches);
   const cur = shown.includes(active) ? active : shown[0] || "";
+  // The rail lists threads in pages (the open one always shows), so thousands of threads stay one quick list.
+  const railRows = shown.slice(0, railShown).concat(cur && shown.indexOf(cur) >= railShown ? [cur] : []);
   const meta = cur ? metaOf(cur) : null;
   const t = cur ? threads.get(cur) : undefined;
   const total = ids.reduce((n, id) => n + metaOf(id).count, 0);
@@ -259,17 +281,19 @@ function HistorySheet({ onClose, entityId, name, person, sub, threads: only, foc
       </header>
       {!ids.length ? <div className="mr-none"><span aria-hidden="true"><MessagesSquare size={22} /></span><b>No emails with {person || name} yet</b><small>Once you write to them from a connected mailbox, every email shows here — whole, in order, with the replies.</small></div> : <div className={`mr-split${ids.length > 1 ? "" : " is-single"}`}>
         {ids.length > 1 && <nav className="mr-rail" aria-label="Threads">
-          {shown.map((id) => { const m = metaOf(id); return <button type="button" key={id} className={`mr-rail-item${id === cur ? " on" : ""}`} onClick={() => setActive(id)} aria-current={id === cur ? "true" : undefined}>
+          {railRows.map((id) => { const m = metaOf(id); return <button type="button" key={id} className={`mr-rail-item${id === cur ? " on" : ""}`} onClick={() => setActive(id)} aria-current={id === cur ? "true" : undefined}>
             <span className={`mr-dot${m.theirs ? " is-theirs" : ""}`} aria-hidden="true" />
             <span className="mr-rail-text"><b title={m.subject}>{m.subject}</b><small>{m.who && <span className="mr-rail-who">{m.who}</span>}{m.count} email{m.count === 1 ? "" : "s"} · {m.last ? when(m.last).split(",")[0] : "—"}{m.lastMine ? " · you wrote last" : m.theirs ? " · they wrote last" : ""}</small></span>
           </button>; })}
+          {shown.length > railRows.length && <button type="button" className="mr-rail-more" onClick={() => setRailShown((n) => n + RAIL_MORE)}>Show {Math.min(RAIL_MORE, shown.length - railRows.length)} older · {shown.length - railRows.length} not shown</button>}
+          {q.length >= 2 && ids.length > wanted.length && <p className="mr-rail-note">Older threads are searched by Gmail's preview until you open them.</p>}
           {!shown.length && <p className="mr-rail-none">No email here has “{query.trim()}”.</p>}
         </nav>}
         <section className="mr-main" aria-label={meta?.subject || "Thread"}>
           {meta && <div className="mr-subject"><h3>{meta.subject}</h3><span>{meta.mailbox && <small>{meta.mailbox}</small>}<a href={gmailThreadUrl(meta.mailbox, cur)} target="_blank" rel="noopener noreferrer" className="mr-gmail">Open in Gmail <ExternalLink size={11} aria-hidden="true" /></a></span></div>}
           {t && "error" in t && <ThreadProblem thread={t} onRetry={retry} />}
           {!t && error && <div className="mr-problem" role="status"><CloudOff size={15} aria-hidden="true" /><span>{error === "offline" ? "You're offline — what sync saw is below; the whole emails load when you're back." : error}</span><button type="button" onClick={retry}><RotateCcw size={12} aria-hidden="true" /> Try again</button></div>}
-          {cur ? <ThreadBody key={cur} thread={t} preview={previewOf((data.emailEvents || NONE), cur, nameFor)} loading={busy} mark={query} focusId={cur === focus?.threadId ? focus?.gmailId : undefined} mailbox={meta?.mailbox || ""} /> : <p className="mr-rail-none">No email here has “{query.trim()}”.</p>}
+          {cur ? <ThreadBody key={cur} thread={t} preview={previewOf(evOf(cur), cur, nameFor)} loading={busy} mark={query} focusId={cur === focus?.threadId ? focus?.gmailId : undefined} mailbox={meta?.mailbox || ""} /> : <p className="mr-rail-none">No email here has “{query.trim()}”.</p>}
         </section>
       </div>}
       <footer className="mr-foot"><span><ArrowUpRight size={12} aria-hidden="true" /> you</span><span><ArrowDownLeft size={12} aria-hidden="true" /> them</span><span className="mr-keys">{ids.length > 1 ? "↑ ↓ threads · " : ""}/ find · Esc close</span></footer>

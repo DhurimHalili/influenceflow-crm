@@ -289,9 +289,12 @@ function threadView(target: Target, touches: Touch[]): ThreadInfo | undefined {
   for (const t of touches) if (t.source === "gmail" && t.threadId && t.threadId !== active) { t.quiet = true; t.otherThread = true; }
   let otherReply: Touch | undefined;
   if (keep) {
+    // Your last email in each thread, read once (not per reply).
+    const lastOut = new Map<string, string>();
+    for (const o of mail) if (o.dir === "out" && o.at > (lastOut.get(o.threadId!) || "")) lastOut.set(o.threadId!, o.at);
     for (const t of mail) {
       if (t.threadId === active || t.dir !== "in" || silent(t.kind) || t.at <= chosenAt) continue;
-      const answered = mail.some((o) => o.threadId === t.threadId && o.dir === "out" && o.at > t.at);
+      const answered = (lastOut.get(t.threadId!) || "") > t.at;
       if (!answered) otherReply = t;
     }
   }
@@ -361,21 +364,36 @@ function markCrossed(mail: Touch[], mine: EmailEvent[], all: EmailEvent[]) {
   const byKey = new Map(mine.filter((e) => e.message_key).map((e) => [e.message_key as string, e]));
   const replies = mail.filter((t) => t.dir === "in" && !silent(t.kind));
   if (!replies.length) return;
+  // Looked up once, not per email (thousands of threads with one person stay fast): each thread's first email of
+  // yours, the threads holding a message we can name, and their replies' times in order.
+  const firstOutAt = new Map<string, string>();
+  const keyed = new Set<string>();
+  for (const o of mine) {
+    if (o.direction === "out" && o.thread_id) { const f = firstOutAt.get(o.thread_id); if (f === undefined || o.at < f) firstOutAt.set(o.thread_id, o.at); }
+    if (o.message_key) keyed.add(o.thread_id || "");
+  }
+  const replyTimes = replies.map((r) => new Date(r.at).getTime()).sort((a, b) => a - b);
+  /** Did a reply come in strictly between these two moments? */
+  const replyBetween = (from: number, to: number) => {
+    let lo = 0, hi = replyTimes.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (replyTimes[mid] <= from) lo = mid + 1; else hi = mid; }
+    return lo < replyTimes.length && replyTimes[lo] < to;
+  };
   mine.forEach((e, i) => {
     if (e.direction !== "out") return;
     // A bump answers your earlier email in the SAME thread. One that's alone in
     // its thread for this person (say, a shared manager's other creator) isn't
     // following up on anything here.
-    if (e.thread_id && !mine.some((o) => o !== e && o.thread_id === e.thread_id && o.direction === "out" && o.at < e.at)) return;
+    if (e.thread_id && !((firstOutAt.get(e.thread_id) ?? e.at) < e.at)) return;
     const bumped = e.in_reply_to ? byKey.get(e.in_reply_to) : undefined;
     // It answers a message we know isn't this person's: not a bump of yours here.
-    if (e.in_reply_to && !bumped && mine.some((o) => o.message_key && o.thread_id === e.thread_id)) return;
+    if (e.in_reply_to && !bumped && keyed.has(e.thread_id || "")) return;
     let since: number | null = null;
     if (bumped) since = bumped.direction === "out" ? new Date(bumped.at).getTime() : null;
     else since = quotedOwnDate(e.snippet, own)?.getTime() ?? null;
     if (since === null) return;
     const at = new Date(e.at).getTime();
-    if (replies.some((r) => { const t = new Date(r.at).getTime(); return t > since! && t < at; })) {
+    if (replyBetween(since, at)) {
       mail[i].crossed = true;
       mail[i].quiet = true;
       mail[i].label = mail[i].scheduled ? "Scheduled follow-up — they already replied" : "Follow-up sent after they replied";
@@ -432,6 +450,31 @@ function reviveOffChannel(touches: Touch[]) {
     t.quiet = false;
     t.revived = fresh ? "thread" : "answer";
   }
+}
+
+/**
+ * Does email lead this conversation, so a follow-up may go out by itself (Autopilot, app and server)? (owner, Dec 10
+ * 2026 — Nicholas: on WhatsApp with email reminders off, said no, then got the new thread "do they work?"; its 1st
+ * follow-up was due on his profile, but Autopilot held him as "another channel" and "Send all" skipped him.)
+ * Your last word has to be your own Gmail email. Then yes when the record is on email with reminders on, or when the
+ * thread that email is in began after your last message on the other channel — email leads again, the same rule
+ * `reviveOffChannel` sets the clock by. A message on the other channel after the thread began hands it back. With no
+ * message on the other channel at all, the switch alone keeps Autopilot off email.
+ */
+export function emailLeads(record: { contact_channel?: string; email_followups?: boolean }, state: FollowupState): boolean {
+  if (!("last" in state)) return false;
+  const last = state.last;
+  if (last.source !== "gmail" || last.channel !== "email" || last.dir !== "out") return false;
+  if ((!record.contact_channel || record.contact_channel === "email") && record.email_followups !== false) return true;
+  if (!last.threadId) return false;
+  let other = -Infinity;
+  let start = Infinity;
+  for (const t of state.touches) {
+    const at = Date.parse(t.at);
+    if (t.dir === "out" && t.source === "manual" && !!t.channel && t.channel !== "email") other = Math.max(other, at);
+    if (t.dir === "out" && t.source === "gmail" && t.threadId === last.threadId && !t.crossed) start = Math.min(start, at);
+  }
+  return other > -Infinity && start < Infinity && start > other;
 }
 
 export function followupState(target: Target, followups: Followup[], events: EmailEvent[], rules: FollowupRules, now = new Date()): FollowupState {
