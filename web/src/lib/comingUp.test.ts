@@ -89,14 +89,19 @@ const opts = (nextDay: string, nextWord = "tomorrow") => ({ nextDay, nextWord })
   check("paused day: later stays empty", comingUp(chaseList([creator("sat")], [], [], [ev("out", "2026-12-11T09:00:00", { entity_id: "sat" })], everyDay, sat), sat, { ...opts("2026-12-14", "Monday"), paused: true }).later.length, 0);
 }
 
-// Business days: whole days from 00:00 — never "later today", only the next day's list (untimed).
+// Business days (owner, Dec 10 2026 — "influencers are on business days, why is it showing there?"): whole days,
+// due from 00:00 and in "Follow up now" the moment the day starts — never in Coming up, today or tomorrow.
 {
   const now = new Date("2026-12-10T09:00:00"); // Thursday; sent Wed → 1 business day in between → due Fri
   const list = chaseList([creator("c1")], [], [], [ev("out", "2026-12-09T15:00:00")], business, now);
   const soon = comingUp(list, now, opts("2026-12-11"));
-  check("business: tomorrow, all day", soon.next.map((s) => [s.day, s.timed]), [["2026-12-11", false]]);
+  check("business: not on tomorrow's list", soon.next.length, 0);
+  check("business: not later today either", soon.later.length, 0);
   check("business: no wake (whole days flip at midnight)", soon.wake, null);
-  check("business: whole-day items sort before timed ones", [...firstAt(soon.next).values()].length, 1);
+  // Same person, same mail, every-day rules: shows (the rule is the difference, not the person).
+  const daily = comingUp(chaseList([creator("c1")], [], [], [ev("out", "2026-12-09T15:00:00")], everyDay, now), now, opts("2026-12-11"));
+  check("every-day rules: the same email shows at 3 PM today", daily.later.map((s) => new Date(s.at).getHours()), [15]);
+  check("firstAt: one record, one moment", [...firstAt(daily.later).values()].length, 1);
 }
 
 // Scheduled in Gmail: your follow-up is done, nothing coming. Archived / won / snoozed: never.
@@ -118,8 +123,8 @@ const opts = (nextDay: string, nextWord = "tomorrow") => ({ nextDay, nextWord })
   const mail = ["2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-27"].map((d) => ev("out", `${d}T10:00:00`));
   const now = new Date("2026-12-10T09:00:00"); // the last follow-up Nov 27 + 14 days = Dec 11
   const soon = comingUp(chaseList([creator("c1")], [], [], mail, r, now), now, opts("2026-12-11"));
-  check("new thread opens tomorrow", soon.next.map((s) => [s.act, s.day, s.timed]), [["thread", "2026-12-11", false]]);
-  check("…worded", soonWhat(soon.next[0]), "a new thread");
+  check("a new thread is a whole day: not in Coming up", [soon.later.length, soon.next.length], [0, 0]);
+  check("…words still there for old links", soonWhat({ act: "thread", nth: 0 }), "a new thread");
 }
 
 // Said no: the try-again opens tomorrow.
@@ -127,7 +132,7 @@ const opts = (nextDay: string, nextWord = "tomorrow") => ({ nextDay, nextWord })
   const now = new Date("2026-12-10T09:00:00");
   const c = creator("c1", { pipeline_status: "denied", lost_at: "2026-11-11T10:00:00" } as Partial<Creator>);
   const soon = comingUp(chaseList([c], [], [], [ev("out", "2026-11-01T10:00:00")], rulesFrom({ reach_back_days: 30 }), now), now, opts("2026-12-11"));
-  check("try again opens tomorrow", soon.next.map((s) => [s.act, s.day]), [["again", "2026-12-11"]]);
+  check("a try-again is a whole day: not in Coming up", [soon.later.length, soon.next.length], [0, 0]);
 }
 
 // A brand: each person has their own clock — Rina at 5:12 PM today, Jenna tomorrow; the brand shows on both lists.

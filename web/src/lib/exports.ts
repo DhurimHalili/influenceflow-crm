@@ -118,9 +118,9 @@ export const campaignRow = (item: Campaign, brands: Brand[], creators: Creator[]
   next_action: item.next_action || "", notes: item.notes || "", archived: item.archived_at ? "yes" : "",
 });
 
-export const CONTACT_HEADERS: Record<string, string> = { brand: "Brand", first_name: "First name", last_name: "Last name", title: "Title", email: "Email", linkedin_url: "LinkedIn", country: "Country", status: "Status", date_contacted: "Date contacted", notes: "Notes" };
+export const CONTACT_HEADERS: Record<string, string> = { brand: "Brand", first_name: "First name", last_name: "Last name", title: "Title", email: "Email", linkedin_url: "LinkedIn", country: "Country", city: "City", status: "Status", date_contacted: "Date contacted", notes: "Notes" };
 
 export const contactRow = (item: BrandContact, brands: Brand[]) => ({
   brand: brands.find((b) => b.id === item.brand_id)?.name || "", first_name: item.first_name, last_name: item.last_name, title: item.title, email: item.email,
-  linkedin_url: item.linkedin_url, country: item.country || "", status: statusLabel(item.pipeline_status), date_contacted: day(item.date_contacted), notes: item.notes || "",
+  linkedin_url: item.linkedin_url, country: item.country || "", city: item.city || "", status: statusLabel(item.pipeline_status), date_contacted: day(item.date_contacted), notes: item.notes || "",
 });

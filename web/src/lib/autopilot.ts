@@ -27,6 +27,8 @@ import type { Creator, EmailEvent, Followup } from "../types";
 export type { Creator, EmailEvent, Followup, FollowupRules } from "../types";
 import { emailLeads, type FollowupState, type Lane } from "./followupEngine.ts";
 import { zonesOf } from "./zones.ts";
+import { personZones } from "./placeZone.ts";
+import { countryOfPlace } from "./placeCountry.ts";
 import { tldCountry } from "./geo.ts";
 import type { Hours } from "./smartTime.ts";
 import { answerKind, clashWhy, lastQuestion, ownWords, pairFit, questionKind, type QuestionKind } from "./followupPairing.ts";
@@ -135,6 +137,8 @@ export type Ready = {
   hours?: Hours;
   /** Where `country` came from: the person you saved, the brand's own facts / website, or unknown (your own working day). */
   countryBy?: "person" | "brand" | "";
+  /** The brand person's city when it pinned their zone ("Anchorage, Alaska"). */
+  city?: string;
   /** A brand's person (Autopilot → Brands): which brand, which lane (`brandLanes` key), their address, how the words address them. */
   brand?: { id: string; name: string; lane: string; to: string; person: string };
 };
@@ -547,16 +551,18 @@ export function brandAnswers(brandId: string, events: EmailEvent[], followups: F
 /**
  * Where a brand person works: the country saved on the person (their own — a brand's people can sit in different
  * countries), else the brand's own country (the one you set in its company facts, then its country website), else
- * unknown → the planner uses YOUR working day.
+ * unknown → the planner uses YOUR working day. The person's city pins one zone inside a many-zone country
+ * ("Anchorage, Alaska" → Anchorage time, not New York to Los Angeles); a city with no country still names one.
  */
-export function laneCountry(lane: Pick<Lane, "contact">, brand: { domain?: string | null; company_check?: unknown }): { country: string; by: "person" | "brand" | "" } {
-  const person = String(lane.contact?.country || "").trim();
-  if (person && zonesOf(person).length) return { country: person, by: "person" };
+export function laneCountry(lane: Pick<Lane, "contact">, brand: { domain?: string | null; company_check?: unknown }): { country: string; city: string; by: "person" | "brand" | ""; zones: string[] } {
+  const city = String(lane.contact?.city || "").trim();
+  const person = String(lane.contact?.country || "").trim() || (city ? countryOfPlace(city) : "");
+  if (person && zonesOf(person).length) { const zones = personZones(city, person); return { country: person, city: zones.length === 1 && city ? city : "", by: "person", zones }; }
   const mine = ((brand.company_check as { mine?: { country?: string } } | null)?.mine?.country || "").trim();
-  if (mine && zonesOf(mine).length) return { country: mine, by: "brand" };
+  if (mine && zonesOf(mine).length) return { country: mine, city: "", by: "brand", zones: zonesOf(mine) };
   const tld = tldCountry(String(brand.domain || ""));
-  if (tld && zonesOf(tld).length) return { country: tld, by: "brand" };
-  return { country: "", by: "" };
+  if (tld && zonesOf(tld).length) return { country: tld, city: "", by: "brand", zones: zonesOf(tld) };
+  return { country: "", city: "", by: "", zones: [] };
 }
 
 export function brandAutopilotPool(input: BrandPoolIn): Pool {
@@ -596,7 +602,7 @@ export function brandAutopilotPool(input: BrandPoolIn): Pool {
       out.ready.push({
         id, name, round: round as Round, threadId: thread, mailbox, subject: (mail[0].subject || "").replace(/^\s*(re|fwd?)\s*:\s*/gi, ""),
         lastGmailId: last.gmail_id, firstAt: new Date(mail[0].at).getTime(), lastAt: new Date(last.at).getTime(),
-        overdueDays: s.overdueDays, ...(() => { const c = laneCountry(l, b); return { zones: zonesOf(c.country), country: c.country, countryBy: c.by }; })(), hours: input.hours,
+        overdueDays: s.overdueDays, ...(() => { const c = laneCountry(l, b); return { zones: c.zones, country: c.country, ...(c.city ? { city: c.city } : {}), countryBy: c.by }; })(), hours: input.hours,
         brand: { id: b.id, name: b.name, lane: l.key, to: l.email.toLowerCase(), person: l.kind === "person" ? l.label : "" },
       });
     }

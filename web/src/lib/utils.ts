@@ -341,3 +341,9 @@ export const cleanWebsite = (value: string) => {
   const slash = v.indexOf("/");
   return slash < 0 ? v.toLowerCase() : v.slice(0, slash).toLowerCase() + v.slice(slash);
 };
+
+const MONTH = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
+const DATE_FULL = new RegExp(`\\b${MONTH}\\.? (\\d{1,2}), (\\d{4})\\b`, "g");
+const DATE_PART = new RegExp(`\\b${MONTH}\\.? (\\d{1,4})\\b`, "g");
+/** "Dec 11, 2026", "Dec 3", "October 2026" never break across lines (no-break spaces inside the date only). */
+export const glueDates = (s: string) => s.replace(DATE_FULL, "$1\u00a0$2,\u00a0$3").replace(DATE_PART, "$1\u00a0$2");

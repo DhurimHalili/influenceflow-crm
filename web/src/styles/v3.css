@@ -74,6 +74,10 @@ svg.logo-mark { --logo-glow: #ff7ad9; display: block; flex: none; width: auto; h
 .qchip-due.on { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, var(--surface-solid)); }
 .qchip-due.on b { background: var(--warning); }
 .qchip-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line-strong); }
+/* Region → country chips (components/PlaceChips.tsx): a group for screen readers, chips in the same wrapping row. */
+.qchip-group { display: contents; }
+.qchip-region { font-weight: 700; }
+.qchip-label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
 .date-cell { display: block; font-weight: 600; font-size: 13px; }
 .cc-follow.due { color: var(--warning); }
 

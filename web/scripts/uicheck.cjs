@@ -374,6 +374,23 @@ if (process.env.MANY) {
     if (i % 5 === 2) events.push({ ...ev('in', i, 'mt1', 'many@mail.com', th), entity_type: 'creator', subject: `Re: ${subject}`, reply_kind: 'no', snippet: 'Not right now, thanks.' });
   }
 }
+// PLACE=1 with FIX (Dec 10 2026 — cities and regions): Logitech's people with a city (the owner's Alaska example), one
+// in the US with no city ("Which city?"), and influencers / brands spread over regions for the region → country chips.
+// Open /#/app/brands/b11 (People), /#/app/influencers, /#/app/brands.
+if (process.env.PLACE && process.env.FIX) {
+  const set = (id, o) => { const c = contacts.find((x) => x.id === id); if (c) Object.assign(c, o); };
+  set('l1', { city: 'Anchorage, Alaska' });
+  set('l2', { city: 'Lausanne, Vaud' });
+  set('l5', { city: 'San Francisco Bay Area' });
+  set('l8', { city: 'Kirkland, Washington' });
+  set('l7', { country: 'Australia', city: 'Perth, Western Australia' });
+  // l6 Erin: United States, no city → "Which city?"; l9 Diana: China (one zone) → her time without a city.
+  // Where each brand is based comes from its country website here (geo.ts tldCountry): Europe, Latin America, Asia.
+  const doms = { b4: 'vortexgear.fr', b6: 'pinecrest.ca', b7: 'glimmer.com.br', b8: 'atlasvpn.jp', b9: 'brightline.com.mx', b10: 'quietfox.it', b13: 'lg.co.kr' };
+  for (const b of brands) if (doms[b.id]) b.domain = doms[b.id];
+  const where = ['United States', 'Germany', 'Brazil', 'Japan', 'United Kingdom', 'Mexico', 'France', 'Canada', 'India', 'Spain', 'Nigeria', 'Australia', 'United Arab Emirates', 'Poland', 'Argentina', 'South Korea', 'Italy', 'Netherlands'];
+  creators.forEach((c, i) => { c.country = where[i % where.length]; });
+}
 // SOON=1 (Dec 10 2026 — "Coming up"): every-day ("Same time") rules; follow-ups that open later today at a clock time
 // and tomorrow, for influencers and for brands (per person). Run with FIXNOW and CLOCK at the same moment, e.g.
 // FIXNOW=2026-12-10T09:00:00+01:00 CLOCK=2026-12-10T09:00:00+01:00. Open /#/app/influencers, /#/app/brands, /#/app/dashboard.

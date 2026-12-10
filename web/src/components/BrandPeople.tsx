@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDown, ArrowRight, BellRing, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Copy, Globe2, GripVertical, Hand, Inbox, Layers, Linkedin, Loader2, MailSearch, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowRight, BellRing, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronDown, Clock3, Copy, Globe2, GripVertical, Hand, Inbox, Layers, Linkedin, Loader2, MailSearch, MapPin, MessageCircleX, MessageSquarePlus, MoreHorizontal, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
@@ -15,8 +15,13 @@ import { nextOf, phaseOf, PlanBar, RoleChip, storedOf, Tier, type Step } from ".
 import { useSessionState } from "../hooks/useSessionState";
 import { findCountry } from "../lib/countries";
 import { brandRulesOf } from "../lib/prefs";
-import { readAutopilot } from "../lib/autopilot";
-import { dateLabel, daysAgoLabel } from "../lib/utils";
+import { brandHoursOf, readAutopilot } from "../lib/autopilot";
+import { personZones, zoneName } from "../lib/placeZone";
+import { countryOfPlace } from "../lib/placeCountry";
+import { timeIn } from "../lib/zones";
+import { awakeAt, hhmm, type Hours } from "../lib/smartTime";
+import { useMinute } from "../hooks/useMinute";
+import { dateLabel, daysAgoLabel, glueDates } from "../lib/utils";
 import { BRAND_LABELS, BRAND_STATUSES, type Brand, type BrandContact, type EmailEvent, type EntityStatus } from "../types";
 import { FollowFlag } from "./Conversation";
 import { AiFoundTag } from "./AiFoundTag";
@@ -128,7 +133,7 @@ function LogMenu({ onLog }: { onLog: (channel: string, kind: "followup" | "reply
 
 type CardPlan = { a: Arranged; rank: number; gate?: { tone: "go" | "wait" | "hold"; text: string }; first: boolean; last: boolean; onRole: (role: Role | null) => void; onMove: (delta: number) => void; drag: { start: () => void; end: () => void; over: () => void; drop: () => void; dragging: boolean; target: boolean } };
 
-function PersonCard({ brand, lane, lead, known, onEdit, onSave, onRemove, plan }: { brand: Brand; lane: Lane; lead: boolean; known: Set<string>; onEdit: (c: BrandContact) => void; onSave: (email: string) => void; onRemove: (lane: Lane) => void; plan?: CardPlan }) {
+function PersonCard({ brand, lane, lead, known, hours, onEdit, onSave, onRemove, plan }: { brand: Brand; lane: Lane; lead: boolean; known: Set<string>; hours: Hours; onEdit: (c: BrandContact) => void; onSave: (email: string) => void; onRemove: (lane: Lane) => void; plan?: CardPlan }) {
   const data = useData();
   const live = useRef(data);
   live.current = data;
@@ -176,8 +181,7 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, onRemove, plan }
           {c?.plan?.got?.found === "search" && ["new", "contacted"].includes(c.pipeline_status) && <AiFoundTag page={c.plan.got.seen || ""} kind="bpl" />}
           {a?.team && <em className="bpl-tag team" title={`Team: ${a.team}`}><Layers size={10} aria-hidden="true" /> {a.team}</em>}
           {cover.kind && <em className={`bpl-tag scope ${cover.kind}`} title={`Covers: ${cover.full}`}><Globe2 size={10} aria-hidden="true" /> {cover.label}</em>}
-          {c?.country ? <em className="bpl-tag place" title={`Based in ${placeName(c.country)}`}><MapPin size={10} aria-hidden="true" /> {placeName(c.country)}</em>
-            : c && <button type="button" className="bpl-tag missing" onClick={() => onEdit(c)} title="Autopilot sends to them only in their working hours — add where they work"><AlertTriangle size={10} aria-hidden="true" /> Country missing</button>}
+          {c && <PlaceTags c={c} hours={hours} onEdit={onEdit} />}
           {c && !["new", "contacted"].includes(c.pipeline_status) && <StatusBadge status={c.pipeline_status} />}
         </span>
       </div>
@@ -203,13 +207,13 @@ function PersonCard({ brand, lane, lead, known, onEdit, onSave, onRemove, plan }
       <button type="button" className="bpl-btn pick-backup" onClick={() => plan.onRole("backup")}>Backup</button>
       <button type="button" className="bpl-btn danger" onClick={() => onRemove(lane)}><Trash2 size={13} aria-hidden="true" /> Delete</button>
     </div>}
-    {plan?.gate && <p className={`bpl-gate tone-${plan.gate.tone}`}>{plan.gate.text}</p>}
+    {plan?.gate && <p className={`bpl-gate tone-${plan.gate.tone}`}>{glueDates(plan.gate.text)}</p>}
     <div className="bpl-reach">
       {lane.email ? <button type="button" className="bpl-addr" onClick={copy} title="Copy">{lane.email}<Copy size={11} aria-hidden="true" /></button> : finding ? <span className="bpl-addr none finding"><Loader2 size={12} className="spin" aria-hidden="true" /> Finding their email…</span> : <span className="bpl-addr none">No email yet</span>}
       {li && <a className={`bpl-li${li.exact ? "" : " search"}`} href={li.href} target="_blank" rel="noopener noreferrer" aria-label={`${lane.label} on LinkedIn${li.exact ? "" : " (search by name)"}`} title={li.exact ? "Their LinkedIn profile" : "Search LinkedIn by their name"}><Linkedin size={13} aria-hidden="true" /> {li.exact ? "LinkedIn" : "Find on LinkedIn"}</a>}
       {lane.via.length > 0 && <span className="bpl-via" title={lane.via.join(", ")}>+ {lane.via.length === 1 ? lane.via[0] : `${lane.via.length} colleagues`} answered here</span>}
     </div>
-    <p className={`bpl-line tone-${line.tone}`}><i aria-hidden="true" />{line.text}</p>
+    <p className={`bpl-line tone-${line.tone}`}><i aria-hidden="true" />{glueDates(line.text)}</p>
     {suggest && <div className="bpl-suggest"><UserPlus size={14} aria-hidden="true" /><span><b>{pointed?.intent === "away" ? "Their stand-in" : "They pointed you to"}</b><small>{suggest}</small></span><button type="button" className="bpl-btn" onClick={() => onSave(suggest)}>Add as a person</button></div>}
     <div className="bpl-stats">
       <span><b>{lane.sent}</b> sent</span><span><b>{lane.replies}</b> {lane.replies === 1 ? "reply" : "replies"}</span>
@@ -242,11 +246,38 @@ const names = (list: string[]) => (list.length <= 2 ? list.join(" and ") : `${li
 /** "germany" / "Deutschland" → "Germany"; free text stays as typed. */
 const placeName = (value: string) => findCountry(value)?.name || value;
 
+/**
+ * Where they work and what time it is there (owner, Dec 10 2026: "the city shows in the card… so I send it at a
+ * proper time"). The city pins one zone; a many-zone country without one asks for it — Autopilot then has to fit a
+ * time that works in every zone of that country.
+ */
+function PlaceTags({ c, hours, onEdit }: { c: BrandContact; hours: Hours; onEdit: (c: BrandContact) => void }) {
+  const now = useMinute();
+  const city = (c.city || "").trim();
+  const country = (c.country || "").trim() || (city ? countryOfPlace(city) : "");
+  if (!country) return <button type="button" className="bpl-tag missing" onClick={() => onEdit(c)} title="Autopilot sends to them only in their working hours — add where they work"><AlertTriangle size={10} aria-hidden="true" /> Country missing</button>;
+  const zones = personZones(city, country);
+  const name = placeName(country);
+  const where = city ? `${city} · ${name}` : name;
+  // With a city the country is context: its code badge (as in the form's Based in) keeps the pill short on a phone.
+  const code = findCountry(country)?.code || "";
+  const zone = zones.length === 1 ? zones[0] : "";
+  const open = zone ? awakeAt([zone], now, hours) : false;
+  const span = `${hhmm(hours.from)}–${hhmm(hours.to)}${hours.workdays ? " Mon–Fri" : ""}`;
+  return <>
+    <em className="bpl-tag place" title={`Works in ${where}`}><MapPin size={10} aria-hidden="true" /> {city ? <>{code && <b className="bpl-place-cc" aria-hidden="true">{code}</b>}<span>{city}</span><span className="sr-only">, {name}</span></> : name}</em>
+    {zone && <em className={`bpl-tag clock ${open ? "open" : "shut"}`} title={`Their time now (${zoneName(zone)}) — ${open ? "inside" : "outside"} their working hours (${span})`}><Clock3 size={10} aria-hidden="true" /> {timeIn(zone, now)}<span className="sr-only">{open ? " their time, working hours" : " their time, outside working hours"}</span></em>}
+    {zones.length > 1 && <button type="button" className="bpl-tag missing soft" onClick={() => onEdit(c)} title={`${name} spans ${zones.length > 2 ? "several" : "more than one"} time zones — add the city they work in so Autopilot emails inside their own hours, not a time that fits every zone`}><MapPin size={10} aria-hidden="true" /> Which city?</button>}
+  </>;
+}
+
 export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; contacts: BrandContact[]; onAdd: (prefill?: { email?: string }) => void; onEdit: (c: BrandContact) => void }) {
   const data = useData();
   const chase = useChase();
   const prefs = data.profile.preferences;
   const rules = useMemo(() => brandRulesOf(prefs), [prefs]);
+  const ap = useMemo(() => readAutopilot(prefs?.autopilot), [prefs]);
+  const workHours = useMemo(() => brandHoursOf(ap), [ap]);
   const events = useMemo(() => (data.emailEvents || []).filter((e) => e.entity_id === brand.id), [data.emailEvents, brand.id]);
   const followups = useMemo(() => data.followups.filter((f) => f.brand_id === brand.id), [data.followups, brand.id]);
   // The same lanes the lists use — the minute clock comes from useChase's day.
@@ -355,7 +386,7 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const cardFor = (a: Arranged, i: number, of: Arranged[]) => {
     const l = laneOf.get(a.id);
     if (!l) return null;
-    return <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1 && a.role !== "skip"} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })} onRemove={remove}
+    return <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1 && a.role !== "skip"} known={known} hours={workHours} onEdit={onEdit} onSave={(email) => onAdd({ email })} onRemove={remove}
       plan={{ a, rank: i + 1, gate: a.role === "backup" ? gateOf.get(a.id) : a.role === "skip" && phases.get(a.id) === "sequence" ? { tone: "wait", text: "In follow-ups now — let this run finish, then stop" } : undefined, first: i === 0, last: i === of.length - 1,
         onRole: (r) => setRole(a.id, r), onMove: (d) => nudge(a.id, d),
         drag: { start: () => setDragId(a.id), end: () => { setDragId(null); setOverId(null); }, over: () => { if (dragId && overId !== a.id) setOverId(a.id); }, drop: () => dropOn(a.role, a.id), dragging: dragId === a.id, target: !!dragId && overId === a.id && dragId !== a.id } }} />;
@@ -374,8 +405,8 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
   const { toast } = useToast();
   // People with no country: Autopilot can't place them in their own working day (it falls back to yours).
   const ownIds = new Set(arranged.filter((a) => a.rule.own).map((a) => a.id));
-  const noCountry = contacts.filter((c) => !(c.country || "").trim() && c.pipeline_status !== "denied" && !ownIds.has(c.id));
-  const hp = readAutopilot(prefs?.autopilot).brand_hours;
+  const noCountry = contacts.filter((c) => !(c.country || "").trim() && !countryOfPlace(c.city) && c.pipeline_status !== "denied" && !ownIds.has(c.id));
+  const hp = ap.brand_hours;
   const hoursLabel = `${hp.from}–${hp.to}${hp.workdays ? " Mon–Fri" : ""}`;
   const closeBrand = () => {
     const before = brand.pipeline_status;
@@ -423,7 +454,7 @@ export function BrandPeople({ brand, contacts, onAdd, onEdit }: { brand: Brand; 
       })}
       {others.length > 0 && <section className="rp-tier tier-other" aria-label="Wrote with you, not saved">
         <div className="rp-tier-head"><span className="rp-tier-ico" aria-hidden="true"><Users size={15} /></span><span className="rp-tier-txt"><b>Not saved <em>{others.length}</em></b><small>They wrote with you — save them as a person, or remove them</small></span></div>
-        <div className="bpp-grid">{others.map((l) => <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1} known={known} onEdit={onEdit} onSave={(email) => onAdd({ email })} onRemove={remove} />)}</div>
+        <div className="bpp-grid">{others.map((l) => <PersonCard key={l.key} brand={brand} lane={l} lead={l === lead && lanes.length > 1} known={known} hours={workHours} onEdit={onEdit} onSave={(email) => onAdd({ email })} onRemove={remove} />)}</div>
       </section>}
       <button type="button" className="bpl-add wide" onClick={() => onAdd()}><UserPlus size={18} aria-hidden="true" /><span><b>Add a person</b><small>Someone you know at {brand.name}</small></span></button>
     </> : <div className="bpp-empty"><Users size={20} aria-hidden="true" /><span><b>No people at {brand.name} yet</b><small>Use the AI prompt above, or add someone you know.</small></span><button type="button" className="bpl-btn" onClick={() => onAdd()}><UserPlus size={14} aria-hidden="true" /> Add a person</button></div>}

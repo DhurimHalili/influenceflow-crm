@@ -509,6 +509,8 @@ export interface BrandContact {
   linkedin_url: string;
   /** Where they're based: a country name from the app's list (or free text), "" = not set. */
   country?: string;
+  /** Their city / state inside that country ("Anchorage, Alaska") — pins their time zone (lib/placeZone.ts). "" = not set. */
+  city?: string;
   pipeline_status: EntityStatus;
   date_contacted: string | null;
   notes: string;

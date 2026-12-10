@@ -520,6 +520,77 @@ function offsetMin(zone, ms) {
 	offsetCache.set(key, off);
 	return off;
 }
+//#endregion
+//#region src/lib/placeCountry.ts
+var US_STATES = "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|district of columbia|washington dc|washington d\\.c\\.";
+new Set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split(" "));
+var CA_PROV = "ontario|quebec|québec|british columbia|alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland and labrador|prince edward island";
+var AU_STATES = "new south wales|victoria|queensland|western australia|south australia|tasmania|australian capital territory";
+var UK_PARTS = "england|scotland|wales|northern ireland|greater london|greater manchester";
+new RegExp(`\\b(${US_STATES})\\b`, "i");
+new RegExp(`\\b(${CA_PROV})\\b`, "i");
+new RegExp(`\\b(${AU_STATES})\\b`, "i");
+new RegExp(`\\b(${UK_PARTS})\\b`, "i");
+//#endregion
+//#region src/lib/placeZone.ts
+var PLACES = {
+	US: [
+		"alaska|ak|anchorage|fairbanks|juneau:America/Anchorage",
+		"hawaii|hi|honolulu|maui|oahu:Pacific/Honolulu",
+		"arizona|az|phoenix|tucson|scottsdale|tempe|mesa|chandler:America/Phoenix",
+		"california|ca|los angeles|san francisco|bay area|silicon valley|san diego|san jose|sacramento|oakland|palo alto|santa monica|irvine|mountain view|menlo park|cupertino|sunnyvale|pasadena|burbank|culver city|venice|long beach|fresno|nevada|nv|las vegas|reno|henderson|oregon|or|portland|eugene|washington state|seattle|bellevue|redmond|tacoma|spokane|kirkland:America/Los_Angeles",
+		"colorado|co|denver|boulder|colorado springs|utah|ut|salt lake city|provo|lehi|new mexico|nm|albuquerque|santa fe|montana|mt|wyoming|wy|idaho|id|boise|el paso:America/Denver",
+		"texas|tx|austin|dallas|houston|san antonio|fort worth|plano|illinois|il|chicago|minnesota|mn|minneapolis|st paul|wisconsin|wi|milwaukee|madison|missouri|mo|st louis|kansas city|iowa|ia|des moines|kansas|ks|wichita|nebraska|ne|omaha|oklahoma|ok|oklahoma city|tulsa|arkansas|ar|little rock|louisiana|new orleans|baton rouge|mississippi|ms|alabama|al|birmingham|huntsville|tennessee|tn|nashville|memphis|north dakota|nd|south dakota|sd|pensacola:America/Chicago",
+		"michigan|mi|detroit|ann arbor|grand rapids:America/Detroit",
+		"indiana|in|indianapolis:America/Indiana/Indianapolis",
+		"new york|ny|nyc|brooklyn|manhattan|queens|new jersey|nj|newark|jersey city|hoboken|pennsylvania|pa|philadelphia|pittsburgh|massachusetts|ma|boston|cambridge|connecticut|ct|stamford|rhode island|ri|providence|vermont|vt|new hampshire|nh|maine|me|delaware|de|wilmington|maryland|md|baltimore|district of columbia|dc|d.c.|washington dc|washington d.c.|virginia|va|arlington|richmond|west virginia|wv|north carolina|nc|charlotte|raleigh|durham|south carolina|sc|charleston|georgia|ga|atlanta|savannah|florida|fl|miami|orlando|tampa|jacksonville|fort lauderdale|ohio|oh|columbus|cleveland|cincinnati|kentucky|ky|louisville|knoxville|chattanooga:America/New_York"
+	].join("|"),
+	CA: [
+		"british columbia|bc|vancouver|victoria|surrey|burnaby|kelowna:America/Vancouver",
+		"alberta|ab|calgary|edmonton|northwest territories|yellowknife:America/Edmonton",
+		"saskatchewan|sk|regina|saskatoon:America/Regina",
+		"manitoba|mb|winnipeg:America/Winnipeg",
+		"ontario|on|toronto|ottawa|mississauga|waterloo|hamilton|london ontario|quebec|québec|qc|montreal|montréal|quebec city|laval|gatineau:America/Toronto",
+		"nova scotia|ns|halifax|new brunswick|nb|moncton|fredericton|prince edward island|pei|charlottetown:America/Halifax",
+		"newfoundland|newfoundland and labrador|nl|st. john's|st johns:America/St_Johns",
+		"yukon|yt|whitehorse:America/Whitehorse"
+	].join("|"),
+	AU: [
+		"new south wales|nsw|sydney|newcastle|wollongong|australian capital territory|act|canberra:Australia/Sydney",
+		"victoria|vic|melbourne|geelong:Australia/Melbourne",
+		"queensland|qld|brisbane|gold coast|sunshine coast|cairns:Australia/Brisbane",
+		"south australia|sa|adelaide:Australia/Adelaide",
+		"western australia|wa|perth:Australia/Perth",
+		"tasmania|tas|hobart:Australia/Hobart",
+		"northern territory|nt|darwin:Australia/Darwin"
+	].join("|"),
+	MX: [
+		"baja california|tijuana|mexicali|ensenada:America/Tijuana",
+		"quintana roo|cancun|cancún|playa del carmen|tulum:America/Cancun",
+		"sonora|hermosillo:America/Hermosillo",
+		"chihuahua|ciudad juarez|ciudad juárez:America/Chihuahua"
+	].join("|"),
+	BR: ["amazonas|manaus:America/Manaus", "mato grosso|cuiaba|cuiabá:America/Cuiaba"].join("|"),
+	RU: [
+		"kaliningrad:Europe/Kaliningrad",
+		"yekaterinburg|ekaterinburg|chelyabinsk|perm|tyumen:Asia/Yekaterinburg",
+		"novosibirsk:Asia/Novosibirsk",
+		"krasnoyarsk:Asia/Krasnoyarsk",
+		"irkutsk:Asia/Irkutsk",
+		"vladivostok|khabarovsk:Asia/Vladivostok"
+	].join("|"),
+	ID: ["bali|denpasar|makassar|sulawesi|lombok:Asia/Makassar", "papua|jayapura:Asia/Jayapura"].join("|"),
+	ES: "canary islands|canarias|tenerife|gran canaria|las palmas:Atlantic/Canary",
+	PT: "azores|açores|ponta delgada:Atlantic/Azores"
+};
+new Map(Object.entries(PLACES).map(([code, raw]) => {
+	const m = /* @__PURE__ */ new Map();
+	for (const chunk of raw.match(/[^:]+:[A-Za-z_/-]+/g) || []) {
+		const [names, zone] = chunk.replace(/^\|/, "").split(":");
+		for (const n of names.split("|")) if (n) m.set(n, zone);
+	}
+	return [code, m];
+}));
 new RegExp([
 	"demand generation",
 	"lead gen(eration)?",

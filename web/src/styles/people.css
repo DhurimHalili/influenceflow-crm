@@ -41,6 +41,11 @@
 .bpl-tag.lead { background: color-mix(in srgb, var(--edge) 16%, var(--surface-solid)); color: var(--text); border-color: color-mix(in srgb, var(--edge) 45%, var(--line)); }
 .bpl-tag.senior { color: color-mix(in srgb, var(--warning) 70%, var(--text)); border-color: color-mix(in srgb, var(--warning) 35%, var(--line)); }
 .bpl-tag.place { color: var(--text-soft); max-width: 100%; overflow-wrap: anywhere; }
+/* Their time now: green inside their working hours, muted outside (lib/placeZone.ts pins the zone). */
+.bpl-place-cc { flex: none; padding: 0 4px; border-radius: 5px; background: var(--accent-soft); color: color-mix(in srgb, var(--accent) 75%, var(--text)); font-size: 9.5px; font-weight: 800; letter-spacing: .03em; line-height: 15px; }
+.bpl-tag.clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bpl-tag.clock.open { color: color-mix(in srgb, var(--success) 78%, var(--text)); border-color: color-mix(in srgb, var(--success) 38%, var(--line)); background: color-mix(in srgb, var(--success) 8%, var(--surface-solid)); }
+.bpl-tag.clock.shut { color: var(--text-soft); border-style: dashed; }
 .bpl-tag.deals { color: color-mix(in srgb, var(--accent) 80%, var(--text)); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 
 .bpl-reach { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
@@ -172,6 +177,9 @@ fieldset.rules-grid:disabled .rules-steps { opacity: .6; }
 /* Country missing on a brand person (Autopilot needs it for their working hours) — the hazard-tape yellow */
 .bpl-tag.missing { cursor: pointer; font: inherit; font-size: 10.5px; font-weight: 800; color: color-mix(in srgb, var(--warning) 70%, var(--text)); border: 1px dashed color-mix(in srgb, var(--warning) 65%, var(--line)); background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--warning) 16%, var(--surface-solid)) 0 6px, color-mix(in srgb, var(--warning) 6%, var(--surface-solid)) 6px 12px); }
 .bpl-tag.missing:hover { border-style: solid; }
+/* A quieter ask than "Country missing": the country is known, only its zone isn't. */
+.bpl-tag.missing.soft { background: var(--surface-alt); color: var(--text-soft); border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); font-weight: 700; }
+.bpl-tag.missing.soft:hover { color: var(--text); }
 .bpl-tag.missing:focus-visible { outline: 2px solid var(--warning); outline-offset: 2px; }
 .bpp-missing { container-type: inline-size; position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: start; padding: 13px 14px 13px 18px; border-radius: 14px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line)); background: linear-gradient(100deg, color-mix(in srgb, var(--warning) 13%, var(--surface-solid)), var(--surface-solid) 75%); }
 .bpp-missing::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px; background: repeating-linear-gradient(-45deg, var(--warning) 0 6px, color-mix(in srgb, var(--warning) 30%, var(--text)) 6px 12px); }

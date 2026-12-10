@@ -9,6 +9,7 @@ import { useSessionState } from "../hooks/useSessionState";
 import { aiPrompt, GEMINI_URL, linkedinFor, listAgain, looksProse, readAiPeople, sameBrand, type AiPerson, type AiRead } from "../lib/aiPeople";
 import { isAiPerson, planSync, type SyncRow } from "../lib/aiSync";
 import { copyText } from "../lib/clipboard";
+import { glueDates } from "../lib/utils";
 import type { Brand, BrandContact } from "../types";
 import { useCompanies } from "./CompanyLens";
 import { AiFoundTag } from "./AiFoundTag";
@@ -29,8 +30,6 @@ const KEPT: Record<string, string> = { title: "title", country: "country", regio
 /** A brand person who wrote back: the conversation is real, so an answer never removes them unless you tick them. */
 const ANSWERED = new Set(["replied", "interested", "negotiating", "signed"]);
 const low = (s: string | undefined | null) => String(s || "").trim().toLowerCase();
-/** "October 2026", "Dec 3" never break across lines in the AI's reasons. */
-const glueDates = (s: string) => s.replace(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.? (\d{1,4})\b/g, "$1\u00a0$2");
 
 type Row = SyncRow & { key: string };
 /** A visible change (the rest — the AI's order inside a group, its note — is saved quietly with them). */
@@ -111,8 +110,8 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
         const { p } = r;
         made.push(data.addContact({
           brand_id: brand.id, first_name: p.first, last_name: p.last, title: p.title, email: p.email, linkedin_url: r.plan.got?.linkedin || "",
-          country: p.country, scope: p.covers.slice(0, 80), pipeline_status: "new", date_contacted: null,
-          notes: [p.city ? `Works in ${p.city}.` : "", p.emailSource ? `Email published at ${p.emailSource}` : ""].filter(Boolean).join("\n"), plan: r.plan,
+          country: p.country, city: p.city.slice(0, 80), scope: p.covers.slice(0, 80), pipeline_status: "new", date_contacted: null,
+          notes: p.emailSource ? `Email published at ${p.emailSource}` : "", plan: r.plan,
         }));
       } else if (r.kind === "update") {
         // Unticked: they stay exactly as they are.

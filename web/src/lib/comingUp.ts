@@ -3,12 +3,14 @@
 // today"): the follow-ups that are not due YET but will be — later today at a clock time, and on the next
 // follow-up day. "Follow up now" stays what it is (due now); this is what comes after it.
 //
-//   • Later today: every-day waits ("Same time") are due at the minute you sent + n × 24 h. Waiting ones whose
-//     moment falls later today, earliest first, with the time.
+//   • ONLY normal-day ("every day", Settings → Follow-up rules) follow-ups (owner, Dec 10 2026 — "influencers are on
+//     business days, why is it showing there? business days, brand or influencer, never show"): those are due at a
+//     minute — the minute you sent + n × 24 h — so "nothing due" at 8 PM can turn into a follow-up at 10 PM, or at
+//     3 AM for a brand in China. Business-day waits, new threads and try-agains are whole days (due from 00:00, already
+//     in "Follow up now" the moment the day starts): never here.
+//   • Later today: the ones whose minute falls later today, earliest first, with the time.
 //   • Next follow-up day: tomorrow — or, when tomorrow is a no-follow-up day (Settings → Weekends), the day they
-//     come back ("Monday"), holding everything due by then: exactly what that day's "Follow up now" will start with.
-//     Business-day waits are whole days, so they only ever show here (due from 00:00); new threads and
-//     try-agains after a no too.
+//     come back ("Monday"), with the time each opens.
 //   • A brand counts per PERSON (each has their own clock): "CookUnity · Rina 5:12 PM".
 //   • Not counted: scheduled emails (they're done), a try-again already scheduled, people away until a date,
 //     covered by a colleague's answer, snoozed, on the Bench, archived, won.
@@ -17,8 +19,9 @@
 // Pure: no React, no network.
 
 import type { Chase, FollowupState } from "./followupEngine.ts";
-import { dayKey, parseDay } from "./days.ts";
+import { dayKey } from "./days.ts";
 
+/** Kept as a type for the tooltip words; only "followup" is listed now (normal-day follow-ups). */
 export type SoonAct = "followup" | "thread" | "again";
 export type Soon = {
   type: "creator" | "brand"; id: string; name: string;
@@ -52,24 +55,17 @@ export type ComingUp = {
 /** The states of one record that can come due: a brand's every person, else the record's own state. */
 const statesOf = (c: Chase): FollowupState[] => (c.type === "brand" && c.lanes?.length ? c.lanes : [c.state]);
 
-/** When this state comes due, or null when nothing will come due by itself (or it is due already). */
+/**
+ * When this state comes due at a minute, or null. Only a normal-day follow-up has a minute (`state.at`, set by the
+ * engine for "every day" rules only); a business-day wait, a new thread or a try-again is a whole day — null.
+ */
 function dueOf(s: FollowupState): { act: SoonAct; day: string; at: string; timed: boolean; nth: number } | null {
-  if (s.cancel) return null;
-  if (s.kind === "waiting") {
-    // A scheduled email is your follow-up, done; a scheduled try-again after a no too.
-    if (s.last.scheduled || s.afterNo || !s.due) return null;
-    const thread = s.next === "new-thread";
-    const timed = !thread && !!s.at;
-    const start = parseDay(s.due);
-    if (!start) return null;
-    return { act: thread ? "thread" : "followup", day: s.due, at: timed ? s.at! : start.toISOString(), timed, nth: thread ? 0 : s.sent ?? s.round };
-  }
-  // Said no: the try-again reminder opens on its day (the denied branch of the engine sets `until`).
-  if (s.kind === "idle" && s.reason === "closed" && s.until) {
-    const start = parseDay(s.until);
-    return start ? { act: "again", day: s.until, at: start.toISOString(), timed: false, nth: 0 } : null;
-  }
-  return null;
+  if (s.cancel || s.kind !== "waiting") return null;
+  // A scheduled email is your follow-up, done; a scheduled try-again after a no too.
+  if (s.last.scheduled || s.afterNo || s.next === "new-thread" || !s.at || !s.due) return null;
+  const at = new Date(s.at);
+  if (Number.isNaN(at.getTime())) return null;
+  return { act: "followup", day: dayKey(at), at: at.toISOString(), timed: true, nth: s.sent ?? s.round };
 }
 
 /**
