@@ -25,7 +25,7 @@ import { awakeAt, planTimes } from "../../../web/src/lib/smartTime.ts";
 import { dayEndIn, dayKeyIn, validZone } from "../../../web/src/lib/zones.ts";
 import { fillTemplate, readAutopilot, readTemplates, roomMap, ROUNDS, type Round } from "../../../web/src/lib/autopilot.ts";
 import { applyStyle, bodyOf as templateBody, claimProblem, styleOf, suggestTemplates, tooSimilar } from "../../../web/src/lib/templateSuggest.ts";
-import { aiAllowed, analyzeStoredFile, bodyOf, drainQueue, gmailAttachment, processCreatorMail, processMyMail, repairAnchors, repairKitLists, sniff, type Fetcher, type FullMessage } from "./intel.ts";
+import { aiAllowed, analyzeStoredFile, bodyOf, confirmFile, drainQueue, gmailAttachment, processCreatorMail, processMyMail, recheckOwners, repairAnchors, repairKitLists, sniff, type Fetcher, type FullMessage } from "./intel.ts";
 
 // Gmail ⇄ CRM sync, for every mailbox a user connected (an agency often runs
 // two or three).
@@ -36,6 +36,7 @@ import { aiAllowed, analyzeStoredFile, bodyOf, drainQueue, gmailAttachment, proc
 //   send        — send an email from one mailbox (optionally as a reply in a thread)
 //   disconnect  — revoke Google access for one mailbox and forget its tokens
 //   analyze_file  — read one saved file with AI now
+//   confirm_file  — "It's theirs": use a file the check left out (its saved reading; no AI unless never read)
 //   download_file — a big attachment kept in Gmail (not in storage), streamed to you
 //   rescan_creator — go through one influencer's emails again for kits and prices
 //   cancel_scheduled — cancel one of your scheduled sends (moves it to Gmail's Trash; needs gmail.modify)
@@ -1720,6 +1721,9 @@ async function readMailbox(admin: Admin, row: TokenRow, own: Set<string>, book: 
   if (upkeepDue(60) && Date.now() < deadline - 10_000) await repairKitLists(admin, row.user_id, currency).catch(() => 0);
   // d4. Deals measured from a counter instead of their first asking price: put the % right.
   if (upkeepDue(60) && Date.now() < deadline - 10_000) await repairAnchors(admin, row.user_id).catch(() => 0);
+  // d4b. Files whose owner the AI alone decided before (a name read but refused, no name on a crop): decided again in
+  // code from the saved reading — no AI, no download; each file once, so this normally reads nothing.
+  if (upkeepDue(60) && Date.now() < deadline - 10_000) await recheckOwners(admin, row.user_id, currency).catch(() => 0);
   // d5. Tracked mail that left Gmail since the CRM saw it (Trash / deleted for good) — older mail, a little each run.
   if (upkeepDue(30) && Date.now() < deadline - 10_000) await sweepGone(admin, row.user_id, token, mailbox, deadline - 8_000).catch(() => 0);
 
@@ -2152,6 +2156,12 @@ Deno.serve(async (req) => {
     return json(result, "error" in result && result.error && !("queued" in result) ? 422 : 200);
   }
 
+  if (action === "confirm_file") {
+    if (!validId(input.id)) return json({ error: "Invalid file" }, 400);
+    const result = await confirmFile(admin, userId, input.id, await currencyOf(), fetcherFor).catch(() => ({ error: "Couldn't use the file — try again." }));
+    return json(result, "error" in result && result.error ? 422 : 200);
+  }
+
   if (action === "download_file") {
     if (!validId(input.id)) return json({ error: "Invalid file" }, 400);
     const { data: file } = await admin.from("creator_files").select("filename, mime, storage, gmail_id, part_id, mailbox").eq("id", input.id).eq("user_id", userId).maybeSingle();
@@ -2173,6 +2183,8 @@ Deno.serve(async (req) => {
     const currency = await currencyOf();
     const budget = { files: 10, ai: 6, bytes: 30 * 1024 * 1024 };
     const deadline = Date.now() + 80_000;
+    // Their files the check left out before (no name on a crop, a name read wrongly): decided again first, no AI.
+    const used = await recheckOwners(admin, userId, currency, input.id).catch(() => 0);
     let files = 0;
     let left = 0;
     for (const row of rows) {
@@ -2184,7 +2196,7 @@ Deno.serve(async (req) => {
     const { count } = await admin.from("email_events").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("entity_id", input.id).eq("direction", "in").is("intel_at", null);
     left = count || 0;
     const { count: total } = await admin.from("email_events").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("entity_id", input.id).eq("direction", "in");
-    return json({ ok: true, files, emails: total || 0, left });
+    return json({ ok: true, files, used, emails: total || 0, left });
   }
 
   if (action === "status") {

@@ -162,16 +162,30 @@ export function AudienceProof({ creator }: { creator: Creator }) {
     toast(took === "replaced" ? `Their ${kitWord(file.kind)} replaced your numbers — “Bring mine back” undoes it` : (res as { verdict?: string })?.verdict || "File checked");
     void load();
   };
+  /** "It's theirs": a file the check left out (no name on it, a name read wrongly) — its numbers are used now. */
+  const confirmTheirs = async (file: Pick<CreatorFile, "id" | "kind">, asked = askForTheirs()) => {
+    setBusy(`ok:${file.id}`);
+    const { data: res, error } = await supabase.functions.invoke("gmail-sync", { body: { action: "confirm_file", id: file.id } });
+    setBusy("");
+    const out = res as { error?: string; verdict?: string; updated?: boolean } | null;
+    if (out?.error || error) return toast(out?.error || `Couldn't use the file — ${navigator.onLine ? "try again in a moment" : "you're offline"}`, "error");
+    const took = await takeFresh(asked);
+    toast(took === "replaced" ? `Their ${kitWord(file.kind)} replaced your numbers — “Bring mine back” undoes it` : out?.updated ? `Using it — ${creator.name}'s numbers from this ${kitWord(file.kind)} are in` : out?.verdict || "File checked");
+    void load();
+  };
+  const canConfirm = (f: CreatorFile) => (f.status === "stored" || f.status === "rejected") && f.storage !== "link" && ["media_kit", "rate_card", "stats_screenshot"].includes(f.kind) && !!f.verdict && !/^(Not used|Too large|Couldn't open)/.test(f.verdict);
+
   const rescan = async () => {
     const asked = askForTheirs();
     setBusy("rescan");
     const { data: res0, error } = await supabase.functions.invoke("gmail-sync", { body: { action: "rescan_creator", id: creator.id } });
     setBusy("");
-    const res = res0 as { files?: number; emails?: number; left?: number; error?: string } | null;
+    const res = res0 as { files?: number; used?: number; emails?: number; left?: number; error?: string } | null;
     if (error || !res || res.error) return toast(res?.error || "Couldn't check their emails right now", "error");
     const took = await takeFresh(asked);
     const kit = took === "replaced" ? " Their kit replaced your numbers — “Bring mine back” undoes it." : mine && (res.files || 0) > 0 ? " Their kit replaces your numbers once it's read." : "";
-    toast((res.files ? `Found ${res.files} new file${res.files === 1 ? "" : "s"} in ${res.emails} email${res.emails === 1 ? "" : "s"}${res.left ? ` — ${res.left} more checked on the next sync` : ""}` : res.emails ? `Checked ${res.emails} email${res.emails === 1 ? "" : "s"} — no new kit${res.left ? `, ${res.left} more on the next sync` : ""}` : "No emails from them yet. If they wrote from another address, add it as their second email.") + kit);
+    const usedNow = res.used ? `Now using ${res.used} of their file${res.used === 1 ? "" : "s"} that ${res.used === 1 ? "was" : "were"} left unchecked. ` : "";
+    toast(usedNow + (res.files ? `Found ${res.files} new file${res.files === 1 ? "" : "s"} in ${res.emails} email${res.emails === 1 ? "" : "s"}${res.left ? ` — ${res.left} more checked on the next sync` : ""}` : res.emails ? `Checked ${res.emails} email${res.emails === 1 ? "" : "s"} — no new kit${res.left ? `, ${res.left} more on the next sync` : ""}` : "No emails from them yet. If they wrote from another address, add it as their second email.") + kit);
     void load();
   };
   const upload = async (picked: File | undefined) => {
@@ -192,10 +206,18 @@ export function AudienceProof({ creator }: { creator: Creator }) {
     const { data: row, error } = await supabase.from("creator_files").insert({ user_id: user.id, creator_id: creator.id, path, filename: picked.name.replace(/[^\w.\- ()]+/g, "_").slice(0, 120), mime, size: bytes.length, sha256: hash, source: "upload" }).select("id, kind").maybeSingle();
     setBusy("");
     if (error && !/duplicate/i.test(error.message)) return toast("Couldn't save the file", "error");
+    if (error) {
+      // The same file is already on their profile (often from their email). You added it again: that says it's theirs.
+      const { data: same } = await supabase.from("creator_files").select("id, kind, status").eq("creator_id", creator.id).eq("sha256", hash).maybeSingle();
+      const was = same as Pick<CreatorFile, "id" | "kind" | "status"> | null;
+      if (was && was.status !== "analyzed") { toast("That file is already here — using it as theirs"); await confirmTheirs(was, askForTheirs()); return; }
+      toast(was?.status === "analyzed" ? "That file is already here and its numbers are in use" : "That file is already here");
+      return void load();
+    }
     // You added it: read it now, and its numbers replace yours without asking.
     const asked = askForTheirs();
     if (row?.id && gmail.ai) { toast("File added — reading it now"); await analyze({ ...(row as { id: string; kind: CreatorFile["kind"] }) } as CreatorFile, asked); return; }
-    toast(error ? "That file is already here" : mine ? "File added — once it's read, its numbers replace yours" : "File added");
+    toast(mine ? "File added — once it's read, its numbers replace yours" : "File added");
     void load();
   };
 
@@ -244,7 +266,7 @@ export function AudienceProof({ creator }: { creator: Creator }) {
         : !files.length ? <p className="muted-copy">Media kits, rate cards and stats screenshots they email you appear here, ready to download.</p>
         : <ul>{files.map((f) => <li key={f.id} className={`pf-${f.status}`}>
           <span className="pf-icon">{f.storage === "link" ? <Link2 size={16} /> : f.mime === "application/pdf" ? <FileText size={16} /> : <FileImage size={16} />}</span>
-          <div className="pf-main"><strong title={f.filename}>{f.filename || "file"}</strong><small><em className={`pf-kind kind-${f.kind}`}>{f.status === "rejected" ? <AlertTriangle size={10} /> : f.status === "analyzed" ? <BadgeCheck size={10} /> : null}{f.storage === "link" ? "Kit link" : KIND_LABEL[f.kind]}</em>{waiting(f) && <em className="pf-kind kind-queue"><Clock3 size={10} />Waiting for AI</em>}{f.source === "gmail" ? `from Gmail${f.mailbox ? ` (${f.mailbox})` : ""}` : "uploaded"} · {relativeTime(f.received_at)}{f.storage !== "link" ? ` · ${kb(f.size)}` : ""}{f.storage === "gmail" ? " · kept in Gmail" : ""}</small>{f.verdict && <p>{f.verdict}</p>}</div>
+          <div className="pf-main"><strong title={f.filename}>{f.filename || "file"}</strong><small><em className={`pf-kind kind-${f.kind}`}>{f.status === "rejected" ? <AlertTriangle size={10} /> : f.status === "analyzed" ? <BadgeCheck size={10} /> : null}{f.storage === "link" ? "Kit link" : KIND_LABEL[f.kind]}</em>{waiting(f) && <em className="pf-kind kind-queue"><Clock3 size={10} />Waiting for AI</em>}{f.source === "gmail" ? `from Gmail${f.mailbox ? ` (${f.mailbox})` : ""}` : "uploaded"} · {relativeTime(f.received_at)}{f.storage !== "link" ? ` · ${kb(f.size)}` : ""}{f.storage === "gmail" ? " · kept in Gmail" : ""}</small>{f.verdict && <p>{f.verdict}</p>}{canConfirm(f) && <button type="button" className="aed-link pf-confirm" title={`Use this file's audience numbers and prices for ${creator.name}`} onClick={() => void confirmTheirs(f)} disabled={!!busy}>{busy === `ok:${f.id}` ? <LoaderCircle size={12} className="spin" aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}It's theirs — use it</button>}</div>
           <div className="pf-actions">{f.status === "stored" && f.storage !== "link" && <button type="button" className="icon-btn" title="Check it with AI" aria-label="Check it with AI" onClick={() => void analyze(f)} disabled={!!busy}>{busy === `ai:${f.id}` ? <LoaderCircle size={15} className="spin" /> : <ScanSearch size={15} />}</button>}<button type="button" className="icon-btn" title={f.storage === "link" ? "Open link" : "Download"} aria-label={`${f.storage === "link" ? "Open" : "Download"} ${f.filename}`} onClick={() => void download(f)} disabled={!!busy}>{busy === `dl:${f.id}` ? <LoaderCircle size={15} className="spin" /> : f.storage === "link" ? <ExternalLink size={15} /> : <Download size={15} />}</button><button type="button" className="icon-btn danger" title="Delete" aria-label={`Delete ${f.filename}`} onClick={() => void remove(f)} disabled={!!busy}><Trash2 size={15} /></button></div>
         </li>)}</ul>}
     </div>

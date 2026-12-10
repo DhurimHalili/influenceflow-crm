@@ -1,5 +1,6 @@
 // Run: deno run --no-check -A supabase/functions/gmail-sync/intel.test.ts
 import { imageSize, looksLikeScreenshot } from "./intel.ts";
+import { storedReading } from "../_shared/ai.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -21,5 +22,16 @@ eq("a signature logo is not", looksLikeScreenshot({ w: 200, h: 80 }), false);
 eq("a thin signature banner is not", looksLikeScreenshot({ w: 600, h: 90 }), false);
 eq("a very wide strip is not", looksLikeScreenshot({ w: 2400, h: 300 }), false);
 eq("unknown size is not", looksLikeScreenshot(null), false);
+
+// A reading saved earlier, applied again by "It's theirs" / the owner re-check (no AI): same checks as a fresh one.
+const saved = { rates: [], audience: { topCountries: [{ country: "United States", pct: 52 }, { country: "United Kingdom", pct: 10 }], ageRanges: [], genderFemalePct: 0, genderMalePct: 0, avgViews: 0, followers: [], engagementRate: 0 }, name_seen: "More Reaxtion", summary: "YouTube Studio age distribution." };
+const back = storedReading("stats_screenshot", saved, "Belongs to someone else (More Reaxtion)");
+eq("saved reading: countries back", back?.audience.topCountries, [{ country: "United States", pct: 52 }, { country: "United Kingdom", pct: 10 }]);
+eq("saved reading: the AI's old 'no' comes from the verdict", back?.belongs, "no");
+eq("saved reading: name kept", back?.nameSeen, "More Reaxtion");
+eq("saved reading: shares over 100 % still dropped", storedReading("stats_screenshot", { audience: { topCountries: [{ country: "US", pct: 80 }, { country: "UK", pct: 40 }] } })?.audience.topCountries, []);
+eq("saved reading: instructions aimed at software stay unused", storedReading("media_kit", saved, "Not used: the file contained instructions aimed at software")?.suspicious, true);
+eq("not a kit → nothing to apply", storedReading("other", saved), null);
+eq("never read → nothing to apply", storedReading("stats_screenshot", null), null);
 
 if (fail) { console.log(`${fail} failed`); Deno.exit(1); } else console.log("all intel tests pass");
