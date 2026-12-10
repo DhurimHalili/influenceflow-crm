@@ -33,7 +33,8 @@ export type StoredPlan = { role: Role; by: "auto" | "you"; why: string; team: st
  * next pasted answer may update or remove them. A field whose value still equals what's here is the AI's to change;
  * one you edited since is yours and stays. role / order / why / between = the AI's own place ("back to the AI's place").
  */
-export type AiGot = { first: string; last: string; title: string; country: string; scope: string; linkedin: string; role: Role; order: number | null; why: string; between?: Between; found?: "list" | "search"; seen?: string };
+/** email: the address the AI gave (published at the brand's domain) — the next answer may replace it while it's still that. */
+export type AiGot = { first: string; last: string; title: string; country: string; scope: string; linkedin: string; role: Role; order: number | null; why: string; between?: Between; found?: "list" | "search"; seen?: string; email?: string };
 
 function readGot(v: unknown): AiGot | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
@@ -44,7 +45,8 @@ function readGot(v: unknown): AiGot | undefined {
   // Who found them (the AI prompt's "found"): your list or the AI's own search, and the page that shows it.
   const found = o.found === "search" || o.found === "list" ? o.found : undefined;
   const seen = found === "search" && typeof o.seen === "string" && /^https:\/\/[^\s<>"]+$/.test(o.seen) ? o.seen.slice(0, 300) : "";
-  return { first: str(o.first, 80), last: str(o.last, 80), title: str(o.title, 200), country: str(o.country, 60), scope: str(o.scope, 80), linkedin: str(o.linkedin, 200), role, order, why: str(o.why, 160), ...(between ? { between } : {}), ...(found ? { found } : {}), ...(seen ? { seen } : {}) };
+  const email = typeof o.email === "string" && /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(o.email) && o.email.length <= 120 ? o.email : "";
+  return { first: str(o.first, 80), last: str(o.last, 80), title: str(o.title, 200), country: str(o.country, 60), scope: str(o.scope, 80), linkedin: str(o.linkedin, 200), role, order, why: str(o.why, 160), ...(between ? { between } : {}), ...(found ? { found } : {}), ...(seen ? { seen } : {}), ...(email ? { email } : {}) };
 }
 
 const str = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n) : "");

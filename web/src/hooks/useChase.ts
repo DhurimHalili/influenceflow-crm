@@ -1,8 +1,9 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { shared } from "../lib/shared";
 import type { Brand, BrandContact, Creator, EmailEvent, Followup, FollowupRules } from "../types";
 import { useData } from "../contexts/DataContext";
 import { chaseList, dueBy, type Chase } from "../lib/followupEngine";
+import { comingUp } from "../lib/comingUp";
 import { dayKey } from "../lib/days";
 import { dayShort, dayWord, followupsPaused, followupsResume, modeOn, normalizeWeekend, sendingPaused, sendingResumes, type DayMode } from "../lib/dayMode";
 import { mailboxesByRecord } from "../lib/mailboxOf";
@@ -12,13 +13,29 @@ import { latestReplies, noVerdict, notInterested, threadsStarted, type NoLevel, 
 export type NoEntry = { verdict: NoVerdict | null; group: NoLevel | "denied"; type: "creator" | "brand"; denied: boolean };
 
 /** Re-render at local midnight so "due today" flips without a reload. One clock for the whole app
- *  (it used to be one timer per row — 400 timers on a long brand list). */
+ *  (it used to be one timer per row — 400 timers on a long brand list).
+ *  The same clock wakes at the next moment a waiting follow-up turns due ("Same time" waits are due at a minute:
+ *  emailed yesterday 5:12 PM → due today 5:12 PM), so it moves into "Follow up now" then — no reload, no download. */
 const dayListeners = new Set<() => void>();
 let currentDay = new Date().toDateString();
+let tick = 0;
+let clockKey = `${currentDay}#0`;
+let wakeAt: number | null = null;
+let wakeTimer = 0;
 let dayTimer = 0;
+const notify = () => { clockKey = `${currentDay}#${tick}`; for (const l of dayListeners) l(); };
 const checkDay = () => {
   const now = new Date().toDateString();
-  if (now !== currentDay) { currentDay = now; for (const l of dayListeners) l(); }
+  if (now !== currentDay) { currentDay = now; tick++; wakeAt = null; notify(); return; }
+  if (wakeAt !== null && Date.now() >= wakeAt) { wakeAt = null; tick++; notify(); }
+};
+/** The lists ask to be re-read at `ms` (epoch) — the next follow-up turning due. One timer, the earliest wins. */
+const wakeOn = (ms: number | null) => {
+  if (ms === wakeAt) return;
+  wakeAt = ms;
+  window.clearTimeout(wakeTimer);
+  // setTimeout can't wait past ~24.8 days; the 30-second check covers anything later (and a sleeping laptop).
+  if (ms !== null) wakeTimer = window.setTimeout(checkDay, Math.min(Math.max(0, ms - Date.now()) + 200, 2_000_000_000));
 };
 // A laptop that slept past midnight, or a tab the browser paused: check again the moment you're back.
 const onBack = () => { if (document.visibilityState !== "hidden") checkDay(); };
@@ -31,11 +48,15 @@ const subscribeDay = (fn: () => void) => {
   }
   return () => {
     dayListeners.delete(fn);
-    if (!dayListeners.size) { window.clearInterval(dayTimer); dayTimer = 0; document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", onBack); }
+    if (!dayListeners.size) { window.clearInterval(dayTimer); dayTimer = 0; window.clearTimeout(wakeTimer); wakeAt = null; document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", onBack); }
   };
 };
 export function useToday() {
   return useSyncExternalStore(subscribeDay, () => currentDay, () => currentDay);
+}
+/** The day plus a counter that moves whenever a waiting follow-up turns due: what the follow-up lists are worked out for. */
+function useClock() {
+  return useSyncExternalStore(subscribeDay, () => clockKey, () => clockKey);
 }
 
 export type DayInfo = {
@@ -79,8 +100,9 @@ function dayInfoFor(weekend: unknown, day: string): DayInfo {
 }
 
 /** Follow-up state of every influencer and brand, by id — worked out once for the whole app per change. */
-const chaseOf = shared((creators: Creator[], brands: Brand[], followups: Followup[], events: EmailEvent[], rules: FollowupRules, _day: string, today: DayInfo, brandRules: FollowupRules, contacts: BrandContact[]) => {
-    const list = chaseList(creators, brands, followups, events, rules, new Date(), brandRules, contacts);
+const chaseOf = shared((creators: Creator[], brands: Brand[], followups: Followup[], events: EmailEvent[], rules: FollowupRules, _clock: string, today: DayInfo, brandRules: FollowupRules, contacts: BrandContact[]) => {
+    const now = new Date();
+    const list = chaseList(creators, brands, followups, events, rules, now, brandRules, contacts);
     const byId = new Map<string, Chase>(list.map((c) => [c.id, c]));
     const dueAll = list.filter((c) => c.state.kind === "due");
     const replyAll = list.filter((c) => c.state.kind === "reply-needed");
@@ -112,16 +134,23 @@ const chaseOf = shared((creators: Creator[], brands: Brand[], followups: Followu
     }
     /** Which mailbox each record is emailed from (where the conversation runs now, and every one that ever wrote). */
     const boxes = mailboxesByRecord(list);
-    return { list, byId, due, reply, cancel, managed, reach, rules, today, parked, parkedIds, no, boxes };
+    /** Coming up: due later today (at a clock time) and by the next follow-up day. On a no-follow-up day the parked
+     *  list already holds all of it, so both stay empty then. */
+    const soon = comingUp(list, now, { nextDay: today.resumeKey, nextWord: today.resume, paused: today.followupsPaused });
+    if (today.followupsPaused) { soon.later = []; soon.next = []; soon.laterIds = new Set(); soon.nextIds = new Set(); }
+    return { list, byId, due, reply, cancel, managed, reach, rules, today, parked, parkedIds, no, boxes, soon };
 });
 
 const NO_EVENTS: EmailEvent[] = [];
 export function useChase() {
   const data = useData();
-  const day = useToday();
+  const clock = useClock();
   const prefs = data.profile.preferences;
   const rules = prefs?.followup_rules || DEFAULT_FOLLOWUP_RULES;
   const brandRules = useMemo(() => (prefs?.brand_followup_rules ? brandRulesOf(prefs) : rules), [prefs, rules]);
   const today = useDayMode();
-  return chaseOf(data.creators, data.brands, data.followups, data.emailEvents || NO_EVENTS, rules, day, today, brandRules, data.contacts);
+  const chase = chaseOf(data.creators, data.brands, data.followups, data.emailEvents || NO_EVENTS, rules, clock, today, brandRules, data.contacts);
+  // Wake the lists the moment the next waiting follow-up turns due (a module timer, not React state: no re-render here).
+  useEffect(() => { wakeOn(chase.soon.wake); }, [chase.soon.wake]);
+  return chase;
 }

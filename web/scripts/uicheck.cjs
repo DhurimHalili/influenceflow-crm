@@ -249,7 +249,7 @@ if (process.env.FIX) {
 // own page, a dropped personal email and a LinkedIn Member row (dropped).
 // v4 (Dec 6 2026): who found each person — Priya the AI found itself (a leadership page), Tobias with no page (not ticked).
 const ai = (o) => ({ name: '', title: '', group: 'top', why: '', title_from: 'apollo', linkedin: '', country: '', city: '', covers: '', covers_from: '', email: '', email_source: '', found: 'list', found_at: '', ...o });
-const AI_LOGI = '```json\n' + JSON.stringify({ kind: 'influenceflow-people', v: 4, company: 'Logitech', domain: 'logitech.com', no_decision_maker: false, people: [
+const AI_LOGI = '```json\n' + JSON.stringify({ kind: 'influenceflow-people', v: 5, company: 'Logitech', domain: 'logitech.com', no_decision_maker: false, people: [
   ai({ name: 'Mary Peppi', title: 'Global Head of Community & Influencers', title_from: 'both', linkedin: 'https://ch.linkedin.com/in/marypeppi', country: 'Switzerland', why: 'Owns the global influencer budget and signs creator deals' }),
   ai({ name: 'Amanda Sanyal-Venkataraman', title: 'Director of Digital Marketing (Social, Creator & Community), Logitech G — Global Creator Programmes, Esports Partnerships and Community Activations across North America and EMEA', linkedin: 'https://www.linkedin.com/in/amandasv', country: 'United States', email: 'asanyal@logitech.com', email_source: 'https://news.logitech.com/media-contacts', why: 'Runs the creator and community programme for Logitech G — the budget for gaming creators sits with her team, and she has spoken about YouTube integrations at two industry events this year' }),
   ai({ name: 'Konstantinos Papadopoulos-Fernández', title: 'Senior Manager, Social Media & Creator Partnerships EMEA', group: 'backup', title_from: 'linkedin', country: 'Greece', why: 'Runs creator partnerships for Europe; can pass us to Mary' }),
@@ -259,7 +259,13 @@ const AI_LOGI = '```json\n' + JSON.stringify({ kind: 'influenceflow-people', v: 
   ai({ name: 'Rita Moss', title: 'Marketing Coordinator', group: 'undecided', between: 'backup_or_drop', country: 'Germany', why: 'Coordinates campaigns; may only pass us on' }),
   ai({ name: 'Bob Nguyen', title: 'Social Media Specialist', group: 'backup', email: 'bob@gmail.com', email_source: 'https://x.com' }),
   ai({ name: 'LinkedIn Member', title: 'Marketing Coordinator', group: 'backup' }),
+], removed: [
+  // v5 (Dec 10 2026): who the AI took off since its last answer, and why — a long reason, and an emailed person.
+  { name: 'Theodora Vasquez-Lindqvist-Oyelaran', why: 'Her maternity cover ended in October 2026; LinkedIn now shows a Consumer PR role at another company' },
+  { name: 'Sam Ortiz', why: 'Runs owned social accounts, not paid creator deals' },
 ] }, null, 2) + '\n```';
+// The AI answered in words instead of the list (Dec 10 2026 — CookUnity): pasted on Logitech G.
+const AI_PROSE = 'Based on the profiles you shared, here is my recommendation for Logitech G: keep Mary Peppi and Amanda as top — they run creator partnerships. Konstantinos is a good backup. Delete Rita Moss (coordinator) and Bob Nguyen (left the company). Should I update the list?';
 const AI_CUT = '```json\n{"kind":"influenceflow-people","v":2,"company":"Razer","domain":"razer.com","no_decision_maker":true,"people":[{"name":"Jane Doe","title":"Customer Support Lead","group":"backup","country":"Singapore"},{"name":"Mark Lee","title":"Executive Assis';
 const spendReport = { ok: true, cfg: { paid: !process.env.FREEPLAN, monthly: 10 }, freeWorth: 1.284, keys: { free: 1, paid: true }, month: 3.4217, today: 0.2135, searches: 1240, freeSearches: 5000, searchStop: 4900, brave: 212, braveCap: 950, ceiling: 0.88, days: 31, elapsed: 1, projected: 7.9, byDay: {}, tasks: { listen: { month: 1.92, today: 0.11, calls: 312 }, prices: { month: 0.71, today: 0.05, calls: 88 }, kits: { month: 0.44, today: 0.02, calls: 12 }, site_find: { month: 0.21, today: 0.02, calls: 140 }, people: { month: 0.1, today: 0.01, calls: 9 }, replies: { month: 0.04, today: 0, calls: 1203 } }, models: Object.fromEntries([['prices', 'Prices in emails', 'high', 'gemini-3.8-flash', 0.75, 3.75], ['kits', 'Media kits & rate cards', 'high', 'gemini-3.8-flash', 0.75, 3.75], ['replies', 'Reading replies (yes / no)', 'high', 'gemini-3.5-flash-lite', 0.3, 2.5], ['people', 'Finding & ranking people', 'high', 'gemini-3.5-flash-lite', 0.3, 2.5], ['listen', 'Listening to sponsor clips', 'low', 'gemini-3.5-flash-lite', 0.3, 2.5], ['site_find', 'Finding official websites', 'low', 'gemini-3.5-flash-lite', 0.3, 2.5]].map(([k, label, priority, model, i, o]) => [k, { model, ladder: model.includes('lite') ? [model, 'gemini-3.1-flash-lite'] : [model, 'gemini-3.7-flash', 'gemini-3.6-flash'], label, priority, price: { in: i, out: o } }])), blocked: { high: false, low: !!process.env.SLOW } };
 // CLAUDE=own|team|credits|none (Dec 10 2026): the Claude card and spending panel — the owner with their key and team
@@ -368,6 +374,23 @@ if (process.env.MANY) {
     if (i % 5 === 2) events.push({ ...ev('in', i, 'mt1', 'many@mail.com', th), entity_type: 'creator', subject: `Re: ${subject}`, reply_kind: 'no', snippet: 'Not right now, thanks.' });
   }
 }
+// SOON=1 (Dec 10 2026 — "Coming up"): every-day ("Same time") rules; follow-ups that open later today at a clock time
+// and tomorrow, for influencers and for brands (per person). Run with FIXNOW and CLOCK at the same moment, e.g.
+// FIXNOW=2026-12-10T09:00:00+01:00 CLOCK=2026-12-10T09:00:00+01:00. Open /#/app/influencers, /#/app/brands, /#/app/dashboard.
+if (process.env.SOON) {
+  profile.preferences.followup_rules = { gaps: [1, 1, 1], then: 1, gap_unit: 'calendar' };
+  profile.preferences.brand_followup_rules = { gaps: [1, 1, 1], then: 1, gap_unit: 'calendar' };
+  const sc = (id, name) => creators.push({ id, user_id: U, name, contact_email: `${id}@mail.com`, channel_link: `https://youtube.com/@${id}`, niche: 'Tech', avg_views: 42000, platform: 'YouTube', pipeline_status: 'contacted', on_roster: false, date_contacted: iso(now - day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 30 * day), updated_at: iso(now - day), status_updated_at: iso(now - day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'United States', contact_channel: 'email', email_followups: true });
+  const out = (type, id, who, hoursAgo) => events.push({ ...ev('out', hoursAgo / 24, id, who, `so${id}${who.length}`.padEnd(16, '0')), entity_type: type });
+  sc('s1', 'Morning Max'); out('creator', 's1', 's1@mail.com', 20);
+  sc('s2', 'Benchmark Bros — Ultra Long Channel Name For Wrapping Tests'); out('creator', 's2', 's2@mail.com', 16);
+  sc('s3', 'Ana Tech'); out('creator', 's3', 's3@mail.com', 2);
+  sc('s4', 'Six Minutes Sam'); out('creator', 's4', 's4@mail.com', 23.9);
+  const b2 = brands.find((b) => b.id === 'b2'); b2.pipeline_status = 'contacted'; b2.date_contacted = iso(now - day).slice(0, 10);
+  contacts.push(contact('k1', 'b2', 'Greta', 'Hoffmann-Lindqvist', 'Head of Marketing', 'greta@kuchenwerk.de'), contact('k2', 'b9', 'Rina', 'Nagashima', 'Influencer lead', 'rina@brightline.io'), contact('k3', 'b9', 'Jenna', 'Ortiz', 'Partnerships', 'jenna@brightline.io'), contact('k4', 'b10', 'Cam', 'Lee', 'Marketing', 'cam@quietfox.com'));
+  brands.find((b) => b.id === 'b9').pipeline_status = 'contacted'; brands.find((b) => b.id === 'b10').pipeline_status = 'contacted';
+  out('brand', 'b2', 'greta@kuchenwerk.de', 21); out('brand', 'b9', 'rina@brightline.io', 18); out('brand', 'b9', 'jenna@brightline.io', 3); out('brand', 'b10', 'cam@quietfox.com', 1);
+}
 const tables = { inbound_leads: inbound, creator_files: files, creator_brands: creatorBrands, creator_web: creatorWeb, profiles: [profile], brands, brand_contacts: contacts, email_events: events, creators, brand_people: people, campaigns: [{ id: 'k1', user_id: U, brand_id: 'b8', name: 'Atlas Q1', status: 'active', agreed_payment: 12000, archived_at: null, created_at: iso(now - 5 * day), start_date: '', due_date: '', creator_ids: [] }], meetings: [], activities, followups: handLogged };
 
 (async () => {
@@ -403,7 +426,7 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
     await ctx.addInitScript(([u, day]) => { localStorage.setItem(`if.fillwarn.${u}.${day}`, 'off'); }, [U, new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Belgrade' }).format(new Date())]);
     // The AI prompt (Dec 3 2026): an answer pasted on Logitech; Onxmaps gets a cut-off answer for another brand with
     // no decision maker.
-    await ctx.addInitScript(([a, b]) => { sessionStorage.setItem('if.session.ai-answer.b11', JSON.stringify(a)); sessionStorage.setItem('if.session.ai-answer.b15', JSON.stringify(b)); }, [AI_LOGI, AI_CUT]);
+    await ctx.addInitScript(([a, b, c]) => { sessionStorage.setItem('if.session.ai-answer.b11', JSON.stringify(a)); sessionStorage.setItem('if.session.ai-answer.b15', JSON.stringify(b)); sessionStorage.setItem('if.session.ai-answer.b12', JSON.stringify(c)); }, [AI_LOGI, AI_CUT, AI_PROSE]);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));

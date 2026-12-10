@@ -765,7 +765,8 @@ function nextWorkday(from: Date, rules: FollowupRules) {
 
 // ----- whole workspace ------------------------------------------------------------
 
-export type Chase = { type: "creator" | "brand"; id: string; name: string; state: FollowupState; flag: Flag | null };
+/** lanes = a brand's people, each with their own state (who = their name) — what "Coming up" reads per person. */
+export type Chase = { type: "creator" | "brand"; id: string; name: string; state: FollowupState; flag: Flag | null; lanes?: FollowupState[] };
 
 export function chaseList(creators: Creator[], brands: Brand[], followups: Followup[], events: EmailEvent[], rules: FollowupRules, now = new Date(), brandRules: FollowupRules = rules, contacts: BrandContact[] = []): Chase[] {
   const byEntity = new Map<string, EmailEvent[]>();
@@ -787,7 +788,7 @@ export function chaseList(creators: Creator[], brands: Brand[], followups: Follo
         // Everyone else there who needs you too goes on the brand's flag ("Follow up · 2 people").
         const others = owedLanes(lanes).filter((l) => l !== lead).map((l) => ({ who: l.label, act: actOf(l.state)! }));
         const state = others.length && actOf(lead.state) ? { ...lead.state, others } : lead.state;
-        return { type, id: record.id, name: record.name, state, flag: flagFor(state) };
+        return { type, id: record.id, name: record.name, state, flag: flagFor(state), lanes: lanes.map((l) => l.state) };
       }
     }
     const state = followupState({ type, record: record as Creator }, fuByEntity.get(record.id) || [], byEntity.get(record.id) || [], type === "brand" ? brandRules : rules, now);

@@ -1,5 +1,5 @@
 // Run: cd web && node --experimental-strip-types --import ./scripts/ts-hooks.mjs src/lib/aiPeople.test.ts
-import { factsOnly, provenCovers, aiPrompt, linkedinFor, looksAi, readAiPeople, sameBrand, trimWords } from "./aiPeople.ts";
+import { factsOnly, provenCovers, aiPrompt, linkedinFor, listAgain, looksAi, looksProse, readAiPeople, sameBrand, trimWords } from "./aiPeople.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fail++; console.log(ok ? "ok  " : "FAIL", name, ok ? "" : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`); };
@@ -53,7 +53,7 @@ const flag = readAiPeople(`{"kind":"influenceflow-people","no_decision_maker":tr
 eq("no decision maker from the flag alone", [flag.noDecider, flag.people[0].group], [true, "backup"]);
 
 // A market is never taken from where someone lives (owner, Dec 6 2026 — Gemini: Sydney "Digital Marketing Manager" → "ANZ").
-eq("prompt: location is not the market; covers needs a proof", [/Where someone lives or works is NOT the market they run/.test(prompt), /"covers_from"/.test(prompt), /Regional Marketing Manager/.test(prompt), /"Digital Marketing Manager" in Australia covers ""/.test(prompt), /reports to <name>" only when a source says it/.test(prompt), /No "likely", "probably"/.test(prompt), /"v": 4/.test(prompt)], [true, true, true, true, true, true, true]);
+eq("prompt: location is not the market; covers needs a proof", [/Where someone lives or works is NOT the market they run/.test(prompt), /"covers_from"/.test(prompt), /Regional Marketing Manager/.test(prompt), /"Digital Marketing Manager" in Australia covers ""/.test(prompt), /reports to <name>" only when a source says it/.test(prompt), /No "likely", "probably"/.test(prompt), /"v": 5/.test(prompt)], [true, true, true, true, true, true, true]);
 eq("prompt example: Global only with Global in the title", [/"title": "Global Head of Influencer Marketing"[^}]*"covers": "Global",\s*"covers_from": "title"/.test(prompt)], [true]);
 {
   const v3 = readAiPeople(JSON.stringify({ kind: "influenceflow-people", v: 3, company: "Belkin", domain: "belkin.com", people: [
@@ -125,5 +125,26 @@ eq("linkedin: a search link stored before is not 'exact'", linkedinFor({ first: 
 eq("linkedin: a saved link without https still counts", linkedinFor({ first: "Jo", last: "Li", linkedin: "linkedin.com/in/jo-li" }, "X"), { href: "https://www.linkedin.com/in/jo-li", exact: true });
 
 eq("a long reason is cut at a word", trimWords("Runs the creator and community programme for Logitech G and has spoken about YouTube integrations at two events", 60), "Runs the creator and community programme for Logitech G…");
+// ---- updates in the same chat (owner, Dec 10 2026 — CookUnity: he pasted profiles, Gemini answered with an analysis,
+// he said "yes", then it sent 4 people): every follow-up gets the whole list as the block, with "removed" + reasons.
+eq("prompt v5: follow-ups get the whole list, never an analysis", [/never answer with an analysis, a recommendation or a question/.test(prompt), /just answer "yes" \/ "ok"/.test(prompt), /"removed"/.test(prompt), /"v": 5/.test(prompt), /"removed" stays \[\] in a first answer/.test(prompt)], [true, true, true, true, true]);
+const cook = { name: "CookUnity", domain: "cookunity.com" };
+const v5 = readAiPeople(`\`\`\`json
+{"kind":"influenceflow-people","v":5,"company":"CookUnity","domain":"cookunity.com","people":[
+ {"name":"Rina Nagashima","title":"Head of Influencer Marketing","group":"top","found":"list"},
+ {"name":"Jenna Ortiz","title":"Senior Manager, Creator Partnerships","group":"top","found":"list"},
+ {"name":"Cam Lee","title":"Brand Marketing Manager","group":"backup","found":"list"},
+ {"name":"Amanda Ruiz","title":"Partnerships Lead","group":"backup","found":"list"}],
+ "removed":[{"name":"Jessica Buckingham Byrd","why":"Left CookUnity in 2025 — LinkedIn shows her at another company; she likely moved"},
+  {"name":"Candelaria Sigón","reason":"Customer support, not marketing"}, "Serena Rey Francos",
+  {"name":"Rina Nagashima","why":"listed above"}, {"name":"x","why":"no name"}, {"name":"Serena Rey Francos","why":"twice"}]}
+\`\`\``, cook);
+eq("v5: removed people read with their reasons (a hedge cut, a bare name kept, listed / nameless / twice dropped)", v5?.removed.map((r) => [r.name, r.why]), [["Jessica Buckingham Byrd", "Left CookUnity in 2025; LinkedIn shows her at another company"], ["Candelaria Sigón", "Customer support, not marketing"], ["Serena Rey Francos", ""]]);
+eq("v4 and older answers: removed is empty", readAiPeople('{"kind":"influenceflow-people","v":4,"people":[{"name":"Jane Doe","group":"top"}]}', brand)?.removed, []);
+const analysis = "Based on the profiles you shared, here is my recommendation for CookUnity: keep Rina Nagashima and Jenna Ortiz as top — they run creator partnerships. Cam and Amanda are good backups. Delete Jessica Buckingham Byrd (left the company), Candelaria Sigón and Serena Rey Francos. Should I update the list?";
+eq("prose: an analysis instead of the list is caught", [looksProse(analysis, cook), readAiPeople(analysis, cook)], [true, null]);
+eq("prose: short text or junk isn't", [looksProse("yes", cook), looksProse("lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor", cook), looksProse('{"kind":"influenceflow-people"', cook)], [false, false, false]);
+eq("prose: the reply asks for the whole list as the block", [/whole updated list for CookUnity/.test(listAgain("CookUnity")), /code block only/.test(listAgain("CookUnity")), /"removed"/.test(listAgain("CookUnity")), listAgain("<b>x</b>").includes("<")], [true, true, true, false]);
+
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log("all aiPeople tests pass");

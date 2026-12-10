@@ -11,7 +11,7 @@ const P = (name: string, o: Partial<AiPerson> = {}): AiPerson => {
   const [first, ...rest] = name.split(" ");
   return { name, first, last: rest.join(" "), masked: false, title: "", group: "backup", between: "", why: "", titleFrom: "", linkedin: "", country: "", city: "", covers: "", email: "", emailSource: "", found: "", seen: "", ...o };
 };
-const R = (people: AiPerson[], o: Partial<AiRead> = {}): AiRead => ({ company: "Logitech", domain: "logitech.com", people, noDecider: false, dropped: [], cut: false, ...o });
+const R = (people: AiPerson[], o: Partial<AiRead> = {}): AiRead => ({ company: "Logitech", domain: "logitech.com", people, noDecider: false, dropped: [], cut: false, removed: [], ...o });
 /** Someone the AI prompt brought in earlier, as stored. */
 const ai = (id: string, p: AiPerson, order: number, over: Partial<SyncContact> = {}, plan: Partial<StoredPlan> = {}): SyncContact => {
   const got = gotOf(p, order, p.linkedin);
@@ -103,6 +103,39 @@ const noPage = P("Lia Wong", { group: "backup", found: "search" });
 eq("a find with no page takes the first page a later answer gives", gotAfter(sync(R([P("Lia Wong", { group: "backup", found: "search", seen: "https://www.linkedin.com/in/lia" })]), [ai("l", noPage, 0)]).rows[0])?.seen, "https://www.linkedin.com/in/lia");
 eq("saved before answers said (older): takes the answer's word", gotAfter(sync(R([P("Mark Lee", { title: "Brand Manager", group: "backup", found: "search", seen: "https://acme.com/team" })]), [ai("m", mark, 0)]).rows[0])?.found, "search");
 eq("from your list stays yours", gotAfter(sync(R([P("Ana Ruiz", { group: "backup", found: "search", seen: "https://acme.com/team" })]), [ai("a", P("Ana Ruiz", { group: "backup", found: "list" }), 0)]).rows[0])?.found, "list");
+
+// ---- email (owner, Dec 10 2026): the AI's email can be updated like its other fields — never yours, never cleared
+const ana = P("Ana Ruiz", { title: "Partnerships Lead", group: "backup", email: "ana@logitech.com", emailSource: "https://logitech.com/team" });
+const anaSaved = ai("a", ana, 0, { email: "ana@logitech.com" });
+eq("email: the AI's own email is remembered", anaSaved.plan?.got?.email, "ana@logitech.com");
+const newMail = (saved: SyncContact, emailed: string[] = []) => sync(R([P("Ana Ruiz", { title: "Partnerships Lead", group: "backup", email: "ana.ruiz@logitech.com", emailSource: "https://logitech.com/press" })]), [saved], emailed).rows[0];
+const e1 = newMail(anaSaved);
+eq("email: still the AI's and never written to → replaced", e1.kind === "update" ? [e1.patch.email, e1.changes, e1.patch.plan?.got?.email] : e1.kind, ["ana.ruiz@logitech.com", ["new email"], "ana.ruiz@logitech.com"]);
+const e2 = newMail(anaSaved, ["a"]);
+eq("email: you've written to it → kept", e2.kind === "update" || e2.kind === "same" ? [e2.kind === "update" ? e2.patch.email : undefined, e2.kept, (e2.kind === "update" ? e2.patch.plan?.got : e2.c.plan?.got)?.email] : e2.kind, [undefined, ["email"], "ana@logitech.com"]);
+const e3 = newMail(ai("a", P("Ana Ruiz", { title: "Partnerships Lead", group: "backup" }), 0, { email: "a.ruiz@logitech.com" }));
+eq("email: found by Apollo / typed by you → kept", e3.kind === "update" || e3.kind === "same" ? [e3.kind === "update" ? e3.patch.email : undefined, e3.kept] : e3.kind, [undefined, ["email"]]);
+const e4 = sync(R([P("Ana Ruiz", { title: "Partnerships Lead", group: "backup" })]), [anaSaved]).rows[0];
+eq("email: an answer without one never clears it", e4.kind === "update" ? [e4.patch.email, (e4.patch.plan?.got)?.email] : [e4.kind, e4.kind === "same" ? e4.c.plan?.got?.email : null], ["same", "ana@logitech.com"]);
+const e5 = newMail(ai("a", P("Ana Ruiz", { title: "Partnerships Lead", group: "backup" }), 0));
+eq("email: empty → filled, and it becomes the AI's", e5.kind === "update" ? [e5.patch.email, e5.changes, e5.patch.plan?.got?.email] : e5.kind, ["ana.ruiz@logitech.com", ["adds email"], "ana.ruiz@logitech.com"]);
+eq("email: a hand-added person is never touched", newMail(hand("h", "Ana", "Ruiz", "Partnerships Lead", { email: "ana@logitech.com" })).kind, "mine");
+
+// ---- "removed" (v5): the AI says who it took off and why (CookUnity, Dec 10 2026)
+const rina = P("Rina Nagashima", { title: "Head of Influencer Marketing", group: "top" });
+const jess = P("Jessica Buckingham Byrd", { title: "Social Media Manager", group: "backup" });
+const cand = P("Candelaria Sigón", { title: "Community Manager", group: "backup" });
+const sera = P("Serena Rey Francos", { title: "Marketing Associate", group: "backup" });
+const quiet = P("Quinn Park", { title: "Brand Manager", group: "backup" });
+const cookSaved = [ai("r", rina, 0), ai("j", jess, 0, { email: "jess@logitech.com", pipeline_status: "contacted", date_contacted: "2026-12-01" }), ai("c", cand, 1), ai("s", sera, 2, { email: "serena@logitech.com", pipeline_status: "replied", date_contacted: "2026-12-01" }), ai("q", quiet, 3, { email: "quinn@logitech.com", pipeline_status: "contacted", date_contacted: "2026-12-01" }), hand("h", "Hana", "Moe", "CMO")];
+const removed = [{ name: "Jessica Buckingham Byrd", first: "Jessica", last: "Buckingham Byrd", why: "Left in 2025" }, { name: "Candelaria Sigón", first: "Candelaria", last: "Sigón", why: "Community, not creators" }, { name: "Serena Rey Francos", first: "Serena", last: "Rey Francos", why: "Junior" }, { name: "Hana Moe", first: "Hana", last: "Moe", why: "CMO of a big company" }];
+const cs = planSync(R([P("Rina Nagashima", { title: "Head of Influencer Marketing", group: "top" })], { removed }), cookSaved, { brandName: "CookUnity", otherCompany: false, emailed: (c) => c.pipeline_status !== "new", answered: (c) => c.pipeline_status === "replied", at: AT });
+eq("removed: named + emailed, no answer → ticked with the AI's reason; answered → stays; left out unnamed + emailed → stays; hand-added never listed",
+  cs.leaving.map((l) => [l.c.id, l.ask ? "stays" : "removed", l.named, l.why]),
+  [["j", "removed", true, "Left in 2025"], ["c", "removed", true, "Community, not creators"], ["s", "stays", true, "Junior"], ["q", "stays", false, ""]]);
+const maskedRm = planSync(R([P("Rina Nagashima", { group: "top" })], { removed: [{ name: "Jessica B.", first: "Jessica", last: "B.", why: "Left" }] }), [ai("r", rina, 0), ai("j", jess, 0)], { brandName: "CookUnity", otherCompany: false, emailed: () => false, at: AT });
+eq("removed: a hidden last name finds them", maskedRm.leaving.map((l) => [l.c.id, l.named]), [["j", true]]);
+eq("removed: a cut-off answer still removes nobody", planSync(R([P("Rina Nagashima", { group: "top" })], { removed, cut: true }), cookSaved, { brandName: "CookUnity", otherCompany: false, emailed: () => false, at: AT }).leaving, []);
 
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log("all aiSync tests pass");
