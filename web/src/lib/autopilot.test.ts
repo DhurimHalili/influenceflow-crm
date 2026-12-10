@@ -241,6 +241,66 @@ check("shift: 23:30Z on the 16th reads as 00:30 on the 17th (Kosovo wall clock)"
   check("brand pool: queued lane isn't planned twice", run(mail, { queued: new Set(["b1|p:p1"]) }).ready.length, 0);
   check("brand pool: a bounced address is held", run(mail, { bounced: new Set(["anna@acme.com"]) }).held.map((h) => h.why).includes("bounced"), true);
   check("brand templates fill the company", fillTemplate(book[1][0].text, { name: "Anna Berg", company: "Acme" }), "Hi Anna, did this reach Acme?");
+  // On LinkedIn with email reminders off (a DM logged to Anna): her thread began after it → email leads again.
+  const onLi = { ...(brand as object), contact_channel: "linkedin", email_followups: false } as never;
+  const li = (at: string) => ({ id: `li-${at}`, user_id: "u", creator_id: null, brand_id: "b1", contact_id: "p1", kind: "followup", channel: "linkedin", note: "", at });
+  const runLi = (fu: ReturnType<typeof li>[]) => brandAutopilotPool({ brands: [{ brand: onLi, lanes: brandLanes(onLi, [anna] as never, mail as never, fu as never, R, now), answered: brandAnswers("b1", mail as never, fu as never) }], mailboxes: ["me@agency.com"], templates: { ...book, 2: [{ id: "b-2", name: "B2", text: "Any thoughts, {first_name}?" }] } as TemplateBook });
+  check("brand pool: thread begun after your last LinkedIn message → Anna's follow-up goes (the DM was message 1)", runLi([li("2026-10-30T10:00:00")]).ready.map((r) => [r.brand?.to, r.round]), [["anna@acme.com", 2]]);
+  check("brand pool: a LinkedIn message after it → held, another channel", runLi([li("2026-11-03T10:00:00")]).ready.length, 0);
+}
+
+// New threads on another channel (owner, Dec 10 2026 — Nicholas: on WhatsApp with email reminders off, said no in
+// "Its that obvious?", then got the new thread "do they work?"; its 1st follow-up was due, but Autopilot held him as
+// "another channel" and "Send all" skipped him). Email leads again once a thread began after your last WhatsApp.
+{
+  const R = { gaps: [1, 1, 1, 1], then: 2, stop_after: 0, workdays: [1, 2, 3, 4, 5], holidays: [], reach_back_days: 27, thread_cap: 4, new_thread_gap: 27, new_thread_late: 28, new_thread_unit: "calendar" } as FollowupRules;
+  const nick = c("N", { contact_channel: "whatsapp", email_followups: false, status_source: "gmail", status_updated_at: "2026-12-08T20:35:28", lost_at: "2026-11-11T19:35:21" } as Partial<Creator>);
+  const old = [
+    ev("N", "out", "2026-10-20T21:59:00", { thread_id: "A", subject: "Its that obvious?" }), ev("N", "out", "2026-10-22T20:16:13", { thread_id: "A", subject: "Re: Its that obvious?" }),
+    ev("N", "out", "2026-11-03T15:22:40", { thread_id: "A", subject: "Re: Its that obvious?" }), ev("N", "out", "2026-11-11T19:34:29", { thread_id: "A", subject: "Re: Its that obvious?" }),
+    ev("N", "in", "2026-11-11T19:35:21", { thread_id: "A", subject: "Re: Its that obvious?", reply_kind: "no" }),
+  ];
+  const fresh = ev("N", "out", "2026-12-08T20:35:28", { thread_id: "B", subject: "do they work?" });
+  const wa = (at: string): Followup => ({ id: `wa-${at}`, user_id: "u", creator_id: "N", brand_id: null, kind: "followup", channel: "whatsapp", note: "", at } as Followup);
+  const run = (mail: EmailEvent[], fu: Followup[], at: string, who = nick) => {
+    const s = followupState({ type: "creator", record: who }, fu, mail, R, new Date(at));
+    return { s, pool: autopilotPool({ creators: [who], followups: fu, events: mail, states: new Map([["N", s]]), mailboxes: ["me@agency.com"], templates: book({ 1: ["Did this reach you?"], 2: ["Any thoughts?"] }) }) };
+  };
+  const day = run([...old, fresh], [wa("2026-11-05T19:23:44")], "2026-12-10T10:28:00");
+  check("Nicholas: the new thread's 1st follow-up is due…", [day.s.kind, day.s.kind === "due" && day.s.sent], ["due", 1]);
+  check("…and Autopilot sends it in the new thread, not the old one", day.pool.ready.map((r) => [r.id, r.round, r.threadId, r.subject]), [["N", 1, "B", "do they work?"]]);
+  check("…his old no belongs to the old thread: not 'by hand'", [day.pool.byHand.length, day.pool.held.length], [0, 0]);
+  const after1 = run([...old, fresh, ev("N", "out", "2026-12-10T15:00:00", { thread_id: "B", subject: "Re: do they work?" })], [wa("2026-11-05T19:23:44")], "2026-12-14T10:00:00");
+  check("after Autopilot's 1st follow-up there, the 2nd goes too", after1.pool.ready.map((r) => [r.round, r.threadId]), [[2, "B"]]);
+  const backToWa = run([...old, fresh], [wa("2026-11-05T19:23:44"), wa("2026-12-09T12:00:00")], "2026-12-14T10:00:00");
+  check("a WhatsApp message after the thread began hands it back: no email by itself", backToWa.pool.ready.length, 0);
+  const switchOnly = run([ev("N", "out", "2026-12-08T20:35:28", { thread_id: "B", subject: "do they work?" })], [], "2026-12-10T10:28:00", c("N", { contact_channel: "whatsapp", email_followups: true }));
+  check("on WhatsApp with nothing sent there: the switch alone keeps Autopilot off email", [switchOnly.s.kind, switchOnly.pool.held.map((h) => h.why)], ["due", ["other-channel"]]);
+  const remindersOn = run([...old, fresh], [wa("2026-11-05T19:23:44")], "2026-12-10T10:28:00", c("N", { contact_channel: "whatsapp", email_followups: true }));
+  check("on WhatsApp with email reminders on: a thread begun after the last WhatsApp leads too", remindersOn.pool.ready.map((r) => r.threadId), ["B"]);
+  const oldThreadLast = run([...old.slice(0, 4), ev("N", "out", "2026-11-06T10:00:00", { thread_id: "A", subject: "Re: Its that obvious?" })], [wa("2026-11-05T19:23:44")], "2026-11-09T10:00:00", c("N", { contact_channel: "whatsapp", email_followups: true }));
+  check("an email in a thread begun BEFORE the last WhatsApp never goes by itself", oldThreadLast.pool.ready.length, 0);
+  const theyAnswered = run([...old, fresh, ev("N", "in", "2026-12-09T08:00:00", { thread_id: "B", subject: "Re: do they work?" }), ev("N", "out", "2026-12-09T09:00:00", { thread_id: "B", subject: "Re: do they work?" })], [wa("2026-11-05T19:23:44")], "2026-12-14T10:00:00");
+  check("they answered in the new thread → yours to write", theyAnswered.pool.byHand.map((b) => b.why), ["replied"]);
+}
+
+// Many threads with one person (owner: "even if I make 5 or 10000 new threads"): the newest is followed, nothing
+// older counts, and it stays fast (the crossed-follow-up check was quadratic: 2.2 s at 10,000 threads).
+for (const n of [5, 10_000]) {
+  const mail: EmailEvent[] = [];
+  for (let i = 0; i < n; i++) {
+    const at = new Date(Date.UTC(2020, 0, 1) + i * 3_600_000).toISOString();
+    mail.push(ev("M", "out", at, { thread_id: `T${i}`, subject: `Pitch ${i}` }));
+    if (i % 3 === 0) mail.push(ev("M", "in", new Date(Date.parse(at) + 60_000).toISOString(), { thread_id: `T${i}`, reply_kind: i % 2 ? "no" : "" }));
+  }
+  mail.push(ev("M", "out", "2026-12-08T10:00:00", { thread_id: "NEW", subject: "Fresh one" }));
+  const who = c("M");
+  const t0 = performance.now();
+  const s = followupState({ type: "creator", record: who }, [], mail, rules, new Date("2026-12-10T12:00:00"));
+  const p = autopilotPool({ creators: [who], followups: [], events: mail, states: new Map([["M", s]]), mailboxes: ["me@agency.com"], templates: book({ 1: ["Did this reach you?"] }) });
+  const ms = performance.now() - t0;
+  check(`${n} threads: follows the newest, 1st follow-up, Autopilot sends it there`, [s.thread?.active, s.thread?.count, s.kind === "due" && s.sent, p.ready.map((r) => r.threadId)], ["NEW", n + 1, 1, ["NEW"]]);
+  truthy(`${n} threads: under a second (${Math.round(ms)} ms)`, ms < 1000);
 }
 
 if (fail) { console.log(`\n${fail} failed`); process.exit(1); }

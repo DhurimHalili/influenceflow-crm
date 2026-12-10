@@ -25,12 +25,13 @@
 import type { Creator, EmailEvent, Followup } from "../types";
 // For the server (it reads the app's types through here, like followupEngine).
 export type { Creator, EmailEvent, Followup, FollowupRules } from "../types";
-import type { FollowupState, Lane } from "./followupEngine.ts";
+import { emailLeads, type FollowupState, type Lane } from "./followupEngine.ts";
 import { zonesOf } from "./zones.ts";
 import { tldCountry } from "./geo.ts";
 import type { Hours } from "./smartTime.ts";
 import { answerKind, clashWhy, lastQuestion, ownWords, pairFit, questionKind, type QuestionKind } from "./followupPairing.ts";
 import { decodeEntities } from "./entities.ts";
+import { pushTo } from "./pushTo.ts";
 
 export const ROUNDS = [1, 2, 3, 4] as const;
 export type Round = (typeof ROUNDS)[number];
@@ -195,9 +196,9 @@ type PoolInput = {
 /** Everyone due a follow-up today, split into: the CRM can send it / you write it / why neither. */
 export function autopilotPool(input: PoolInput): Pool {
   const byId = new Map<string, EmailEvent[]>();
-  for (const e of input.events) if (e.entity_type === "creator") byId.set(e.entity_id, [...(byId.get(e.entity_id) || []), e]);
+  for (const e of input.events) if (e.entity_type === "creator") pushTo(byId, e.entity_id, e);
   const answers = new Map<string, Answer[]>();
-  const add = (id: string, a: Answer) => answers.set(id, [...(answers.get(id) || []), a]);
+  const add = (id: string, a: Answer) => pushTo(answers, id, a);
   for (const e of input.events) if (e.entity_type === "creator" && e.direction === "in" && (e.reply_kind || "") !== "auto") add(e.entity_id, { at: e.at, thread: e.thread_id || "" });
   for (const f of input.followups) if (f.creator_id && f.kind === "reply") add(f.creator_id, { at: f.at, thread: "" });
   const boxes = new Set(input.mailboxes.map((m) => m.toLowerCase()));
@@ -224,8 +225,9 @@ export function autopilotPool(input: PoolInput): Pool {
     const hold = (why: HoldWhy, mailbox?: string) => out.held.push({ id: c.id, name: c.name, round, why, ...(mailbox ? { mailbox } : {}) });
     if (input.paused) { hold("paused"); continue; }
     if (round < 1 || round > 4) { hold("past-4"); continue; }
-    if (c.contact_channel && c.contact_channel !== "email") { hold("other-channel"); continue; }
-    if (c.email_followups === false || s.last.source !== "gmail" || s.last.channel !== "email" || s.last.dir !== "out") { hold("other-channel"); continue; }
+    // On another channel (or email reminders off): only once email leads again — your newest email thread began
+    // after your last message there (`emailLeads`, the same rule the follow-up clock uses).
+    if (!emailLeads(c, s)) { hold("other-channel"); continue; }
     const mail = yours.filter((e) => !e.scheduled && e.mailbox);
     if (!thread || !mail.length) { hold("no-thread"); continue; }
     if (input.bounced?.has(c.id)) { hold("bounced"); continue; }
@@ -479,7 +481,7 @@ export const newTemplateId = () => `t${Date.now().toString(36)}${Math.random().t
  */
 export function pickWithin<T extends { mailbox: string }>(list: T[], count: number, room: Map<string, number> | null, perBox: Record<string, number> | null = null, seed = 1): T[] {
   const queues = new Map<string, T[]>();
-  for (const r of list) { const m = r.mailbox.toLowerCase(); queues.set(m, [...(queues.get(m) || []), r]); }
+  for (const r of list) { const m = r.mailbox.toLowerCase(); pushTo(queues, m, r); }
   const left = new Map<string, number>();
   for (const m of queues.keys()) {
     let cap = room ? Math.max(0, room.get(m) ?? 0) : Number.POSITIVE_INFINITY;
@@ -578,7 +580,7 @@ export function brandAutopilotPool(input: BrandPoolIn): Pool {
       if (input.paused) { hold("paused"); continue; }
       if (round < 1 || round > 4) { hold("past-4"); continue; }
       if (l.kind === "other" || !l.email) { hold("unsaved"); continue; }
-      if ((b.contact_channel && b.contact_channel !== "email") || b.email_followups === false || s.last.source !== "gmail" || s.last.channel !== "email" || s.last.dir !== "out") { hold("other-channel"); continue; }
+      if (!emailLeads(b, s)) { hold("other-channel"); continue; }
       const mail = yours.filter((e) => !e.scheduled && e.mailbox);
       if (!thread || !mail.length) { hold("no-thread"); continue; }
       if (input.bounced?.has(l.email.toLowerCase())) { hold("bounced"); continue; }
