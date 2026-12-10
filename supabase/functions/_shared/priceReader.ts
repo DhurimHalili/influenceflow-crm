@@ -1,4 +1,5 @@
 import type { RateKey } from "./negotiation.ts";
+import { dealHold, FLOOR, plainYes, refuses, saysYes } from "./dealWords.ts";
 
 // Prices from a creator's email WITHOUT any AI. Strict rules, so a wrong
 // number is far less likely than a missed one, but smart enough to read how
@@ -86,8 +87,9 @@ const moneyClause = (plain: string) => {
 };
 const PER_UNIT = { test: (plain: string) => PER_UNIT_WORDS.test(plain) || /%/.test(moneyClause(plain)) };
 const THEIR_OFFER = /\b(your|you['’]?re|you\s+(offered|proposed|mentioned|said|quoted)|budget|offer(ed)?|too\s+low|below|lowball)\b/i;
-const YES = /\b(works?\s+for\s+(me|us)|that\s+works|(sounds|looks)\s+(good|great|fair|perfect|fine)|(it['’]?s\s+a\s+|we\s+have\s+a\s+)?deal\b|agreed|i\s+agree|we\s+agree|happy\s+(to|with)|(i|we)\s+(can|could|will)\s+(do|go\s+with|accept|work\s+(with|at))|(willing|ready)\s+to\s+(work|go|proceed|move)\s+(at|with|forward|ahead)|let['’]?s\s+(do|go|lock|proceed)|confirm(ed)?|accept(ed)?|fine\s+(by|with)\s+(me|us)|i['’]?m\s+(in|good\s+with|ok(ay)?\s+with)|ok(ay)?\s+(for|with|at)|(reasonable|fair|good|great|solid)\s+(offer|rate|price|deal|number)|open\s+to\s+(mov(e|ing)|go(ing)?|proceed(ing)?)\s+(forward|ahead)|(mov(e|ing)|go(ing)?|proceed(ing)?)\s+(forward|ahead)\s+(at|with|on))\b/i;
-const COUNTER = /\b(but|however|instead|unfortunately|minimum|at\s+least|lowest|can['’]?t|cannot|could\s+not|couldn['’]?t|won['’]?t|would\s+need|need\s+at|if\s+you|unless|counter|how\s+about|what\s+about|could\s+you|would\s+you|not\s+able|unable)\b/i;
+// A yes / a counter / a refusal: see dealWords.ts (negation, conditions, questions, other languages).
+/** "I can't do $1,400" is about YOUR number, never their price — unless it is their floor ("can't go below $700"). */
+const refusal = (sentence: string) => !!refuses(sentence) && !(FLOOR.test(sentence));
 // Numbers that are never prices.
 const STATS = /\b(views?|subs|subscribers?|followers?|impressions?|reach|ctr|retention|watch\s*time|average|avg|engagement|likes?|comments?|plays?|downloads?|listeners?|countr(y|ies)|age[sd]?|years?\s+old|demographics?|male|female)\b|%/i;
 const MONTHS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|q[1-4]|year)\b/i;
@@ -216,7 +218,8 @@ export function readPrices(body: string): PriceReading {
     const hits = clausesOf(sentence, ctx);
     if (!hits.length) continue;
     // "I can do 2 videos for $3,000" from them is their price, not a yes to yours.
-    const yes = YES.test(sentence.replace(/\b(i|we)\s+(can|could)\s+do\b/gi, " ")) && !COUNTER.test(sentence);
+    if (refusal(sentence)) continue;
+    const yes = saysYes(sentence.replace(/\b(i|we)\s+(can|could)\s+do\b/gi, " "));
     const theirs = THEIR_OFFER.test(sentence);
     for (const h of hits) {
       const hit = { ...h, quote: sentence.slice(0, 300) };
@@ -286,11 +289,11 @@ export const saysAmount = (body: string, amount: number) => {
   return false;
 };
 
-/** A short "yes" with no price of its own ("Sounds good!", "Deal, let's do it"). */
-export const isPlainYes = (body: string) => {
-  const own = ownText(body).replace(/\n(thanks|thank you|best|cheers|regards|kind regards)[\s\S]*$/i, "").trim();
-  return own.length > 0 && own.length < 400 && YES.test(own) && !COUNTER.test(own) && !own.includes("?") && Array.from(own.matchAll(MONEY)).length === 0;
-};
+/**
+ * A short "yes" with no price of its own ("Sounds good!", "Deal, let's do it", "Fechado!"). `who` = whose email:
+ * their "I'll get back to you" is still undecided; your "we'll get back to you once we have the details" is the next step.
+ */
+export const isPlainYes = (body: string, who: "them" | "me" = "them") => plainYes(ownText(body), who, (s) => Array.from(s.matchAll(MONEY)).length > 0);
 
 /**
  * The one price of theirs that your plain yes ("Sounds good, looking forward to working together!") answers:
@@ -372,9 +375,10 @@ export function readAgainstOffer(body: string, ctx: { offers: { key: RateKey; am
     const quote = sentence.slice(0, 300);
     const offers = ctx.offers.filter((o) => inCur(o.cur, one.currency));
     const priced = (Object.keys(ctx.asking) as RateKey[]).filter((k) => Number(ctx.asking[k]) > 0 && inCur(ctx.cur?.[k], one.currency));
+    if (refusal(sentence)) continue;
     const same = offers.filter((o) => o.amount === one.amount);
     if (same.length === 1) {
-      if (YES.test(one.plain) && !COUNTER.test(one.plain) && !sentence.includes("?")) agreed.push({ key: same[0].key, amount: one.amount, currency: one.currency, quote });
+      if (saysYes(one.plain) && !sentence.includes("?")) agreed.push({ key: same[0].key, amount: one.amount, currency: one.currency, quote });
       continue;
     }
     if (NOT_FEE.test(one.plain) || STATS.test(one.plain)) continue;
@@ -409,7 +413,7 @@ export function readMine(body: string, theirPrices: Partial<Record<RateKey, numb
   let offer: PriceHit | null = null;
   for (const sentence of sentences(ownText(body))) {
     const plain = withoutDurations(withoutOld(sentence));
-    if (RANGE.test(plain) || PER_UNIT.test(plain)) continue;
+    if (RANGE.test(plain) || PER_UNIT.test(plain) || refusal(sentence)) continue;
     const money = Array.from(plain.matchAll(MONEY));
     if (money.length !== 1) continue;
     const m = money[0].groups || {};
@@ -426,9 +430,11 @@ export function readMine(body: string, theirPrices: Partial<Record<RateKey, numb
     const key = named || (theirs.length === 1 ? theirs[0] : null) || unnamed;
     if (!key) continue;
     const hit = { key, amount, currency: said, quote: sentence.slice(0, 300) };
-    const yes = YES.test(plain) && !COUNTER.test(plain) && !sentence.includes("?");
+    const yes = saysYes(plain) && !sentence.includes("?");
     if (yes && (priced[key] === amount || current[key] === amount)) accepted = accepted || hit;
     else offer = offer || hit;
   }
+  // "We can accept $1,600. Let me confirm with the brand first." — a yes left for later is not a yes yet.
+  if (accepted && dealHold(ownText(body), "me")) return { accepted: null, offer: null };
   return { accepted, offer: accepted ? null : offer };
 }

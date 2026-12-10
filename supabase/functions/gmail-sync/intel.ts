@@ -5,6 +5,7 @@ import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
 import { awaitingYours, backfillList, dropRepeatOffers, isRateCurrency, negotiate, normalizeRateHistory, normalizeRateMeta, offerEvent, openOffers, reanchor, setListPrices, theirPrices, type RateCurrency, type RateEvent, type RateKey, type RateMetaMap, type Rates } from "../_shared/negotiation.ts";
 import { isPlainYes, mentionsMoneyOrAudience, moneyMentions, ownText, readAgainstOffer, readMine, readOffer, readPrices, saysAmount, statesAudience, yesToTheirPrice, type PriceHit } from "../_shared/priceReader.ts";
 import { listPrice } from "../_shared/negotiation.ts";
+import { backsOut, dealHold } from "../_shared/dealWords.ts";
 import { joinReadings } from "../../../web/src/lib/audience.ts";
 
 // What a creator's email adds to their CRM profile:
@@ -372,6 +373,21 @@ class Profile {
     if (stage.status === "roster") patch.on_roster = true;
     const { error } = await this.admin.from("creators").update(patch).eq("id", this.c.id).eq("user_id", this.userId).eq("pipeline_status", row.pipeline_status);
     if (!error) this.activities.push(`Gmail: ${this.c.name} moved to ${stage.status === "roster" ? "Roster" : "Negotiating"} — ${stage.why}`);
+  }
+  /**
+   * They took back a deal Gmail read (owner, Dec 10 2026 — a manager said "we will have to pass on $1,500" days
+   * after Gmail moved them to Roster): back to Negotiating. Only a Roster that Gmail set, from an email newer than
+   * that move and within 3 weeks of it; a Roster or Signed you set yourself is never touched.
+   */
+  async retract(at: string, quote: string) {
+    const { data: row } = await this.admin.from("creators").select("pipeline_status, status_updated_at, status_source, archived_at").eq("id", this.c.id).eq("user_id", this.userId).maybeSingle();
+    if (!row || row.archived_at || row.pipeline_status !== "roster" || row.status_source !== "gmail" || !row.status_updated_at) return false;
+    const since = Date.parse(at) - Date.parse(row.status_updated_at);
+    if (!(since > 0 && since <= 21 * 86_400_000)) return false;
+    const { error } = await this.admin.from("creators").update({ pipeline_status: "negotiating", on_roster: false, status_updated_at: at, status_source: "gmail" }).eq("id", this.c.id).eq("user_id", this.userId).eq("pipeline_status", "roster").eq("status_source", "gmail");
+    if (error) return false;
+    this.activities.push(`Gmail: ${this.c.name} moved back to Negotiating — their email takes the deal back (“${quote}”). If the deal still stands, move them to Roster.`);
+    return true;
   }
 }
 
@@ -770,8 +786,38 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
     }
   }
   const label = fromAi ? "" : "Read by rules: ";
-  if (rules.agreed.length && !aiConfirmed && live) {
-    const why = await rosterHold(ctx, { creator: p.c.name, writer: "creator", subject, body: ownText(text) || text, items: rules.agreed });
+  // A deal is both sides saying yes to the SAME number (owner, Dec 10 2026 — "never Roster just because the system
+  // wasn't good enough"), whoever read it, rules or AI:
+  //   • nothing in the email may refuse or postpone ("I can't do $1,400 … my rate is $2,000", "Sounds good, I'll
+  //     discuss it and get back to you") — then nothing is agreed;
+  //   • their yes must be to a number YOU put on the table (an open offer, the offer in your email just before,
+  //     or a price already agreed). "$2,000 works for me" with no such offer is their price, not a deal.
+  // A number that is your own offer is dropped (it isn't their price); any other becomes their stated price.
+  if (agreed.length) {
+    const own = ownText(text) || text;
+    const hold = dealHold(own, "them");
+    let yours: PriceHit | null | undefined;
+    const mutual = async (x: { key: RateKey; amount: number; currency: string }) => {
+      if (isYourNumber(p, table, x)) return true;
+      if (yours === undefined) {
+        const prev = message.threadId ? await lastBefore(ctx, message) : null;
+        yours = prev && (prev.labelIds || []).includes("SENT") ? readOffer(bodyOf(prev).text) : null;
+      }
+      return !!yours && yours.amount === x.amount && sameCur(yours.currency, x.currency, table.home);
+    };
+    const keep: typeof agreed = [];
+    const drop: typeof agreed = [];
+    for (const x of agreed) (!hold && (await mutual(x)) ? keep : drop).push(x);
+    if (drop.length) {
+      if (live && !historical) p.activities.push(hold ? `Not moved to Roster: ${p.c.name}'s email names ${termsOf(drop)}, but it doesn't close the deal (“${hold}”).` : `${p.c.name} said yes to ${termsOf(drop)} — a price you hadn't offered, so it's kept as their price, not a deal.`);
+      const theirs = drop.filter((x) => !isYourOffer(table, x));
+      stated = [...stated, ...theirs.filter((x) => !stated.some((s) => s.key === x.key))];
+      agreed = keep;
+      p.reach("negotiating", at, "they talked price by email");
+    }
+  }
+  if (rules.agreed.some((r) => agreed.some((a) => a.key === r.key)) && !aiConfirmed && live) {
+    const why = await rosterHold(ctx, { creator: p.c.name, writer: "creator", subject, body: ownText(text) || text, items: rules.agreed.filter((r) => agreed.some((a) => a.key === r.key)) });
     if (why) {
       p.activities.push(heldNote(p.c.name, termsOf(rules.agreed), why));
       agreed = agreed.filter((a) => !rules.agreed.some((r) => r.key === a.key));
@@ -787,9 +833,7 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
   if (!fromAi) p.forget(at, [...stated, ...agreed].map((x) => x.key));
   // "Sounds good, let's do it" to the one price you offered just before = agreed.
   if (!agreed.length && !stated.length && isPlainYes(text) && message.threadId) {
-    const thread = await ctx.get<{ messages?: FullMessage[] }>(`/threads/${message.threadId}?format=full`).catch(() => null);
-    const before = (thread?.messages || []).filter((m) => Number(m.internalDate || 0) < Number(message.internalDate || 0));
-    const last = before[before.length - 1];
+    const last = await lastBefore(ctx, message);
     if (last && (last.labelIds || []).includes("SENT")) {
       const offer = readOffer(bodyOf(last).text);
       const why = offer ? await rosterHold(ctx, { creator: p.c.name, writer: "creator", subject, body: ownText(text) || text, answering: bodyOf(last).text, items: [offer] }) : null;
@@ -802,8 +846,38 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
     }
   }
 
+  // A deal Gmail read before, taken back in this newer email: back to Negotiating.
+  if (!agreed.length && !historical) {
+    const quote = backsOut(ownText(text) || text);
+    if (quote) await p.retract(at, quote);
+  }
+
   await p.save();
   return { files: saved, changes: p.touched ? 1 : 0, deferred };
+}
+
+/** The message just before this one in its thread (one Gmail read, cached for the run of this email). */
+const PREV = new Map<string, FullMessage | null>();
+async function lastBefore(ctx: MailCtx, message: FullMessage): Promise<FullMessage | null> {
+  const key = `${message.threadId}:${message.id}`;
+  if (PREV.has(key)) return PREV.get(key)!;
+  const thread = await ctx.get<{ messages?: FullMessage[] }>(`/threads/${message.threadId}?format=full`).catch(() => null);
+  const before = (thread?.messages || []).filter((m) => Number(m.internalDate || 0) < Number(message.internalDate || 0));
+  const last = before[before.length - 1] || null;
+  if (PREV.size > 200) PREV.clear();
+  PREV.set(key, last);
+  return last;
+}
+const sameCur = (a: string | undefined, b: string | undefined, home: string) => (a || home).toUpperCase() === (b || home).toUpperCase();
+/** One of your open offers, at this amount (and currency) — for this format, or your only offer. */
+const isYourOffer = (table: ReturnType<Profile["table"]>, x: { key: RateKey; amount: number; currency: string }) =>
+  table.offers.some((o) => o.amount === x.amount && sameCur(o.cur, x.currency, table.home) && (o.key === x.key || table.offers.length === 1));
+/** A number you already said yes to or offered: their yes to it closes the deal. */
+function isYourNumber(p: Profile, table: ReturnType<Profile["table"]>, x: { key: RateKey; amount: number; currency: string }) {
+  if (isYourOffer(table, x)) return true;
+  const m = p.meta[x.key];
+  if (m?.status !== "negotiated") return false;
+  return m.fx ? m.fx.amount === x.amount && sameCur(m.fx.cur, x.currency, table.home) : Number(p.rates[x.key]) === x.amount && sameCur(undefined, x.currency, table.home);
 }
 
 /** One of YOUR emails to a creator: an offer (→ Negotiating) or a yes to their price (→ agreed, Roster). */
@@ -830,13 +904,11 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
   } else if (mine.offer) {
     p.offered(mine.offer, at, ctx.message.id, !!ctx.historical);
     p.reach("negotiating", at, `you offered ${mine.offer.amount.toLocaleString("en-US")} by email`);
-  } else if (isPlainYes(text) && ctx.message.threadId) {
+  } else if (isPlainYes(text, "me") && ctx.message.threadId) {
     // "Sounds good, looking forward to working together!" right after their one price = you agreed to it.
-    const thread = await ctx.get<{ messages?: FullMessage[] }>(`/threads/${ctx.message.threadId}?format=full`).catch(() => null);
-    const before = (thread?.messages || []).filter((m) => Number(m.internalDate || 0) < Number(ctx.message.internalDate || 0));
-    const last = before[before.length - 1];
+    const last = await lastBefore(ctx, ctx.message);
     const yes = last && !(last.labelIds || []).includes("SENT") ? yesToTheirPrice(bodyOf(last).text, asking, { current, cur, home }) : null;
-    const held = yes ? await rosterHold(ctx, { creator: p.c.name, writer: "agency", subject, body: ownText(text) || text, answering: bodyOf(last).text, items: [yes] }) : null;
+    const held = yes ? await rosterHold(ctx, { creator: p.c.name, writer: "agency", subject, body: ownText(text) || text, answering: bodyOf(last!).text, items: [yes] }) : null;
     if (yes && held) {
       p.activities.push(`Not moved to Roster: your reply to ${p.c.name} reads as a yes to ${termsOf([yes])}, but the AI double-checked and says it isn't (${held.replace(/\.$/, "")}). If it is, agree the price on their card.`);
     } else if (yes) {
