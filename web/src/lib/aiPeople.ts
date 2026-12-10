@@ -26,7 +26,9 @@ export type AiPerson = {
   seen: string;
 };
 export type AiFound = "list" | "search" | "";
-export type AiRead = { company: string; domain: string; people: AiPerson[]; noDecider: boolean; dropped: string[]; cut: boolean };
+/** Someone the AI took off its list (v5 "removed"), with its reason ("Left CookUnity in 2025 — LinkedIn"). */
+export type AiRemoved = { name: string; first: string; last: string; why: string };
+export type AiRead = { company: string; domain: string; people: AiPerson[]; noDecider: boolean; dropped: string[]; cut: boolean; removed: AiRemoved[] };
 
 /** saved: everyone at the brand now. `mine` = added by hand (the answer never changes them); `email` = has a work email. */
 export type PromptIn = { company: string; domain: string; employees?: number | null; industry?: string; saved: { name: string; title: string; email?: boolean; mine?: boolean; found?: boolean }[] };
@@ -45,12 +47,13 @@ export function aiPrompt(p: PromptIn): string {
   const yours = named.filter((s) => !s.mine).slice(0, 40).map(line);
   const mine = named.filter((s) => s.mine).slice(0, 30).map(line);
   const example = JSON.stringify({
-    kind: AI_KIND, v: 4, company, domain, no_decision_maker: false,
+    kind: AI_KIND, v: 5, company, domain, no_decision_maker: false,
     people: [
       { name: "Jane Doe", title: "Global Head of Influencer Marketing", group: "top", between: "", why: "Runs the creator programme and owns its budget (job post)", title_from: "apollo", linkedin: "https://www.linkedin.com/in/janedoe", country: "Germany", city: "Berlin", covers: "Global", covers_from: "title", email: "", email_source: "", found: "list", found_at: "" },
       { name: "Mark Lee", title: "Digital Marketing Manager", group: "backup", between: "", why: "Senior digital marketer; no market named anywhere", title_from: "linkedin", linkedin: "https://www.linkedin.com/in/marklee", country: "Australia", city: "Sydney", covers: "", covers_from: "", email: "", email_source: "", found: "search", found_at: "https://www.linkedin.com/in/marklee" },
       { name: "Mario Lessie", title: "Head of Brand Partnerships", group: "undecided", between: "top_or_backup", why: "Apollo: Head of Brand Partnerships; LinkedIn: Partnerships Manager", title_from: "apollo", linkedin: "", country: "Italy", city: "Milan", covers: "", covers_from: "", email: "", email_source: "", found: "list", found_at: "" },
     ],
+    removed: [{ name: "Tom Brandt", why: "Left in 2025 — LinkedIn shows him at another company now" }],
   }, null, 2);
   return [
     "You are my influencer-marketing research analyst. My agency sells sponsored YouTube creator videos to brands. For every company I send you, find the people who decide on paid creator / influencer sponsorships and hold that budget — and the best people to try if they don't answer.",
@@ -78,6 +81,7 @@ export function aiPrompt(p: PromptIn): string {
     "",
     "## Every answer is the whole list",
     "Each answer replaces your last one for that company. List everyone who should be in it every time — the people from your earlier answer included, with the same names. Anyone you leave out is removed from my CRM. When I say some people have no email or don't fit, replace only them and send the whole new list again.",
+    "Whenever I come back about a company — I paste their profiles, say someone left or has no email, ask you to check someone, or just answer \"yes\" / \"ok\" to something you suggested — never answer with an analysis, a recommendation or a question. Apply it, then answer with the whole updated list in the code block, exactly as below. Say what changed only inside the block: a person's new title, group or \"why\" in their own entry, and everyone you took off the list since your last answer for this company in \"removed\" with the reason (left the company, wrong team, a duplicate, a better person found…). \"removed\" stays [] in a first answer.",
     "",
     "## Who goes where — decide from the evidence, not from a title list",
     "I need the people whose job is to buy paid creator content (sponsored YouTube videos, integrations, influencer campaigns) and who can approve that spend. Titles mean different things at different companies, so judge every person from what you found: their full profile and current job, the job posts, interviews and who they report to. How brands usually split this work — use it to read the evidence, not as a ranking:",
@@ -107,7 +111,7 @@ export function aiPrompt(p: PromptIn): string {
     "If the company only has support, assistant or unrelated roles — nobody who can approve a sponsorship — write ONE line above the block: \"No decision maker found at <company> — only support or assistant roles.\" Set \"no_decision_maker\": true and list the closest people as \"backup\".",
     "",
     "## Answer format — every time",
-    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 20 words at most — the evidence: what they run and for which product line; a market or a manager only when a source names it. \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work. \"covers\": Global or the market / region their job covers (\"US\", \"Europe\", \"Germany\") — from their title, their own words, a source or a regional title, never from where they live — else \"\"; \"covers_from\": title, profile, web, regional, or \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess. \"found\": list or search (rule 8); \"found_at\": the page for a \"search\" person, else \"\".",
+    "Answer with ONLY this code block: no greeting, no summary, no text before or after it (the \"No decision maker found\" line is the only exception). Valid JSON, no comments, top people first, then backup, then undecided, best first inside each. \"why\": 20 words at most — the evidence: what they run and for which product line; a market or a manager only when a source names it. \"linkedin\": only a real profile link (https://www.linkedin.com/in/…). \"country\" / \"city\": where they work. \"covers\": Global or the market / region their job covers (\"US\", \"Europe\", \"Germany\") — from their title, their own words, a source or a regional title, never from where they live — else \"\"; \"covers_from\": title, profile, web, regional, or \"\". \"email\": only an address you saw published at the company's domain, with that page in \"email_source\" — never a guess. \"found\": list or search (rule 8); \"found_at\": the page for a \"search\" person, else \"\". \"removed\": who you took off since your last answer for this company, each with \"why\" (15 words at most), else [].",
     "```json",
     example,
     "```",
@@ -287,11 +291,39 @@ export function readAiPeople(text: string, brand: { name: string; domain: string
     });
   }
   if (!people.length) return null;
+  // Who the AI took off since its last answer, and why (v5) — only real names; someone it also lists stays listed.
+  const listed = new Set(people.map((p) => fold(p.name)));
+  const removed: AiRemoved[] = [];
+  const rawRemoved = Array.isArray(top.removed) ? top.removed : Array.isArray(top.deleted) ? top.deleted : [];
+  for (const o of rawRemoved.slice(0, 40)) {
+    const r = typeof o === "string" ? { name: o } : o && typeof o === "object" ? (o as Record<string, unknown>) : null;
+    if (!r) continue;
+    const nm = clean(r.name ?? r.full_name, 80).replace(/\s*\(.*?\)\s*/g, " ").replace(/,.*$/, "").replace(/\s+/g, " ").trim();
+    const ws = nm.split(" ");
+    if (ws.length < 2 || !NAME_OK.test(nm) || listed.has(fold(nm)) || removed.some((x) => fold(x.name) === fold(nm))) continue;
+    removed.push({ name: nm, first: ws[0], last: ws.slice(1).join(" "), why: trimWords(factsOnly(clean(r.why ?? r.reason, 300)), 120) });
+  }
   // Top, then Backup, then Undecided — the answer's own order inside each.
   const rank: Record<AiGroup, number> = { top: 0, backup: 1, undecided: 2 };
   people.sort((a, b) => rank[a.group] - rank[b.group]);
-  return { company: clean(top.company ?? top.brand, 80), domain: clean(top.domain, 80), people, noDecider, dropped, cut };
+  return { company: clean(top.company ?? top.brand, 80), domain: clean(top.domain, 80), people, noDecider, dropped, cut, removed };
 }
+
+/**
+ * The AI answered in words — an analysis, a recommendation, a question ("Keep Rina and Jenna as top, delete Jessica…
+ * should I update the list?") — instead of the list (owner, Dec 10 2026: Gemini did that after he pasted profiles).
+ * Nothing is read from it; the card offers the reply that gets the list.
+ */
+export function looksProse(text: string, brand: { name: string }): boolean {
+  const t = normQuotes(String(text || "")).trim();
+  if (t.length < 60 || /^[{[]/.test(t)) return false;
+  const words = (t.match(/\b(keep|kept|delete|remove|removed|drop|recommend|recommendation|top|backup|undecided|decision[- ]?makers?|budget|influencer|creator|partnerships?|list|update|title|left the company|no longer)\b/gi) || []).length;
+  const named = brand.name.trim().length >= 2 && t.toLowerCase().includes(brand.name.trim().toLowerCase());
+  return words >= 3 || (named && words >= 1);
+}
+
+/** What to send the AI when it answered in words: the whole updated list, as the block, nothing else. */
+export const listAgain = (company: string) => `Apply that and send the whole updated list for ${clean(company, 80) || "this company"} as the code block only — everyone who stays (changes inside their entries) and everyone you took off in "removed" with the reason. No analysis, no questions.`;
 
 /** "Logitech" vs "Logitech G": does this answer belong to this brand? */
 export function sameBrand(answer: { company: string; domain: string }, brand: { name: string; domain: string }): boolean {

@@ -12,6 +12,10 @@ import { BenchMark, useBench } from "../components/Bench";
 import { isBenched, movedOnBench } from "../lib/bench";
 import { DayStrip } from "../components/DayBrief";
 import { useChase } from "../hooks/useChase";
+import { soonWhat } from "../lib/comingUp";
+
+/** "tomorrow" → "Tomorrow", "Monday" → "Mon": the agenda's narrow time column. */
+const dayShortWord = (word: string) => (word === "tomorrow" ? "Tomorrow" : word.slice(0, 3));
 import { useGmail } from "../contexts/GmailContext";
 import { CoachCard } from "../components/Coach";
 import { OutreachBoard } from "../components/OutreachBoard";
@@ -102,6 +106,21 @@ export default function DashboardPage() {
     ...creators.filter((c) => c.next_action_date && isTodayDay(c.next_action_date)).map((c) => ({ id: c.id, name: c.name, action: c.next_action || "Follow up", to: `/app/influencers/${c.id}`, type: "creator" as const })),
     ...brands.filter((b) => b.next_action_date && isTodayDay(b.next_action_date)).map((b) => ({ id: b.id, name: b.name, action: b.next_action || "Follow up", to: `/app/brands/${b.id}`, type: "brand" as const })),
   ];
+  // Coming up (owner, Dec 10 2026): follow-ups that turn due later today sit in the agenda at their minute, between
+  // the meetings; the next follow-up day is one line per list. A follow-up leaves here the minute it is due (the
+  // chase clock wakes then) and shows in "Needs attention" instead.
+  const soonLater = chase.soon.later;
+  const soonShown = soonLater.slice(0, 5);
+  const soonMore = soonLater.length - soonShown.length;
+  const soonPage = (items: { type: string }[]) => (items.some((x) => x.type === "creator") ? "/app/influencers" : "/app/brands");
+  const nextCreators = new Set(chase.soon.next.filter((x) => x.type === "creator").map((x) => x.id)).size;
+  const nextBrands = new Set(chase.soon.next.filter((x) => x.type === "brand").map((x) => x.id)).size;
+  // "Ana Tech, Morning Max + 3 more": who the next day starts with, in the order they open.
+  const nextNames = (type: string) => { const names = [...new Set(chase.soon.next.filter((x) => x.type === type).map((x) => x.name))]; return names.length > 2 ? `${names.slice(0, 2).join(", ")} + ${names.length - 2} more` : names.join(", "); };
+  const agenda = [
+    ...todayMeetings.map((meeting, index) => ({ key: `m-${meeting.id}`, at: meeting.starts_at, node: <button key={`m-${meeting.id}`} onClick={() => navigate(`/app/calendar?open=${meeting.id}`)}><div className="agenda-time"><strong>{timeLabel(meeting.starts_at)}</strong><span>{Math.round((new Date(meeting.ends_at).getTime() - new Date(meeting.starts_at).getTime()) / 60000)} min</span></div><i className={`agenda-line line-${index % 3}`} /><div><strong>{meeting.title}</strong><span>{meeting.kind !== "meeting" ? `${meeting.kind === "task" ? "Task" : "Reminder"}${meeting.done ? " · done" : ""}` : meeting.related_type ? `Linked ${meeting.related_type === "creator" ? "influencer" : meeting.related_type}` : "Meeting"}</span></div><ChevronRightIcon /></button> })),
+    ...soonShown.map((x) => ({ key: `s-${x.id}-${x.who}`, at: x.at, node: <button key={`s-${x.id}-${x.who}`} className="agenda-soon" onClick={() => navigate(x.type === "creator" ? `/app/influencers/${x.id}` : `/app/brands/${x.id}`)} title={`Not due yet — ${soonWhat(x)} turns due at ${timeLabel(x.at)}`}><div className="agenda-time"><strong>{timeLabel(x.at)}</strong><span>follow-up</span></div><i className="agenda-line line-soon" /><div><strong>{x.name}</strong><span>{x.who ? `Brand · ${x.who}` : "Influencer"} · {soonWhat(x)} opens</span></div><ChevronRightIcon /></button> })),
+  ].sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
   // Your pipeline never counts anyone on the Bench: each stage is the live people plus a Bench mark for that stage's
   // benched ones (owner, Dec 8 2026 — "5 on Roster, one benched → 4 plus the bench mark 1", the same as the board).
   const live = creators.filter((item) => !isBenched(item));
@@ -210,7 +229,7 @@ export default function DashboardPage() {
         <div className="dash-panel today-panel">
           <div className="panel-heading"><div><span>Today</span><h2>Your agenda</h2></div><Link to="/app/calendar">Calendar <ArrowUpRight size={14} /></Link></div>
           <div className="today-date"><strong>{new Date().toLocaleDateString("en-US", { weekday: "long" })}</strong><span>{new Date().toLocaleDateString("en-US", { month: "long", day: "numeric" })}</span></div>
-          <div className="agenda-list">{todayMeetings.map((meeting, index) => <button key={meeting.id} onClick={() => navigate(`/app/calendar?open=${meeting.id}`)}><div className="agenda-time"><strong>{timeLabel(meeting.starts_at)}</strong><span>{Math.round((new Date(meeting.ends_at).getTime() - new Date(meeting.starts_at).getTime()) / 60000)} min</span></div><i className={`agenda-line line-${index % 3}`} /><div><strong>{meeting.title}</strong><span>{meeting.kind !== "meeting" ? `${meeting.kind === "task" ? "Task" : "Reminder"}${meeting.done ? " · done" : ""}` : meeting.related_type ? `Linked ${meeting.related_type === "creator" ? "influencer" : meeting.related_type}` : "Meeting"}</span></div><ChevronRightIcon /></button>)}{todayActions.map((a) => <button key={`${a.type}-${a.id}`} onClick={() => navigate(a.to)}><div className="agenda-time"><strong>Due</strong><span>today</span></div><i className="agenda-line line-action" /><div><strong>{a.action}</strong><span>{a.type === "creator" ? "Influencer" : "Brand"} · {a.name}</span></div><ChevronRightIcon /></button>)}{!todayMeetings.length && !todayActions.length && <div className="agenda-empty"><CalendarDays /><strong>No meetings today</strong><span>Use the quiet time to move a deal forward.</span><Link to="/app/calendar?new=1">Schedule a meeting</Link></div>}</div>
+          <div className="agenda-list">{agenda.map((row) => row.node)}{soonMore > 0 && <button className="agenda-soon" onClick={() => navigate(`${soonPage(soonLater.slice(5))}?follow=later`)}><div className="agenda-time"><strong>+{soonMore}</strong><span>later</span></div><i className="agenda-line line-soon" /><div><strong>{soonMore} more follow-up{soonMore === 1 ? "" : "s"} later today</strong><span>Until {timeLabel(soonLater[soonLater.length - 1].at)} · in the order they open</span></div><ChevronRightIcon /></button>}{todayActions.map((a) => <button key={`${a.type}-${a.id}`} onClick={() => navigate(a.to)}><div className="agenda-time"><strong>Due</strong><span>today</span></div><i className="agenda-line line-action" /><div><strong>{a.action}</strong><span>{a.type === "creator" ? "Influencer" : "Brand"} · {a.name}</span></div><ChevronRightIcon /></button>)}{nextCreators > 0 && <button className="agenda-next" onClick={() => navigate("/app/influencers?follow=next")}><div className="agenda-time"><strong>{dayShortWord(chase.soon.nextWord)}</strong><span>follow-ups</span></div><i className="agenda-line line-next" /><div><strong>{nextCreators} influencer{nextCreators === 1 ? "" : "s"} due {chase.soon.nextWord}</strong><span>{nextNames("creator")}</span></div><ChevronRightIcon /></button>}{nextBrands > 0 && <button className="agenda-next" onClick={() => navigate("/app/brands?follow=next")}><div className="agenda-time"><strong>{dayShortWord(chase.soon.nextWord)}</strong><span>follow-ups</span></div><i className="agenda-line line-next" /><div><strong>{nextBrands} brand{nextBrands === 1 ? "" : "s"} due {chase.soon.nextWord}</strong><span>{nextNames("brand")}</span></div><ChevronRightIcon /></button>}{!todayMeetings.length && !todayActions.length && !agenda.length && <div className="agenda-empty"><CalendarDays /><strong>No meetings today</strong><span>Use the quiet time to move a deal forward.</span><Link to="/app/calendar?new=1">Schedule a meeting</Link></div>}</div>
         </div>
       </section>
 

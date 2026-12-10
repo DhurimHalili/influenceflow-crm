@@ -393,6 +393,15 @@
 
 /* Quick chips */
 .qchip-thread { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+/* Coming up: not due yet — calm (no fill until picked), the clock time in its own small pill. */
+.qchip-soon { border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
+.qchip-soon svg { color: color-mix(in srgb, var(--warning) 80%, var(--text-soft)); }
+.qchip-soon.on { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, var(--surface-solid)); }
+.qchip-soon.on b { background: color-mix(in srgb, var(--warning) 85%, var(--text)); color: var(--surface-solid); }
+.qchip-soon.on svg { color: color-mix(in srgb, var(--warning) 85%, var(--text)); }
+.qchip-next { border-color: color-mix(in srgb, var(--text-soft) 30%, var(--line)); }
+.qchip-next svg { color: var(--text-soft); }
+.qchip-when { margin-left: -1px; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; color: color-mix(in srgb, var(--warning) 60%, var(--text)); background: color-mix(in srgb, var(--warning) 13%, transparent); }
 .qchip-thread svg { color: var(--accent); }
 .qchip-nocontact { border-style: dashed; border-color: color-mix(in srgb, var(--crit-hard) 55%, var(--line)); }
 .qchip-nocontact svg { color: var(--crit-hard); }

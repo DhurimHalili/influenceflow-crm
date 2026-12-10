@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Check, ClipboardPaste, Copy, ExternalLink, Hand, Linkedin, Loader2, Mail, Plus, RefreshCw, Sparkles, Trash2, UserCheck, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, ClipboardPaste, Copy, ExternalLink, Hand, Linkedin, Loader2, Mail, MessageSquareText, Plus, RefreshCw, Sparkles, Trash2, UserCheck, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
@@ -6,7 +6,7 @@ import { useMatch } from "../contexts/MatchContext";
 import { useToast } from "../contexts/ToastContext";
 import { useEmailFinder } from "../hooks/useEmailFinder";
 import { useSessionState } from "../hooks/useSessionState";
-import { aiPrompt, GEMINI_URL, linkedinFor, readAiPeople, sameBrand, type AiPerson, type AiRead } from "../lib/aiPeople";
+import { aiPrompt, GEMINI_URL, linkedinFor, listAgain, looksProse, readAiPeople, sameBrand, type AiPerson, type AiRead } from "../lib/aiPeople";
 import { isAiPerson, planSync, type SyncRow } from "../lib/aiSync";
 import { copyText } from "../lib/clipboard";
 import type { Brand, BrandContact } from "../types";
@@ -25,8 +25,12 @@ import { Avatar } from "./ui";
 const GROUP: Record<AiPerson["group"], { label: string; tone: string }> = { top: { label: "Top", tone: "top" }, backup: { label: "Backup", tone: "backup" }, undecided: { label: "Undecided", tone: "undecided" } };
 const FROM: Record<string, string> = { apollo: "Apollo", linkedin: "LinkedIn", both: "Apollo + LinkedIn", web: "Web" };
 const AUTO_FIND = 12;
-const KEPT: Record<string, string> = { title: "title", country: "country", region: "region", LinkedIn: "LinkedIn", name: "name", "your place": "place" };
+const KEPT: Record<string, string> = { title: "title", country: "country", region: "region", LinkedIn: "LinkedIn", name: "name", email: "email", "your place": "place" };
+/** A brand person who wrote back: the conversation is real, so an answer never removes them unless you tick them. */
+const ANSWERED = new Set(["replied", "interested", "negotiating", "signed"]);
 const low = (s: string | undefined | null) => String(s || "").trim().toLowerCase();
+/** "October 2026", "Dec 3" never break across lines in the AI's reasons. */
+const glueDates = (s: string) => s.replace(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.? (\d{1,4})\b/g, "$1\u00a0$2");
 
 type Row = SyncRow & { key: string };
 /** A visible change (the rest — the AI's order inside a group, its note — is saved quietly with them). */
@@ -63,9 +67,17 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
   const other = read && !sameBrand(read, brand) ? read : null;
   const otherBrand = other ? data.brands.find((b) => !b.archived_at && b.id !== brand.id && sameBrand(other, b)) : undefined;
   // Addresses you've written with at this brand: those people are kept unless you tick them.
-  const wrote = useMemo(() => new Set((data.emailEvents || []).filter((e) => e.entity_type === "brand" && e.entity_id === brand.id).map((e) => low(e.counterpart))), [data.emailEvents, brand.id]);
+  const mail = useMemo(() => (data.emailEvents || []).filter((e) => e.entity_type === "brand" && e.entity_id === brand.id), [data.emailEvents, brand.id]);
+  const wrote = useMemo(() => new Set(mail.map((e) => low(e.counterpart))), [mail]);
+  const heard = useMemo(() => new Set(mail.filter((e) => e.direction === "in").map((e) => low(e.counterpart))), [mail]);
   const emailed = useCallback((c: BrandContact) => c.pipeline_status !== "new" || !!c.date_contacted || (!!c.email.trim() && wrote.has(low(c.email))), [wrote]);
-  const sync = useMemo(() => (read ? planSync(read, contacts, { brandName: brand.name, otherCompany: !!other, emailed }) : null), [read, contacts, brand.name, other, emailed]);
+  const answered = useCallback((c: BrandContact) => ANSWERED.has(c.pipeline_status) || (!!c.email.trim() && heard.has(low(c.email))), [heard]);
+  const sync = useMemo(() => (read ? planSync(read, contacts, { brandName: brand.name, otherCompany: !!other, emailed, answered }) : null), [read, contacts, brand.name, other, emailed, answered]);
+  // The AI answered in words (an analysis, "should I update the list?"): nothing to read — send it the reply that gets the list.
+  const prose = !read && !!text.trim() && looksProse(text, brand);
+  const [askCopied, setAskCopied] = useState(false);
+  useEffect(() => { if (askCopied) { const t = window.setTimeout(() => setAskCopied(false), 2400); return () => window.clearTimeout(t); } }, [askCopied]);
+  const copyAsk = () => void copyText(listAgain(brand.name)).then((ok) => { if (ok) setAskCopied(true); else toast("Couldn't copy — your browser blocked the clipboard", "error"); });
   const rows: Row[] = useMemo(() => (sync?.rows || []).map((r, i) => ({ ...r, key: `${i}:${r.p.name}` })), [sync]);
   // What you unticked in the answer, and which removals you flipped from their default.
   const [off, setOff] = useState<Set<string>>(new Set());
@@ -160,7 +172,12 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
 
     {!read && <div className={`aix-drop${text.trim() ? " bad" : ""}`}>
       <textarea id={`aix-in-${brand.id}`} value={text} onChange={(e) => onPaste(e.target.value)} rows={text.trim() ? 4 : 2} spellCheck={false} placeholder="Paste the AI's answer here" aria-describedby={text.trim() ? `aix-err-${brand.id}` : undefined} />
-      {text.trim() && <p className="aix-err" id={`aix-err-${brand.id}`} role="alert"><AlertTriangle size={14} aria-hidden="true" /><span>That isn't the AI's answer. Copy its whole reply — the block that starts with {"{"} — and paste it here.</span><button type="button" className="bpl-btn ghost" onClick={() => setText("")}>Clear</button></p>}
+      {text.trim() && !prose && <p className="aix-err" id={`aix-err-${brand.id}`} role="alert"><AlertTriangle size={14} aria-hidden="true" /><span>That isn't the AI's answer. Copy its whole reply — the block that starts with {"{"} — and paste it here.</span><button type="button" className="bpl-btn ghost" onClick={() => setText("")}>Clear</button></p>}
+      {prose && <div className="aix-err prose" id={`aix-err-${brand.id}`} role="alert">
+        <MessageSquareText size={15} aria-hidden="true" />
+        <span><b>The AI answered in words, not the list</b><small>Nothing changes from this. Send it the reply below in the same chat, then paste its new answer here.</small><q>{listAgain(brand.name)}</q></span>
+        <div className="aix-err-acts"><button type="button" className="bpl-btn primary" onClick={copyAsk} aria-live="polite">{askCopied ? <><Check size={14} aria-hidden="true" /> Copied</> : <><Copy size={14} aria-hidden="true" /> Copy reply</>}</button><button type="button" className="bpl-btn ghost" onClick={() => setText("")}>Clear</button></div>
+      </div>}
     </div>}
 
     {read && <div className="aix-review">
@@ -201,14 +218,14 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
               {r.kind !== "mine" && (r.kind === "new" ? r.p.email : r.c.email || r.p.email) ? <em className="aix-tag mail" title={r.kind === "new" ? r.p.emailSource : "Saved email — kept"}><Mail size={11} aria-hidden="true" />{r.kind === "new" ? r.p.email : r.c.email || r.p.email}</em> : null}
               <a className={`aix-li${li.exact ? "" : " search"}`} href={li.href} target="_blank" rel="noopener noreferrer" title={li.exact ? "Their LinkedIn profile" : "Search LinkedIn for them"} aria-label={`${r.p.name} on LinkedIn${li.exact ? "" : " (search)"}`}><Linkedin size={13} aria-hidden="true" /></a>
             </span>
-            {r.p.why && r.kind !== "mine" && <p className="aix-why">{r.p.why}</p>}
+            {r.p.why && r.kind !== "mine" && <p className="aix-why">{glueDates(r.p.why)}</p>}
             {unproven(r) && <p className="aix-why warn"><AlertTriangle size={12} aria-hidden="true" />No page shows they work there — check them before you tick.</p>}
           </li>;
         })}</ul>
       </div>)}
       {leaving.length > 0 && <div className="aix-group g-leave">
         <h3><span className="aix-dot g-leave" aria-hidden="true" />Not in this answer<em>{leaving.length}</em></h3>
-        <ul>{leaving.map(({ c, emailed: wroteThem, older, ask }) => {
+        <ul>{leaving.map(({ c, emailed: wroteThem, answered: theyWrote, older, ask, why, named }) => {
           const on = leaveOn(c.id, ask);
           const name = `${c.first_name} ${c.last_name}`.trim() || c.email || "Unnamed";
           return <li key={c.id} className={`aix-row leave${on ? " on" : ""}`}>
@@ -219,9 +236,11 @@ export function AiPeopleCard({ brand, contacts }: { brand: Brand; contacts: Bran
             </label>
             <span className="aix-meta">
               <em className={`aix-tag ${on ? "out" : "stay"}`}>{on ? <><Trash2 size={11} aria-hidden="true" />Removed</> : <><Hand size={11} aria-hidden="true" />Stays</>}</em>
-              {ask && <em className="aix-tag src">{wroteThem ? "You've emailed them — tick to remove" : older ? "Saved before the AI prompt — tick to remove" : ""}</em>}
+              {ask && <em className="aix-tag src">{older ? "Saved before the AI prompt — tick to remove" : theyWrote ? "They answered you — tick to remove" : wroteThem ? "You've emailed them — tick to remove" : ""}</em>}
+              {!ask && named && wroteThem && <em className="aix-tag src">You emailed them · no answer</em>}
               {c.email && <em className="aix-tag mail"><Mail size={11} aria-hidden="true" />{c.email}</em>}
             </span>
+            {named ? <p className="aix-why"><b className="aix-says">AI: </b>{why ? glueDates(why) : "taken off the list (no reason given)"}</p> : <p className="aix-why">Left out of this answer — the AI didn't say why.</p>}
           </li>;
         })}</ul>
       </div>}

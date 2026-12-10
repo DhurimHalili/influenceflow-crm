@@ -256,6 +256,10 @@ kbd { font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1p
 .day-tip li b { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; }
 .day-tip-none { margin: 4px 0 0; color: var(--muted); }
 .agenda-line.line-action { background: var(--cal-action); }
+/* Coming up in the agenda: follow-ups that open later today (at their minute), and the next follow-up day. */
+.agenda-line.line-soon { background: color-mix(in srgb, var(--warning) 75%, transparent); }
+.agenda-line.line-next { background: var(--line-strong); }
+.agenda-list .agenda-next .agenda-time strong { color: var(--text-soft); }
 .momentum-tile em { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Top bar sync status & nav badge ---------- */

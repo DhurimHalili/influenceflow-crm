@@ -406,6 +406,14 @@ button.rp-tier-head:focus-visible { outline: 2px solid var(--accent); outline-of
 .aix-err { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; font-size: 12.5px; color: var(--text); line-height: 1.4; }
 .aix-err > svg { flex: none; color: color-mix(in srgb, var(--warning) 80%, var(--text)); }
 .aix-err > span { flex: 1 1 220px; min-width: 0; }
+/* The AI answered in words: say so, and hand over the reply that gets the list. */
+.aix-err.prose { align-items: flex-start; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--surface-solid)); }
+.aix-err.prose > svg { margin-top: 1px; color: var(--accent); }
+.aix-err.prose > span { display: grid; gap: 3px; }
+.aix-err.prose small { font-size: 12px; color: var(--text-soft); }
+.aix-err.prose q { display: block; margin-top: 4px; padding: 7px 10px; border-radius: 9px; border-left: 3px solid var(--accent); background: var(--surface-alt); font-size: 12px; color: var(--text); quotes: none; overflow-wrap: anywhere; }
+.aix-err-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.aix-says { font-weight: 750; color: var(--text); }
 
 .aix-review { display: grid; gap: 12px; min-width: 0; animation: pf-in .15s ease-out; }
 .aix-warn { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line)); background: color-mix(in srgb, var(--warning) 10%, var(--surface-solid)); }
