@@ -1,7 +1,8 @@
 // Whose API keys a piece of server work runs on.
 //
-// Every member brings their own keys (Settings → Your API keys): YouTube, AI (Gemini, Groq, Cloudflare,
-// OpenRouter) and lookups (Clay, Hunter). The workspace keys set as Supabase secrets are the OWNER's: they
+// Every member brings their own keys (Settings → Your API keys): YouTube, AI (Claude, Gemini, Groq, Cloudflare,
+// OpenRouter) and lookups (Clay, Hunter). One exception: the owner's Claude key is shared with members who have
+// none of their own (while the owner shares it — `teamClaudeKey`), and its spending counts against the owner's cap. The workspace keys set as Supabase secrets are the OWNER's: they
 // serve the owner's work and the server's own housekeeping, never a member's. One function run often works
 // for several members at once (the cron), so the keys travel with the work itself: `asMember(admin, id, fn)`
 // runs `fn` — and everything it awaits — inside that member's key ring (AsyncLocalStorage), and every module
@@ -17,16 +18,21 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { openKey, vaultKey, type Service } from "./memberKeys.ts";
 
-export type Ring = { userId: string; owner: boolean; creds: Record<string, string>; services: Service[]; off?: Set<string> };
+export type Ring = {
+  userId: string; owner: boolean; creds: Record<string, string>; services: Service[]; off?: Set<string>;
+  /** Whose Claude budget this ring spends: "" = the owner's (their key, or the team key they share), else the member's own. */
+  claudePayer?: string;
+};
 
 /**
  * AI privacy (owner, Dec 2026 — "Google can train on the free tier"): each AI provider can be switched off for
  * a member (`preferences.ai_privacy`). Off = its keys read as "" everywhere inside that member's ring, so no
  * module can call it — the rules carry on alone. All on by default.
  */
-export type AiPrivacy = { gemini_free: boolean; gemini_paid: boolean; groq: boolean; cloudflare: boolean; openrouter: boolean };
-export const AI_PRIVACY_DEFAULT: AiPrivacy = { gemini_free: true, gemini_paid: true, groq: true, cloudflare: true, openrouter: true };
+export type AiPrivacy = { anthropic: boolean; gemini_free: boolean; gemini_paid: boolean; groq: boolean; cloudflare: boolean; openrouter: boolean };
+export const AI_PRIVACY_DEFAULT: AiPrivacy = { anthropic: true, gemini_free: true, gemini_paid: true, groq: true, cloudflare: true, openrouter: true };
 const PRIVACY_CREDS: Record<keyof AiPrivacy, string[]> = {
+  anthropic: ["ANTHROPIC_API_KEY"],
   gemini_free: ["GEMINI_API_KEYS", "GEMINI_API_KEY"],
   gemini_paid: ["GEMINI_PAID_API_KEY"],
   groq: ["GROQ_API_KEYS", "GROQ_API_KEY"],
@@ -90,6 +96,7 @@ export function credsFrom(keys: Partial<Record<Service, string[]>>): Record<stri
       if (c.account && c.token) { out.CLOUDFLARE_ACCOUNT_ID = c.account; out.CLOUDFLARE_AI_TOKENS = c.token; out.CLOUDFLARE_AI_TOKEN = ""; }
     } catch { /* unreadable: treated as missing */ }
   }
+  if (list("anthropic").length) out.ANTHROPIC_API_KEY = list("anthropic")[0];
   if (list("hunter").length) out.HUNTER_API_KEY = list("hunter")[0];
   if (list("clay").length) out.CLAY_API_KEY = list("clay")[0];
   if (list("apollo").length) out.APOLLO_API_KEY = list("apollo")[0];
@@ -104,6 +111,31 @@ const rings = new Map<string, { at: number; ring: Promise<Ring> }>();
 const RING_TTL = 30_000;
 /** Forget a member's ring (after they save or remove a key) so the next work reads it fresh. */
 export const forgetRing = (userId: string) => { rings.delete(userId); };
+
+/**
+ * The owner's Claude key for the team (owner, Dec 10 2026: "my Anthropic key is used for everyone unless a member adds
+ * their own"): the owner's own saved key, else the workspace secret — only while the owner shares it
+ * (`preferences.ai_claude.share`, on by default). Spending on it counts against the OWNER's Claude cap.
+ */
+let team: { at: number; key: Promise<string> } | null = null;
+export const forgetTeamKey = () => { team = null; rings.clear(); };
+/** The work running now uses the owner's shared Claude key (a member without their own). */
+export const onTeamClaudeKey = () => { const r = als.getStore(); return !!r && !r.owner && r.claudePayer === "" && !!cred("ANTHROPIC_API_KEY"); };
+function teamClaudeKey(admin: Admin): Promise<string> {
+  if (team && Date.now() - team.at < RING_TTL) return team.key;
+  const key = (async () => {
+    const { data: o } = await admin.from("profiles").select("id, claude:preferences->ai_claude").eq("role", "owner").eq("access", "approved").limit(1).maybeSingle();
+    if (!o?.id) return "";
+    const c = o.claude && typeof o.claude === "object" ? o.claude as Record<string, unknown> : {};
+    if (c.share === false) return "";
+    const { data: row } = await admin.from("member_keys").select("sealed, slot, status").eq("user_id", o.id).eq("service", "anthropic").eq("slot", 0).maybeSingle();
+    const own = row && row.status !== "refused" ? await openKey(vaultKey(admin), o.id, "anthropic", row.sealed, 0) : "";
+    return own || env("ANTHROPIC_API_KEY");
+  })();
+  team = { at: Date.now(), key };
+  key.catch(() => { team = null; });
+  return key;
+}
 
 /** A member's ring: their own keys, opened; the owner also gets the workspace secrets underneath. */
 export function ringFor(admin: Admin, userId: string): Promise<Ring> {
@@ -122,7 +154,14 @@ export function ringFor(admin: Admin, userId: string): Promise<Ring> {
       const plain = await openKey(vk, userId, r.service, r.sealed, r.slot);
       if (plain) (opened[r.service] ||= []).push(plain);
     }
-    return { userId, owner, creds: credsFrom(opened), services: Object.keys(opened) as Service[], off: offCreds(readAiPrivacy(p?.privacy)) };
+    const creds = credsFrom(opened);
+    // Claude: your own key pays for itself; without one, a member works on the owner's shared team key (owner pays).
+    let claudePayer = owner ? "" : userId;
+    if (!owner && !creds.ANTHROPIC_API_KEY) {
+      const shared = await teamClaudeKey(admin).catch(() => "");
+      if (shared) { creds.ANTHROPIC_API_KEY = shared; claudePayer = ""; }
+    }
+    return { userId, owner, creds, services: Object.keys(opened) as Service[], off: offCreds(readAiPrivacy(p?.privacy)), claudePayer };
   })();
   rings.set(userId, { at: Date.now(), ring });
   // A failed read isn't kept: the next call tries again.

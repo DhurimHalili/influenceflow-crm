@@ -1,12 +1,12 @@
-import { Wallet, AlertTriangle, Check, CircleAlert, Cloud, Crosshair, ExternalLink, Eye, EyeOff, Globe, KeyRound, Layers, LockKeyhole, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, Waypoints, Youtube, Zap } from "lucide-react";
+import { Brain, Wallet, AlertTriangle, Check, CircleAlert, Cloud, Crosshair, ExternalLink, Eye, EyeOff, Globe, KeyRound, Layers, LockKeyhole, Plus, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, Waypoints, Youtube, Zap } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useMatch } from "../contexts/MatchContext";
 import { useToast } from "../contexts/ToastContext";
-import { keysCall, readiness, useKeyStatus, type SaveResult, type SavedKey, type Service, type ServiceRow } from "../lib/apiKeys";
+import { keysCall, readiness, useKeyStatus, type ClaudeCard, type SaveResult, type SavedKey, type Service, type ServiceRow } from "../lib/apiKeys";
 import { hasSupabase } from "../lib/supabase";
-import { dateLabel } from "../lib/utils";
+import { dateKeep, dateLabel, timeLabel } from "../lib/utils";
 import { Button } from "./ui";
 import { openKeysNotice } from "../lib/keysNotice";
 
@@ -20,6 +20,7 @@ const INFO: Record<Service, Info> = {
   youtube: { name: "YouTube", icon: Youtube, gives: "Channel stats, video reading in Match, sponsors found in videos", free: "Free: 10,000 units a day per project — enough for ~500 creators with the smart refresh", keyUrl: "https://console.cloud.google.com/apis/library/youtube.googleapis.com", where: <>Google Cloud → new project → enable <b>YouTube Data API v3</b> → Credentials → <b>Create API key</b></>, placeholder: "AIza…" },
   gemini: { name: "Gemini", icon: Sparkles, gives: "Reads prices, media kits and replies · researches brands", free: "Free tier in Google AI Studio", keyUrl: "https://aistudio.google.com/apikey", where: <>Google AI Studio → <b>Get API key</b> → Create</>, placeholder: "AIza…" },
   gemini_paid: { name: "Gemini · pay as you go", icon: Wallet, gives: "Steps in only when your free Gemini key is used up, and for Google's decision model — never on the Free tier plan, never past your monthly cap (Settings → AI spending)", free: "Paid per use · a key from a Google project WITH billing (keep your free key in a project without)", keyUrl: "https://aistudio.google.com/apikey", where: <>AI Studio → <b>Create API key</b> in your billing project → set a <b>Monthly spend cap</b> on its Spend page</>, placeholder: "AIza…" },
+  anthropic: { name: "Claude", icon: Brain, gives: "The main brain: reads prices, replies and media kits first, and double-checks a price the rules read as agreed before a creator moves to Roster", free: "Paid per use · Haiku 5.5 costs $0.10 per million tokens read, $0.50 written · never past your monthly cap (AI spending)", keyUrl: "https://console.anthropic.com/settings/keys", where: <>Claude Console → <b>API keys</b> → <b>Create key</b> · add credits under <b>Billing</b> (and set a spend limit there too)</>, placeholder: "sk-ant-…" },
   groq: { name: "Groq", icon: Zap, gives: "Fast backup reader for emails and images", free: "Free tier", keyUrl: "https://console.groq.com/keys", where: <>GroqCloud → <b>API Keys</b> → Create</>, placeholder: "gsk_…" },
   cloudflare: { name: "Cloudflare", icon: Cloud, gives: "Small decisions (topics, deals) · backup reader", free: "Free: 10,000 neurons a day", keyUrl: "https://dash.cloudflare.com/profile/api-tokens", where: <>My Profile → API Tokens → <b>Create Token</b> with the “Workers AI” template · Account ID is on the Workers AI page</>, placeholder: "Token" },
   openrouter: { name: "OpenRouter", icon: Waypoints, gives: "Backup reader · reads PDFs", free: "Free models available", keyUrl: "https://openrouter.ai/settings/keys", where: <>OpenRouter → Settings → <b>Keys</b> → Create</>, placeholder: "sk-or-…" },
@@ -60,7 +61,8 @@ export function ApiKeysSettings() {
             <Group title="YouTube" note="Without it: no channel stats, no video reading in Match.">
               <ServiceCard row={row("youtube")!} owner={status.owner} onChanged={reload} wide />
             </Group>
-            <Group title="AI reading" note="Any one is enough — Gemini is free. Add more and the CRM moves to the next when one is busy. Without any: rules still read prices, but media kits and unclear replies wait.">
+            <Group title="AI reading" note="Claude reads first, Gemini second, then the free backups — when one is busy or out of credits, the same work moves to the next. Any one is enough. Without any: the rules still read prices, replies and “said no”; media kits and unclear emails wait.">
+              {row("anthropic") && <ServiceCard row={row("anthropic")!} owner={status.owner} onChanged={reload} wide />}
               <div className="lk-grid">{(["gemini", "groq", "cloudflare", "openrouter"] as Service[]).map((s) => <ServiceCard key={s} row={row(s)!} owner={status.owner} onChanged={reload} backup={s !== "gemini"} />)}</div>
               {row("gemini_paid") && <ServiceCard row={row("gemini_paid")!} owner={status.owner} onChanged={reload} wide />}
             </Group>
@@ -87,11 +89,17 @@ export function ServiceCard({ row, owner, onChanged, wide = false, backup = fals
   // The key you need opens ready to paste; backups (Groq, Cloudflare, OpenRouter) wait behind a button.
   // The server's own key that the service refused (or ran dry) counts as broken: the paste box opens for yours.
   const wsBad = row.workspace && !live.length ? row.workspace_status || "" : "";
-  const startOpen = !row.keys.length && (!row.workspace || wsBad === "refused") && (!backup || wsBad === "refused");
+  // Claude is paid per use: its paste box waits behind a button (and a member on the team key needs none).
+  const startOpen = !row.keys.length && (!row.workspace || wsBad === "refused") && (!backup || wsBad === "refused") && row.service !== "anthropic";
   const [form, setForm] = useState<null | { slot: number }>(startOpen ? { slot: -1 } : null);
   useEffect(() => { if (startOpen) setForm((f) => f || { slot: -1 }); }, [startOpen]);
-  const state = (row.keys.some((k) => k.status === "refused") && !live.length) || wsBad === "refused" ? "refused" : (row.keys.some((k) => k.status === "quota" || k.status === "not_enabled") && !live.some((k) => k.status === "ok")) || wsBad === "quota" ? "quota" : live.length ? "ok" : row.workspace ? "workspace" : "off";
-  const pill = { ok: live.length > 1 ? `Connected · ${live.length} keys` : "Connected", refused: wsBad ? "Server key refused" : "Key refused", quota: wsBad ? "Server key out of credits" : "Needs attention", workspace: "Workspace key", off: backup ? "Optional" : "Not connected" }[state];
+  // Claude: the owner's shared team key counts as connected for a member without their own; a key Anthropic paused
+  // (out of credits, rate limited, refused) shows as such — the chain has already moved on to Gemini.
+  const cl = row.claude;
+  const team = !live.length && !!cl?.team;
+  const clBad = cl && cl.health !== "ok" && (live.length || team || row.workspace) ? cl.health : "";
+  const state = (row.keys.some((k) => k.status === "refused") && !live.length) || wsBad === "refused" || clBad === "refused" || clBad === "model" ? "refused" : (row.keys.some((k) => k.status === "quota" || k.status === "not_enabled") && !live.some((k) => k.status === "ok")) || wsBad === "quota" || clBad === "credits" || clBad === "rate" ? "quota" : live.length ? "ok" : team ? "team" : row.workspace ? "workspace" : "off";
+  const pill = { ok: live.length > 1 ? `Connected · ${live.length} keys` : "Connected", refused: clBad === "model" ? "Model not open" : wsBad ? "Server key refused" : "Key refused", quota: clBad === "credits" ? "Out of credits" : clBad === "rate" ? "Busy · rate limited" : wsBad ? "Server key out of credits" : "Needs attention", workspace: "Workspace key", team: "Team key", off: backup ? "Optional" : "Not connected" }[state];
   const after = async (msg: string) => { if (msg) toast(msg, "success"); await onChanged(); void m.refreshStatus(); };
   const extra = form && row.service === "youtube" && (form.slot > 0 || (form.slot === -1 && row.keys.length > 0));
 
@@ -103,6 +111,9 @@ export function ServiceCard({ row, owner, onChanged, wide = false, backup = fals
     </header>
 
     {row.usage && (row.keys.length > 0 || row.workspace) && <YoutubeMeter usage={row.usage} />}
+    {cl && (live.length > 0 || team || row.workspace) && <ClaudeMeter c={cl} team={team} />}
+    {clBad && <ClaudeWarn c={cl!} team={team} />}
+    {team && !form && <p className="lk-note">You're on the owner's Claude key — it reads your mail first and the owner pays, inside their monthly cap. Add your own key to use your own credits instead.</p>}
     {row.keys.map((k) => <KeyRow key={k.slot} k={k} row={row} multi={row.max > 1} replacing={form?.slot === k.slot} onReplace={() => setForm({ slot: k.slot })} onChanged={after} />)}
     {wsBad === "refused" && <p className="lk-warn" role="status">{info.name} stopped accepting the key set on the server, so {info.name} lookups are paused. Paste your own key below — it's checked first and used instead from then on.</p>}
     {wsBad === "quota" && <p className="lk-warn" role="status">The {info.name} key set on the server is out of credits{row.paused_until ? ` until ${dateLabel(row.paused_until)}` : ""}. Add your own key to keep going now.</p>}
@@ -110,7 +121,7 @@ export function ServiceCard({ row, owner, onChanged, wide = false, backup = fals
 
     {form ? <KeyForm service={row.service} slot={form.slot} replacing={form.slot >= 0} extra={!!extra} canCancel={row.keys.length > 0 || row.workspace} onCancel={() => setForm(null)} onSaved={async (r) => { setForm(null); await after(`${info.name} connected${r.label ? ` · ${r.label}` : ""}${r.left !== null ? ` · ${r.left} credits left` : ""}`); }} />
       : <div className="lk-actions">
-        {!row.keys.length && <Button size="sm" variant={wsBad ? "primary" : "secondary"} onClick={() => setForm({ slot: -1 })}><KeyRound size={13} /> {wsBad ? `Paste a new ${info.name} key` : row.workspace ? "Use my own key" : backup ? `Add ${info.name}${row.service === "clay" ? "" : " as a backup"}` : `Add ${info.name} key`}</Button>}
+        {!row.keys.length && <Button size="sm" variant={wsBad ? "primary" : "secondary"} onClick={() => setForm({ slot: -1 })}><KeyRound size={13} /> {wsBad ? `Paste a new ${info.name} key` : row.workspace || row.claude?.team ? "Use my own key" : backup ? `Add ${info.name}${row.service === "clay" ? "" : " as a backup"}` : `Add ${info.name} key`}</Button>}
         {row.max > 1 && row.keys.length > 0 && row.keys.length < row.max && <Button size="sm" variant="ghost" onClick={() => setForm({ slot: -1 })}><Plus size={13} /> Add another key</Button>}
       </div>}
   </article>;
@@ -208,6 +219,33 @@ function KeyForm({ service, slot, replacing, extra, canCancel, onCancel, onSaved
       {canCancel && <Button size="sm" variant="ghost" type="button" onClick={() => { setValue(""); setAccount(""); onCancel(); }} disabled={busy}>Cancel</Button>}
     </div>
   </form>;
+}
+
+const usd = (n: number) => (n === 0 ? "$0" : n < 0.01 ? "<$0.01" : n < 10 ? `$${n.toFixed(2)}` : `$${Math.round(n).toLocaleString("en-US")}`);
+
+/** Claude this month against the payer's cap (yours, or the owner's when you're on the team key). */
+function ClaudeMeter({ c, team }: { c: ClaudeCard; team: boolean }) {
+  if (c.month === null || !c.cap) return null;
+  const pct = Math.min(100, (c.month / c.cap) * 100);
+  const hot = pct >= 80;
+  return <div className={`ak-meter${hot ? " hot" : ""}`} role="img" aria-label={`Claude this month: ${usd(c.month)} of ${usd(c.cap)}${team ? ", the owner's cap" : ""}`}>
+    <div className="ak-meter-top"><b>{usd(c.month)}</b><span>of {usd(c.cap)} this month{team ? " · owner's cap" : ""}</span></div>
+    <div className="ak-meter-bar"><i style={{ width: `${pct}%` }} /></div>
+    <small>{pct >= 100 ? "This month's cap is reached — Gemini and the free AIs answer until the 1st." : hot ? "Background checks have paused, so prices and replies keep their share." : <>Each answer is priced from Anthropic's own count. <Link to="/app/settings#ai-spend" className="text-link">Cap and details</Link></>}</small>
+  </div>;
+}
+
+/** Why the Claude key in use is paused, and what to do. */
+function ClaudeWarn({ c, team }: { c: ClaudeCard; team: boolean }) {
+  // Back today: the time ("4:05 PM"); later: the date. Never broken over two lines.
+  const ms = c.paused_until ? new Date(c.paused_until).getTime() - Date.now() : 0;
+  const until = !c.paused_until ? "" : ms < 20 * 3600_000 ? timeLabel(c.paused_until).replace(/ /g, "\u00a0") : dateKeep(c.paused_until);
+  const whose = team ? "The owner's Claude key" : "Your Claude key";
+  const text = c.health === "credits" ? `${whose} is out of credits${team ? " — the owner can top it up in the Claude Console (Billing)" : " — add credits in the Claude Console → Billing"}. Gemini reads first meanwhile; Claude is tried again ${until ? `from ${until}` : "soon"}.`
+    : c.health === "rate" ? `Anthropic is limiting how fast ${team ? "the team key" : "your key"} can be used. Gemini answers meanwhile${until ? `; Claude is back from ${until}` : ""}.`
+      : c.health === "model" ? `${whose} can't use Claude Haiku 5.5 — check the key's workspace in the Claude Console. Gemini answers meanwhile.`
+        : `Anthropic refused ${team ? "the owner's" : "this"} key${team ? "" : " — replace it with a working one"}. Gemini answers meanwhile.`;
+  return <p className="lk-warn" role="status">{text}</p>;
 }
 
 /** Today's YouTube units on your key(s): background work stops at the marker so Quick fill always has room. */

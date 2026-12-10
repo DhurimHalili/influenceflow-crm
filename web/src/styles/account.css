@@ -201,7 +201,7 @@
 .lk-card.lk-ok { border-color: color-mix(in srgb, var(--success) 35%, var(--line)); box-shadow: inset 0 3px 0 color-mix(in srgb, var(--success) 70%, transparent); }
 .lk-card.lk-refused { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); box-shadow: inset 0 3px 0 var(--danger); }
 .lk-card.lk-quota { border-color: color-mix(in srgb, var(--warning) 40%, var(--line)); box-shadow: inset 0 3px 0 var(--warning); }
-.lk-card.lk-workspace { box-shadow: inset 0 3px 0 color-mix(in srgb, var(--accent) 70%, transparent); }
+.lk-card.lk-workspace, .lk-card.lk-team { box-shadow: inset 0 3px 0 color-mix(in srgb, var(--accent) 70%, transparent); }
 .lk-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 11px; align-items: start; }
 .lk-mark { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); }
 .lk-title h3 { margin: 0; font: 700 15px "Manrope", sans-serif; color: var(--text); }
@@ -210,7 +210,7 @@
 .lk-pill.ok { background: color-mix(in srgb, var(--success) 13%, transparent); color: var(--success); }
 .lk-pill.refused { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
 .lk-pill.quota { background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--warning); }
-.lk-pill.workspace { background: var(--accent-soft); color: var(--accent); }
+.lk-pill.workspace, .lk-pill.team { background: var(--accent-soft); color: var(--accent); }
 .lk-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .lk-facts > div { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--surface-alt); }
 .lk-facts dt { color: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
@@ -540,12 +540,36 @@
 }
 @media (prefers-reduced-motion: reduce) { .aisp-plan button { transition: none; } }
 
+/* AI spending → Claude: its own meter, cap, tasks, sharing and who used the team key */
+.aisp-sub { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--line); }
+.aisp-sub h3 { margin: 8px 0 0; font-size: 15px; color: var(--text); }
+.aisp-sub p { margin: 0; font-size: 12.5px; color: var(--text-soft); }
+.clsp { display: grid; gap: 12px; }
+.clsp-head { display: flex; gap: 11px; align-items: flex-start; }
+.clsp-head h3 { margin: 0; font-size: 15px; color: var(--text); }
+.clsp-head p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-soft); max-width: 72ch; }
+.clsp-mark { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); }
+.aisp-row.clsp-row { grid-template-columns: minmax(0, 1fr) 84px 110px; }
+.clsp-share { padding: 11px 13px; border-radius: 13px; border: 1px solid var(--line); background: var(--surface-solid); }
+.clsp-share strong { display: inline-flex; align-items: center; gap: 6px; }
+.clsp-team { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.clsp-team li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; padding: 9px 11px; border-radius: 11px; border: 1px solid var(--line); background: var(--surface-solid); }
+.clsp-team li span { font-size: 13px; font-weight: 650; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+.clsp-team li b { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text); }
+.clsp-team-head { margin: 2px 0 -4px; font-size: 11px; font-weight: 750; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.clsp-team li small { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted); }
+@container (max-width: 560px) {
+  .aisp-row.clsp-row { grid-template-columns: minmax(0, 1fr) 96px; }
+  .aisp-row.clsp-row > :nth-child(2) { display: none; }
+  .aisp-row.clsp-row > :nth-child(3) { display: grid; grid-column: 2; grid-row: 1; }
+}
+
 /* Your API keys: two cards a row only when the settings column really has room (it is ~500px at laptop widths). */
 #keys .settings-body { container-type: inline-size; }
 @container (max-width: 640px) { #keys .lk-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* AI spending: which key answers, in order — and the pay-as-you-go "are you sure" */
-.aisp-flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 8px; }
+.aisp-flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 8px; }
 .aisp-flow li { display: flex; gap: 9px; align-items: flex-start; padding: 11px 12px; border-radius: 13px; border: 1px solid var(--line); background: var(--surface-solid); min-width: 0; }
 .aisp-flow li div { display: grid; gap: 2px; min-width: 0; }
 .aisp-flow li b { font-size: 13px; color: var(--text); }

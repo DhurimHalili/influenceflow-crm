@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "./supabase";
 
-export type Service = "youtube" | "gemini" | "gemini_paid" | "groq" | "cloudflare" | "openrouter" | "apollo" | "hunter" | "clay" | "brave";
+export type Service = "youtube" | "gemini" | "gemini_paid" | "groq" | "cloudflare" | "openrouter" | "anthropic" | "apollo" | "hunter" | "clay" | "brave";
 export type SavedKey = { slot: number; hint: string; label: string; status: "" | "ok" | "refused" | "quota" | "not_enabled"; checked_at: string | null; saved_at: string | null };
 export type ServiceRow = {
   service: Service; max: number; keys: SavedKey[]; workspace: boolean; left: number | null; paused_until: string | null; usage?: { used: number; capacity: number; background: number };
@@ -13,11 +13,19 @@ export type ServiceRow = {
   workspace_status?: "" | "refused" | "quota";
   /** Apollo: credits the CRM spent this month (searching is free). */
   used?: number;
+  /**
+   * Claude: `team` = you work on the owner's shared key (no key of your own); `health` = whether the key in use is
+   * paused (out of credits, rate limited, refused, model closed) and until when; this month's spend against the
+   * payer's cap (the owner's when on the team key).
+   */
+  claude?: ClaudeCard;
 };
+export type ClaudeCard = { team: boolean; health: "ok" | "credits" | "rate" | "refused" | "model"; paused_until: string | null; month: number | null; cap: number | null };
 export type KeyStatus = { owner: boolean; rows: ServiceRow[] };
 export type SaveResult = { ok: true; service: Service; slot: number; hint: string; label: string; left: number | null; total: number | null; resets: string | null; checked_at: string };
 
-export const AI_SERVICES: Service[] = ["gemini", "groq", "cloudflare", "openrouter"];
+/** AI keys in the order the CRM tries them: Claude first (the main brain), Gemini second, then the free backups. */
+export const AI_SERVICES: Service[] = ["anthropic", "gemini", "groq", "cloudflare", "openrouter"];
 
 /** Calls brand-match; errors come back as plain words (+ which field was wrong). */
 export async function keysCall<T>(body: Record<string, unknown>): Promise<{ data?: T; error?: string; field?: string; fix?: string; status?: number }> {
@@ -29,14 +37,14 @@ export async function keysCall<T>(body: Record<string, unknown>): Promise<{ data
 }
 
 /** A working key of this service (your own, or — for the owner — the workspace's while it isn't refused). */
-export const usable = (row: ServiceRow | undefined) => !!row && ((row.workspace && row.workspace_status !== "refused") || row.keys.some((k) => k.status !== "refused"));
+export const usable = (row: ServiceRow | undefined) => !!row && ((row.workspace && row.workspace_status !== "refused") || row.keys.some((k) => k.status !== "refused") || (row.service === "anthropic" && !!row.claude?.team));
 
 /** The four things every member needs for the CRM to run on their own keys. */
 export function readiness(st: KeyStatus | null) {
   const get = (s: Service) => st?.rows.find((r) => r.service === s);
   const items = [
     { id: "youtube", label: "YouTube key", what: "stats, videos, sponsors", done: usable(get("youtube")) },
-    { id: "ai", label: "An AI key", what: "prices, media kits, replies · Gemini is free", done: AI_SERVICES.some((s) => usable(get(s))) },
+    { id: "ai", label: "An AI key", what: "prices, media kits, replies · Claude or Gemini (free)", done: AI_SERVICES.some((s) => usable(get(s))) },
     { id: "people", label: "Apollo key", what: "everyone at a brand by job title · searching is free", done: usable(get("apollo")) || usable(get("clay")) },
     { id: "hunter", label: "Hunter key", what: "work emails when Apollo has none", done: usable(get("hunter")) },
   ];

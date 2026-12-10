@@ -1,4 +1,4 @@
-import { braveOk, noteBrave, spendReport, useSpendStore } from "../_shared/aiSpend.ts";
+import { braveOk, claudeConfigFor, claudePayer, claudeReport, claudeState, noteBrave, spendReport, useSpendStore } from "../_shared/aiSpend.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { channelIdOf, flushYoutubeMeter, uploadsPage, useYoutubeMeter, videoDetails, youtubeBackgroundOk, youtubeConfigured, youtubeUsage, YouTubeQuota, type FullVideo } from "../_shared/youtube.ts";
@@ -10,7 +10,7 @@ import { clefStatus, decide, useClefBudget, type ClefQuestion } from "../_shared
 import { listenConfigured, listenLeft, listenPaid, listenTo, useListenBudget } from "../_shared/listen.ts";
 import { fetchTranscript, txConfigured, txLeft, txOut, txProviders } from "../_shared/transcriptApis.ts";
 import { askBrand, askFamily, brandAskConfigured, searchSite, useBrandAskBudget } from "../_shared/brandAsk.ts";
-import { asMember, cred, forgetRing, ringFor, runInRing, scoped, type Ring } from "../_shared/keyring.ts";
+import { asMember, cred, forgetRing, forgetTeamKey, onTeamClaudeKey, ringFor, runInRing, scoped, type Ring } from "../_shared/keyring.ts";
 import { companyCountry, duckSite, officialSite } from "../_shared/officialSite.ts";
 import { publicUrl, readCapped, resolvesPrivate, safeFetch } from "../_shared/safeUrl.ts";
 import { aboutCreator, braveWeb, claimsFrom, countsAsSource, judgeClaims, plain, queriesFor, siteOf, videoIdsIn, worthReading, type WebClaim, type WebResult } from "../_shared/webDeals.ts";
@@ -20,7 +20,7 @@ import { withSite, type SiteOrg } from "../../../web/src/lib/companyFacts.ts";
 import { apolloCompany, apolloUnlock } from "../_shared/apollo.ts";
 import { emailGuesses, splitName } from "../../../web/src/lib/peopleFinder.ts";
 import { braveSite } from "../_shared/webPeople.ts";
-import { useKeyStore } from "../_shared/ai.ts";
+import { claudeHealth, useKeyStore } from "../_shared/ai.ts";
 import { checkKey, cleanAccount, cleanKey, hintOf, keyFor, openKey, sealKey, SERVICE_NAME, SERVICES, SLOTS, vaultKey, type KeyChoice, type Lookup, type Service } from "../_shared/memberKeys.ts";
 
 // Brand ⇄ creator matching and "who works with whom" (see the migration
@@ -1824,7 +1824,12 @@ Deno.serve(async (req) => {
   // ---- AI spending (Settings): what Gemini cost this month by task, the cap and today's ceiling ----------------
   if (input.action === "ai_spend") {
     const { data: me } = await admin.from("profiles").select("preferences").eq("id", userId).maybeSingle();
-    return json({ ok: true, ...(await spendReport((me?.preferences as { ai_spend?: unknown } | null)?.ai_spend)) });
+    const [gemini, claude] = await Promise.all([spendReport((me?.preferences as { ai_spend?: unknown } | null)?.ai_spend), claudeReport().catch(() => null)]);
+    // The owner sees who used the shared Claude key, by name (members only ever see their own share).
+    const ids = Object.keys(claude?.team || {}).filter((id) => UUID.test(id)).slice(0, 50);
+    const { data: people } = ids.length ? await admin.from("profiles").select("id, display_name").in("id", ids) : { data: [] };
+    const names = Object.fromEntries(((people || []) as { id: string; display_name: string | null }[]).map((p) => [p.id, (p.display_name || "").slice(0, 80)]));
+    return json({ ok: true, ...gemini, claude: claude ? { ...claude, names } : null });
   }
 
   if (input.action === "keys_status") {
@@ -1836,7 +1841,7 @@ Deno.serve(async (req) => {
     const ws: Record<Service, boolean> = {
       youtube: !!(Deno.env.get("YOUTUBE_API_KEYS") || Deno.env.get("YOUTUBE_API_KEY")), gemini: !!(Deno.env.get("GEMINI_API_KEYS") || Deno.env.get("GEMINI_API_KEY")), gemini_paid: !!Deno.env.get("GEMINI_PAID_API_KEY"),
       groq: !!(Deno.env.get("GROQ_API_KEYS") || Deno.env.get("GROQ_API_KEY")), cloudflare: !!(Deno.env.get("CLOUDFLARE_ACCOUNT_ID") && (Deno.env.get("CLOUDFLARE_AI_TOKENS") || Deno.env.get("CLOUDFLARE_AI_TOKEN"))),
-      openrouter: !!(Deno.env.get("OPENROUTER_API_KEYS") || Deno.env.get("OPENROUTER_API_KEY")), apollo: !!Deno.env.get("APOLLO_API_KEY"), hunter: !!Deno.env.get("HUNTER_API_KEY"), clay: !!Deno.env.get("CLAY_API_KEY"), brave: !!Deno.env.get("BRAVE_API_KEY"),
+      openrouter: !!(Deno.env.get("OPENROUTER_API_KEYS") || Deno.env.get("OPENROUTER_API_KEY")), anthropic: !!Deno.env.get("ANTHROPIC_API_KEY"), apollo: !!Deno.env.get("APOLLO_API_KEY"), hunter: !!Deno.env.get("HUNTER_API_KEY"), clay: !!Deno.env.get("CLAY_API_KEY"), brave: !!Deno.env.get("BRAVE_API_KEY"),
     };
     // A workspace key the service refused / ran dry: shown on its card so the owner pastes their own instead.
     const { data: wsRows } = owner ? await admin.from("ai_budget").select("route, paused_until, note").in("route", ["apollo", "hunter", "clay"]).gte("day", new Date(Date.now() - 31 * DAY).toISOString().slice(0, 10)) : { data: [] };
@@ -1857,7 +1862,14 @@ Deno.serve(async (req) => {
       // YouTube: today's units on this member's own key(s) (or, for the owner, the workspace key).
       const usage = service === "youtube" && youtubeConfigured() ? await youtubeUsage().catch(() => null) : null;
       const workspace = owner && ws[service] && !mine.some((k) => k.status !== "refused");
-      return { service, max: SLOTS[service], keys: mine, workspace, ...(workspace ? { workspace_status: wsState(service) } : {}), ...x, ...(usage ? { usage } : {}) };
+      // Claude: the owner's shared team key (members without their own), whether the key in use is paused (out of
+      // credits, rate limited, refused), and this month's spend against the payer's cap. Never a key.
+      const claude = service === "anthropic" ? await (async () => {
+        const payer = claudePayer();
+        const [health, cfg, st] = await Promise.all([claudeHealth().catch(() => ({ state: "ok" as const, until: null })), claudeConfigFor(payer).catch(() => null), claudeState(payer).catch(() => null)]);
+        return { team: onTeamClaudeKey(), health: health.state, paused_until: health.until, month: st ? Math.round(st.month * 10000) / 10000 : null, cap: cfg?.monthly ?? null };
+      })() : null;
+      return { service, max: SLOTS[service], keys: mine, workspace, ...(workspace ? { workspace_status: wsState(service) } : {}), ...x, ...(usage ? { usage } : {}), ...(claude ? { claude } : {}) };
     }));
     return json({ ok: true, owner, keys });
   }
@@ -1874,6 +1886,7 @@ Deno.serve(async (req) => {
       const { error } = await admin.from("member_keys").delete().eq("user_id", userId).eq("service", service).eq("slot", slot);
       if (error) return json({ error: "Couldn't remove the key — nothing changed. Try again." }, 500);
       forgetRing(userId);
+      if (service === "anthropic") forgetTeamKey(); // the owner's key may be the team's: members follow at once
       await admin.from("activities").insert({ user_id: userId, text: `${name} key removed from Settings`, entity_type: null, entity_id: null }).then(() => null, () => null);
       return json({ ok: true });
     }
@@ -1935,6 +1948,7 @@ Deno.serve(async (req) => {
       const { data: back } = await admin.from("member_keys").select("sealed").eq("user_id", userId).eq("service", service).eq("slot", target).maybeSingle();
       if (back?.sealed !== sealed || (await openKey(vaultKey(admin), userId, service, back.sealed, target)) !== plain) return json({ error: "The key didn't save completely — try again." }, 500);
       forgetRing(userId);
+      if (service === "anthropic") forgetTeamKey();
       // A new key starts with a clean slate (no pause left from an old one).
       await admin.from("ai_budget").update({ paused_until: null }).like("route", `%@${userId}`).gte("day", new Date(Date.now() - 31 * DAY).toISOString().slice(0, 10));
       await admin.from("activities").insert({ user_id: userId, text: `${name} key saved in Settings (•••• ${hint})`, entity_type: null, entity_id: null }).then(() => null, () => null);

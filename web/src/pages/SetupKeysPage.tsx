@@ -27,12 +27,12 @@ const STATIONS: Station[] = [
     rule: "One project per person. YouTube's rules don't allow extra projects or accounts made to get more than the free 10,000 units a day — one key covers ~500 creators.",
   },
   {
-    id: "ai", name: "An AI", icon: Sparkles, minutes: 2, services: ["gemini", "groq", "cloudflare", "openrouter"],
+    id: "ai", name: "An AI", icon: Sparkles, minutes: 2, services: ["anthropic", "gemini", "groq", "cloudflare", "openrouter"],
     unlocks: ["Media kits and rate cards read for you", "Prices written in unusual ways", "A second opinion on unclear replies", "“Ask AI” in Smart import"],
     steps: [
       { text: <>Open Google AI Studio and sign in with your Google account.</>, href: "https://aistudio.google.com/apikey", link: "AI Studio" },
       { text: <><b>Create API key</b> (pick any project).</> },
-      { text: <>Paste it below. Gemini's free tier is plenty — Groq, Cloudflare or OpenRouter are optional backups.</> },
+      { text: <>Paste it below. Gemini's free tier is plenty — Claude (paid per use, the sharpest reader) and Groq, Cloudflare or OpenRouter are optional.</> },
     ],
   },
   {
@@ -154,12 +154,18 @@ export default function SetupKeysPage() {
 }
 
 function AiCards({ rows, owner, onChanged }: { rows: ServiceRow[]; owner: boolean; onChanged: () => Promise<void> }) {
+  // Claude leads when you already have it (your own key or the owner's team key); otherwise Gemini's free key is
+  // the quick start and Claude waits with the optional readers.
+  const claude = rows.find((r) => r.service === "anthropic");
+  const claudeOn = !!claude && (claude.keys.length > 0 || !!claude.claude?.team || claude.workspace);
   const gemini = rows.find((r) => r.service === "gemini");
-  const backups = rows.filter((r) => r.service !== "gemini");
+  const backups = rows.filter((r) => r.service !== "gemini" && (r.service !== "anthropic" || !claudeOn));
   const [more, setMore] = useState(backups.some((r) => r.keys.length > 0));
+  const NAMES: Partial<Record<Service, string>> = { anthropic: "Claude", groq: "Groq", cloudflare: "Cloudflare", openrouter: "OpenRouter" };
   return <>
+    {claudeOn && <ServiceCard row={claude!} owner={owner} onChanged={onChanged} />}
     {gemini && <ServiceCard row={gemini} owner={owner} onChanged={onChanged} />}
-    <button type="button" className="setup-more" onClick={() => setMore(!more)} aria-expanded={more}><ChevronDown size={14} aria-hidden="true" className={more ? "up" : ""} /> {more ? "Hide backup readers" : "Backup readers (optional): Groq, Cloudflare, OpenRouter"}</button>
+    <button type="button" className="setup-more" onClick={() => setMore(!more)} aria-expanded={more}><ChevronDown size={14} aria-hidden="true" className={more ? "up" : ""} /> {more ? "Hide the optional readers" : `More readers (optional): ${backups.map((r) => NAMES[r.service] || r.service).join(", ")}`}</button>
     {more && backups.map((r) => <ServiceCard key={r.service} row={r} owner={owner} onChanged={onChanged} backup />)}
   </>;
 }
