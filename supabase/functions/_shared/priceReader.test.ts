@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types supabase/functions/_shared/priceReader.test.ts
-import { isPlainYes, saysAmount, readAgainstOffer, readMine, readOffer, readPrices, moneyMentions, statesAudience } from "./priceReader.ts";
+import { isPlainYes, saysAmount, readAgainstOffer, readMine, readOffer, readPrices, moneyMentions, statesAudience, yesToTheirPrice } from "./priceReader.ts";
 
 let fail = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -165,5 +165,14 @@ eq("€800 between your €700 and their €850 = they came down", readAgainstOf
 eq("$800 is not read against euros", readAgainstOffer("I could do $800.", eur).countered.length, 0);
 eq("you accept their €850", readMine("The €850 works for us.", { video: 850 }, { cur: { video: "EUR" }, home: "USD" }).accepted?.currency, "EUR");
 eq("your $850 is not a yes to their €850", readMine("The $850 works for us.", { video: 850 }, { cur: { video: "EUR" }, home: "USD", soleKey: "video" }).accepted, null);
+
+// Your plain yes to their one price (More Reaxtion, Dec 2026).
+const reax = "Hello Dhurim,\n\nOur standard rate is $1200, given that 52% of our audience is based in the US and 10% in the UK, two of the most valuable markets for product promotions and brand campaigns. However, we're willing to accommodate your budget and move forward at $1,100 USD, which is the lowest we can offer for this collaboration.\n\nBest regards,\nReaxtion Media";
+eq("real: your 'Sounds good' after their $1,100 is a yes", isPlainYes("Sounds good. We'll get back to you once we have the full details. Looking forward to working together!\n\nOn Thu, Dec 10, 2026 at 10:24 ReaxtionMedia <x@example.com> wrote:\n> Hello"), true);
+eq("real: their one price on file is the one you said yes to", [yesToTheirPrice(reax, { video: 1100 })?.key, yesToTheirPrice(reax, { video: 1100 })?.amount], ["video", 1100]);
+eq("where they came down counts too", yesToTheirPrice("I could do $4,500 for the integration.", { video: 5000 }, { current: { video: 4500 } })?.amount, 4500);
+eq("no price of theirs named = nothing", yesToTheirPrice("Thanks, here is our media kit.", { video: 1100 }), null);
+eq("two of their prices named = not guessed", yesToTheirPrice("Integration: $1,100\nDedicated: $3,000", { video: 1100, dedicated: 3000 }), null);
+eq("their price in another currency is not your number", yesToTheirPrice("We can do $850.", { video: 850 }, { cur: { video: "EUR" }, home: "USD" }), null);
 
 if (fail) { console.log(`${fail} failed`); (globalThis as { process?: { exit(n: number): void } }).process?.exit(1); } else console.log("all price-reader tests pass");

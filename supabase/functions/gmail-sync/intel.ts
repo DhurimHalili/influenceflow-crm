@@ -3,7 +3,7 @@ import { aiCan, aiEnabled, aiReadyAt, hasAudience, QuotaExhausted, readAttachmen
 import { decodeEntities } from "../_shared/leadScanner.ts";
 import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
 import { awaitingYours, backfillList, dropRepeatOffers, isRateCurrency, negotiate, normalizeRateHistory, normalizeRateMeta, offerEvent, openOffers, reanchor, setListPrices, theirPrices, type RateCurrency, type RateEvent, type RateKey, type RateMetaMap, type Rates } from "../_shared/negotiation.ts";
-import { isPlainYes, mentionsMoneyOrAudience, moneyMentions, ownText, readAgainstOffer, readMine, readOffer, readPrices, saysAmount, statesAudience, type PriceHit } from "../_shared/priceReader.ts";
+import { isPlainYes, mentionsMoneyOrAudience, moneyMentions, ownText, readAgainstOffer, readMine, readOffer, readPrices, saysAmount, statesAudience, yesToTheirPrice, type PriceHit } from "../_shared/priceReader.ts";
 import { listPrice } from "../_shared/negotiation.ts";
 import { joinReadings } from "../../../web/src/lib/audience.ts";
 
@@ -792,6 +792,18 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
   } else if (mine.offer) {
     p.offered(mine.offer, at, ctx.message.id, !!ctx.historical);
     p.reach("negotiating", at, `you offered ${mine.offer.amount.toLocaleString("en-US")} by email`);
+  } else if (isPlainYes(text) && ctx.message.threadId) {
+    // "Sounds good, looking forward to working together!" right after their one price = you agreed to it.
+    const thread = await ctx.get<{ messages?: FullMessage[] }>(`/threads/${ctx.message.threadId}?format=full`).catch(() => null);
+    const before = (thread?.messages || []).filter((m) => Number(m.internalDate || 0) < Number(ctx.message.internalDate || 0));
+    const last = before[before.length - 1];
+    const yes = last && !(last.labelIds || []).includes("SENT") ? yesToTheirPrice(bodyOf(last).text, asking, { current, cur, home }) : null;
+    if (yes) {
+      p.agree([yes], at, `You said yes to their price: “${yes.quote}”`, !!ctx.historical, "Agreed by email with");
+      p.reach("roster", at, `you said yes to their ${yes.amount.toLocaleString("en-US")} by email`);
+      await p.save();
+      return { files: 0, changes: 1, deferred: false };
+    }
   }
   await p.save();
   return { files: 0, changes: mine.accepted ? 1 : 0, deferred: false };
