@@ -15,7 +15,7 @@ import { readThread } from "../_shared/mailRead.ts";
 import { THREADS_MAX, type MailThread } from "../../../web/src/lib/mailRead.ts";
 import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, replyRaw, replyRecipients, replySubject, threadUrl, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import { brandClosedBy, readBrandReply, type BrandIntent } from "../_shared/brandReply.ts";
-import { classifyIncoming, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
+import { classifyIncoming, guardNo, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
 import { answerKind, pairFit, questionKind } from "../../../web/src/lib/followupPairing.ts";
 import { canFollow, cancelOnReply, doneWithToday, fillFor, flushOne, insertQueue, loadWorld, mailboxDays, planFor, poolOf, prepareOne, rowsOf, tick, type Kit, type PlanRow, type Row as AutoRow } from "./autopilot.ts";
 import { brandPoolOf, brandQueued, loadBrandWorld, splitLane } from "./brandAutopilot.ts";
@@ -385,6 +385,33 @@ async function matchAll(admin: Admin, userId: string, metas: Meta[], book: Map<s
   return [...direct, ...viaThread];
 }
 
+/**
+ * A "no" read from Gmail's preview (about 200 characters) is read again in full before it's stored (owner, Dec 10
+ * 2026 — never Denied because the preview stopped early): "Not interested right now, but…" may go on "…send me
+ * your media kit", "I can't do $500…" may go on "…my rate is $800". Only previews that were cut off, at most 25
+ * a run (Gmail calls, not database reads); a no the full email doesn't bear out is stored as the full email reads.
+ */
+async function readNosInFull(token: string, rows: EventRow[], deadline: number) {
+  let left = 25;
+  for (const r of rows) {
+    if (r.direction !== "in" || r.reply_kind !== "no" || left <= 0 || Date.now() > deadline - 8_000) continue;
+    // Their whole answer is in the preview: it's short, or the quoted thread already starts in it.
+    const snippet = r.snippet || "";
+    if (snippet.length < 140 || stripQuoted(snippet).length < snippet.replace(/\s+/g, " ").trim().length - 10) continue;
+    left--;
+    const full = await gmail<FullMessage>(token, `/messages/${r.gmail_id}?format=full`).catch(() => null);
+    const text = full ? bodyOf(full).text : "";
+    if (!text) continue;
+    const next = classifyIncoming({ subject: r.subject, text: text.slice(0, 20_000), from: r.counterpart, brand: r.entity_type === "brand" });
+    if (next === r.reply_kind) continue;
+    r.reply_kind = next;
+    if (r.entity_type === "brand") {
+      const read = readBrandReply({ text: text.slice(0, 20_000), subject: r.subject, kind: next, from: r.counterpart, sentAt: r.at });
+      r.intent = read.intent; r.intent_to = read.to; r.intent_until = read.until;
+    }
+  }
+}
+
 async function storeEvents(admin: Admin, rows: EventRow[]) {
   for (const part of chunk(rows, 200)) {
     let payload: Record<string, unknown>[] = part;
@@ -646,7 +673,9 @@ async function rereadReplies(admin: Admin, userId: string) {
     // A brand's team ("team" / "managed_no") is the brand itself: read those again as the brand's own words.
     else if ((["", "no", "maybe_no", "team"].includes(kind) || (r.entity_type === "brand" && kind === "managed_no")) && !r.reply_ai_at) {
       const brand = r.entity_type === "brand";
-      const next = classifyIncoming({ subject: r.subject || "", text: r.snippet || "", fromOther: !brand && kind === "team", from: r.counterpart || "", brand });
+      const read = classifyIncoming({ subject: r.subject || "", text: r.snippet || "", fromOther: !brand && kind === "team", from: r.counterpart || "", brand });
+      // Better rules on an old preview: a NEW no is only flagged for you (the full email was never read again).
+      const next: IncomingKind = read === "no" && kind !== "no" ? "maybe_no" : read;
       if (next !== kind) { changes.push({ entityId: r.entity_id, at: r.at, from: kind, to: next }); kind = next; }
     }
     groups.set(kind, [...(groups.get(kind) || []), r.id]);
@@ -709,7 +738,8 @@ async function aiReadReplies(admin: Admin, userId: string, token: string, mailbo
     }
     budget.ai--;
     const rule = String(ev.reply_kind || "") as IncomingKind;
-    const merged = mergeReading(rule, reading);
+    // A no that also names a price or says yes is held for you to confirm, whoever read it (rules or AI).
+    const merged = guardNo(mergeReading(rule, reading), bodyOf(full).text);
     // A brand has no "team" apart from itself: its colleague's words are the brand's (an autoresponder's stay managed).
     const next: IncomingKind = rec!.kind !== "brand" ? merged : merged === "team" ? "" : merged === "managed_no" && reading?.writer !== "automatic" ? "no" : merged;
     // A brand: the AI's view of interest / a no, only where the rules didn't already place the reply
@@ -1257,6 +1287,7 @@ async function scanOldThreads(admin: Admin, row: TokenRow, token: string, own: S
   }
   const fresh = metas.filter((m) => !known.has(m.id)).flatMap((m) => eventsFor(m, row.user_id, new Map(), own, mailbox, threads));
   const rows = await dropCrossMailboxDuplicates(admin, row.user_id, fresh);
+  await readNosInFull(token, rows, deadline);
   await storeEvents(admin, rows);
   const finished = slice.length < THREADS_PER_RUN && reached <= Math.min(...slice.map(([, at]) => new Date(at).getTime()));
   return { rows, marker: finished ? [THREAD_SCAN_DONE] : [`${THREAD_SCAN_AT}${reached}`] };
@@ -1498,6 +1529,7 @@ async function trackMailbox(admin: Admin, row: TokenRow, own: Set<string>, book:
   const bounceMetas = metas.filter((m) => !isOutgoing(m, own) && !!bounceOf({ from: header(m, "From"), subject: header(m, "Subject"), snippet: decodeEntities(m.snippet || ""), failed: header(m, "X-Failed-Recipients") }));
   const { rows, linked, changed } = await oneAtATime(row.user_id, async () => {
     const rows = await dropCrossMailboxDuplicates(admin, row.user_id, matched);
+    await readNosInFull(token, rows, deadline);
     await storeEvents(admin, rows);
     // "Message not delivered": the email it answers never arrived — it stops counting as sent.
     if (bounceMetas.length) await markBounces(admin, row.user_id, mailbox, bounceMetas, own).catch(() => 0);

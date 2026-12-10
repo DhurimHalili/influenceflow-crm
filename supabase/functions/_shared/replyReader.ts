@@ -28,7 +28,7 @@
 
 export type IncomingKind = "" | "no" | "maybe_no" | "team" | "auto" | "managed_no" | "reaction";
 /** Bump when the rules below change: stored replies are read again with the new rules. */
-export const READER_VERSION = 8;
+export const READER_VERSION = 9;
 /** Came from their side but isn't a reply: an autoresponder, or an emoji reaction. */
 export const notAReply = (kind: string | null | undefined) => kind === "auto" || kind === "reaction";
 export type ReplyIntent = "yes" | "no" | "";
@@ -37,11 +37,39 @@ export type ReplyIntent = "yes" | "no" | "";
 export function stripQuoted(text: string) {
   const s = String(text || "").replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, " ").trim();
   // Gmail's preview often stops before "wrote:" — a dated "On Wed, Nov 4, 2026 …" is enough.
-  const cut = [/\bOn [^?!]{4,200}? wrote:/i, /\bOn (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? (?:[A-Z][a-z]{2,8}\.? \d{1,2}|\d{1,2} [A-Z][a-z]{2,8}\.?),? \d{4}\b/, /-{2,} ?Original Message ?-{2,}/i, /\bFrom: [^\n]{0,120}?Sent: /i, /\bLe [^?!]{4,200}? a écrit ?:/i, /\bAm [^?!]{4,200}? schrieb /i]
+  const cut = [...QUOTE_HEADS, ...DISCLAIMER]
     .map((re) => s.search(re))
     .filter((i) => i >= 0);
   return (cut.length ? s.slice(0, Math.min(...cut)) : s).trim();
 }
+
+// Where the quoted thread starts, in the languages creators write in: "On … wrote:", "Em … escreveu:", "El …
+// escribió:", "Le … a écrit :", "Am … schrieb …:", "Il … ha scritto:", "Op … schreef …:", "W dniu … napisał(a):",
+// "Den … skrev …:", "… tarihinde … yazdı:", Outlook's "From: … Sent:" / "De : … Envoyé :" / "Von: … Gesendet:".
+const QUOTE_HEADS = [
+  /\bOn [^?!]{4,200}? wrote:/i,
+  /\bOn (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? (?:[A-Z][a-z]{2,8}\.? \d{1,2}|\d{1,2} [A-Z][a-z]{2,8}\.?),? \d{4}\b/,
+  /-{2,} ?(?:Original Message|Forwarded message|Mensagem original|Mensaje original|Message d'origine|Ursprüngliche Nachricht|Messaggio originale|Oorspronkelijk bericht) ?-{2,}/i,
+  /_{8,} ?(?:From|De|Von|Da|Van|Od|Från|Kimden):/i,
+  /\b(?:From|De|Von|Da|Van|Od|Från|Kimden) ?: [^\n]{0,160}?(?:Sent|Enviado|Envoyé|Gesendet|Inviato|Verzonden|Wysłano|Skickat|Gönderildi|Date|Data|Datum|Fecha|Tarih) ?: /i,
+  /\bLe [^?!]{4,200}? a écrit ?:/i,
+  /\bAm [^?!]{4,200}? schrieb\b/i,
+  /\b(?:Em|No dia) [^?!]{4,200}? escreveu:/i,
+  /\bEl [^?!]{4,200}? escribió:/i,
+  /\bIl [^?!]{4,200}? ha scritto:/i,
+  /\bOp [^?!]{4,200}? (?:schreef|heeft [^?!]{0,80}? geschreven)\b/i,
+  /\bW dniu [^?!]{4,200}? napisał(?:a|\(a\))?:/i,
+  /\bDen [^?!]{4,200}? skrev\b/i,
+  /\btarihinde [^?!]{0,200}?(?:şunu )?yazdı:/i,
+];
+// A company footer is not their answer ("If you are not the intended recipient, please delete this email" is not
+// a request to stop emailing them).
+const DISCLAIMER = [
+  /\b(?:this|the information in this) (?:e-?mail|message|communication)(?: and any (?:files|attachments)[^.]{0,40})? (?:is|are|may be|may contain|contains?) (?:strictly )?(?:confidential|privileged|intended (?:only|solely))/i,
+  /\b(?:confidentiality notice|disclaimer)\s*:/i,
+  /\bif you (?:are not|have received this (?:e-?mail|message|communication) in error)\b/i,
+  /\bthe (?:content|contents) of this (?:e-?mail|message) (?:is|are) confidential\b/i,
+];
 
 /** An emoji reaction sent as an email: "👌 Sam reacted via Gmail", "Sam reacted to your message". */
 export function isReaction(text: string) {
@@ -59,7 +87,10 @@ const REACTED = /(?:react|reag|reacc|réag|reakc|reakt|tepki)/i;
 
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
 // "If you're not interested, no worries" / "Not interested?" are not a no.
-const conditional = (s: string) => /\b(if|unless|whether|in case)\b/i.test(s) || /\?\s*$/.test(s);
+// A polite "…I'll reach out if something comes up" after the no is not a condition on it (nor is a preview cut off
+// right after "if"): that clause is dropped before the check.
+const COURTESY_IF = /\b(?:if|when|should)\s+(?:something|anything|there(?:'s| is| are)|(?:an?|the)\s+(?:opportunity|spot|slot|need)|(?:i|we)\s+(?:ever\s+)?(?:change|have|get|find|need)|things?\s+change|that\s+changes|anything\s+changes|plans\s+change|you\s+ever)\b[^,.;!?]*|\b(?:if|unless|whether)\s*$/gi;
+const conditional = (s: string) => { const t = s.replace(COURTESY_IF, " "); return /\b(if|unless|whether|in case)\b/i.test(t) || /\?\s*$/.test(t); };
 
 const DECLINE = [
   /\b(?:we|i)(?:'?re| are| am|'?m)? (?:not|no longer) (?:interested|looking|taking|accepting|able|in a position)\b/i,
@@ -79,7 +110,22 @@ const DECLINE = [
   /\b(?:i|we) (?:don't|do not|won't|will not) (?:do|take|accept|work with) (?:sponsor|brand|paid|promo|ad|collab)/i,
   /\bnot (?:taking on|accepting) (?:new|any|more)\b/i,
   /\bwe(?:'ve| have) decided (?:not|to go)\b/i,
-  /\bunfortunately,? (?:we|i)(?:'re| are| am|'m|'ll| will| can(?:'|no)t| won't| have| don't)\b/i,
+  /\b(?:i'?ll|we'?ll|i will|we will|i'?m going to|we'?re going to|gonna|have to|must)? ?sit (?:this|it|that) (?:one )?out\b/i,
+  /\b(?:hard|firm) pass\b/i,
+  /\b(?:i|we) (?:will|'ll|have to|must|need to|'m going to|'re going to|am going to|are going to)? ?(?:have to )?say no\b/i,
+  /\b(?:i|we) (?:don't|do not) want to (?:do|take part|participate|work with|be part)\b/i,
+  /\bnot (?:doing|taking|accepting|working on|open to|looking for|interested in) (?:any |new |more )?(?:sponsor\w*|brand (?:deals?|work|partnerships?)|paid (?:content|work|promotions?|collab\w*)|collab\w*|partnerships?|promotions?|ads?|integrations?)\b/i,
+  /\bno interest\b|\b(?:i|we) (?:have|has) no interest\b/i,
+  // Other languages creators answer in.
+  /(?<!\p{L})(?:não (?:tenho|temos|estou|estamos) (?:interesse|interessad[oa]s?)|sem interesse|não,? obrigad[oa]|vou (?:recusar|passar)|vamos (?:recusar|passar))(?!\p{L})/iu,
+  /(?<!\p{L})(?:no (?:me|nos) interesa|no (?:estoy|estamos) interesad[oa]s?|no,? gracias|vamos a pasar|voy a pasar|paso,? gracias)(?!\p{L})/iu,
+  /(?<!\p{L})(?:kein(?:e|en)? interesse|nicht interessiert|nein,? danke|wir (?:verzichten|lehnen ab|müssen absagen)|ich (?:verzichte|lehne ab|muss absagen))(?!\p{L})/iu,
+  /(?<!\p{L})(?:pas intéressée?s?|ne (?:suis|sommes) pas intéressée?s?|ça ne (?:m|nous)'?intéresse pas|non,? merci|je (?:vais )?(?:passe|décline)|nous (?:allons )?(?:passer|déclin(?:er|ons)))(?!\p{L})/iu,
+  /(?<!\p{L})(?:non (?:sono|siamo) interessat[oaie]|non (?:mi|ci) interessa|no,? grazie|passo,? grazie)(?!\p{L})/iu,
+  /(?<!\p{L})(?:geen interesse|niet geïnteresseerd|nee,? (?:bedankt|dank je|dank u))(?!\p{L})/iu,
+  /(?<!\p{L})(?:[iİ]lgilenmiyorum|[iİ]lgilenmiyoruz|[iİ]lgilenmiyor|[iİ]stemiyorum|hayır,? teşekkür)(?!\p{L})/iu,
+  /(?<!\p{L})(?:nie (?:jestem|jesteśmy) zainteresowan[iya]|nie interesuje (?:mnie|nas)|nie,? dziękuj[eę])(?!\p{L})/iu,
+  /(?<!\p{L})(?:inte intresserad[e]?|nej,? tack|ikke interesseret|nei,? takk)(?!\p{L})/iu,
 ];
 
 // Machine-only wording: an autoresponder said it, whatever else the text says.
@@ -152,8 +198,19 @@ export function looksAutomated(input: { headers?: Record<string, string>; subjec
 // A whole answer that is just "No." / "Nope" / "Nah, thanks" (after a greeting) —
 // never "No problem", "No worries", "No rush" or "No way!".
 const GREETING = /^(?:hi|hey|hello|dear|yo)\b[^,.!]{0,30}[,.!]?\s*/i;
-const BARE_NO = /^(?:no|nope|nah)\b(?!\s*(?:problem|worries|worry|rush|doubt|need|way|issue|pressure|stress|hard))[\s,.!-]*(?:thank(?:s| you)[^.?!]{0,20})?[.!]*$/i;
+const BARE_NO = /^(?:no|nope|nah|não|nein|nee|nej|hayır|nie)(?!\p{L})(?!\s*(?:problem|worries|worry|rush|doubt|need|way|issue|pressure|stress|hard))[\s,.!-]*(?:(?:thank(?:s| you)|sorry|obrigad[oa]|gracias|danke|merci|grazie|bedankt|tack|teşekkürler|dziękuję)[^.?!]{0,20})?[\s,.!-]*(?:sorry)?[.!]*$/iu;
 const bareNo = (s: string) => BARE_NO.test(s.replace(GREETING, "").trim());
+/**
+ * The whole answer is the bare no: "No." / "No, thanks. Best, Sam" — not "No. The video goes live Friday." (an answer
+ * to some other question). "Yeah no" is a no too.
+ */
+const YEAH_NO = /^(?:yeah|yes|ok(?:ay)?),?\s+no(?!\s+(?:problem|worries|worry|rush|doubt))\b/i;
+function bareAnswer(all: string[]) {
+  const i = all.findIndex((s) => bareNo(s) || YEAH_NO.test(s.replace(GREETING, "").trim()));
+  if (i < 0) return false;
+  const rest = all.filter((_, j) => j !== i).map((s) => s.replace(GREETING, "").trim()).filter(Boolean);
+  return rest.every((s) => isAck(s) || s.split(/\s+/).length <= 3);
+}
 
 // "Lose my email", "remove us from your list", "stop emailing me": a no even
 // when it's phrased politely as an "if" ("If you could remove us from your
@@ -200,6 +257,12 @@ const MAYBE_NO = [
   /\bnot (?:a|our|my) (?:priority|focus)\b/i,
   /\b(?:bad|wrong) timing\b|\btiming (?:isn't|is not|is off|doesn't work)\b/i,
   /\b(?:reach out|circle back|check back|try (?:me|us) again|ask (?:me|us) again|contact (?:me|us) again)\b[^.]{0,30}\b(?:later|next (?:year|month|quarter)|in (?:a few|a couple|\d+|the new) |another time|future|q[1-4])/i,
+  // "Unfortunately I'm travelling…" is not a no on its own; "unfortunately, we'll pass" is caught by DECLINE.
+  /\bunfortunately,? (?:we|i)(?:'re| are| am|'m|'ll| will| can(?:'|no)t| won't| have| don't)\b/i,
+  // "We're good, thanks" / "I'm all set" at the end of a sentence — "we're good with $500" is a yes, not this.
+  /\b(?:we'?re|we are|i'?m|i am) (?:good|all set|ok(?:ay)?|fine)(?:,? (?:thanks|thank you|for now))?[.!]*$/i,
+  /\bnot sure (?:(?:this|it|that)(?:'s| is| would be) (?:for (?:me|us)|a (?:good )?fit|right)|(?:i|we)(?:'m|'re| am| are)? interested)/i,
+  /\b(?:i|we) (?:don't|do not) think (?:i|we)(?:'ll| will| can| could)? (?:be able to|do|make|take)\b/i,
 ];
 
 /** "no" (clear), "maybe" (reads like a no, not certain) or "" for their answer. */
@@ -207,13 +270,40 @@ export function declineLevel(text: string, openDoor = true): "no" | "maybe" | ""
   const all = sentences(stripQuoted(text));
   if (all.some((s) => STOP.some((re) => re.test(s)))) return "no";
   const parts = all.filter((s) => !conditional(s));
-  if (parts.some((s) => DECLINE.some((re) => re.test(s)) || bareNo(s))) {
+  if (parts.some((s) => DECLINE.some((re) => re.test(s))) || bareAnswer(all)) {
     // "Not right now — but send me your media kit" is a door left open: only maybe.
-    const open = openDoor && sentences(stripQuoted(text)).some((s) => OPEN_DOOR.some((re) => re.test(s)));
-    return open ? "maybe" : "no";
+    const open = openDoor && all.some((s) => OPEN_DOOR.some((re) => re.test(s)));
+    // "I can't accept $500, my rate is $800" / "we'll pass at that rate" is a counter, and "Sounds great, but
+    // unfortunately not this month" is a yes with a timing problem: never a clear no (owner, Dec 10 2026).
+    return open || (openDoor && (talksPrice(all) || strongYes(all))) ? "maybe" : "no";
   }
-  if (parts.some((s) => MAYBE_NO.some((re) => re.test(s.replace(GREETING, ""))))) return "maybe";
+  // "Fully booked — our value is €850, if that's okay": a counter with their price, not a maybe-no.
+  if (parts.some((s) => MAYBE_NO.some((re) => re.test(s.replace(GREETING, ""))))) return all.some((s) => MONEY_SAID.test(s)) ? "" : "maybe";
   return "";
+}
+
+// A number with a currency, or the words of a price talk: the "no" is about the price, not the collaboration.
+const MONEY_SAID = /(?:[$€£¥₹]|\b(?:usd|eur|gbp|cad|aud|chf|brl|try|pln|sek|dkk|nok)\b)\s?\d|\d[\d.,]*k?\s?(?:[$€£¥₹]|\b(?:usd|eur|euros?|dollars?|gbp|pounds?|cad|aud|chf|brl|reais|lira|tl|zł|pln|kr|sek|dkk|nok)\b)/i;
+const PRICE_TALK = /(?:[$€£¥₹]|\b(?:usd|eur|gbp|cad|aud|chf|brl|try|pln|sek|dkk|nok)\b)\s?\d|\d[\d.,]*k?\s?(?:[$€£¥₹]|\b(?:usd|eur|euros?|dollars?|gbp|pounds?|cad|aud|chf|brl|reais|lira|tl|zł|pln|kr|sek|dkk|nok)\b)|\b(?:rate|rates|price|pricing|fee|fees|minimum|counter(?:offer)?|cpm|that (?:amount|number)|the (?:amount|number))\b/i;
+const talksPrice = (parts: string[]) => parts.some((s) => PRICE_TALK.test(s)) && !parts.some((s) => FAREWELL.test(s));
+// They closed the conversation ("I wish you all the best with the campaign", "good luck with it"): a no, whatever
+// the price said before it.
+const FAREWELL = /\b(?:(?:i|we) wish you (?:all the |the )?best|all the best with (?:the|your) (?:campaign|project|search)|(?:good|best of) luck (?:with|on|in) (?:the|your) (?:campaign|project|search|outreach))\b/i;
+// A clear yes somewhere in the same answer ("Sounds great! Unfortunately I'm booked until March").
+const STRONG_YES = /\b(?:(?:would|could|does|do|might) work\b|works\b|is fine\b|sounds (?:good|great|perfect|amazing|awesome)|happy to (?:do|help|work|collab|take|go|join|be)|glad to|would love|i'd love|we'd love|love to|count (?:me|us) in|let'?s (?:do|go|make)|i'?m in\b|we'?re in\b|works for (?:me|us)|(?:i|we) (?:can|could) do (?:it|this|that)|definitely (?:interested|down)|(?:i'?m|we'?re) (?:down|interested|keen))\b/i;
+// Read clause by clause: "Not interested in a short, happy to do the integration though" has a yes in it.
+const clauses = (parts: string[]) => parts.flatMap((s) => s.split(/[,;:]|\b(?:but|however|though|although|instead)\b/i)).map((c) => c.trim()).filter(Boolean);
+const strongYes = (parts: string[]) => clauses(parts).some((c) => STRONG_YES.test(c) && !/\b(?:not|never|no longer)\b|n't\b/i.test(c.replace(/\bnot only\b/gi, "")));
+
+/**
+ * After the AI's reading: a "no" that names a price or also says yes is held as "maybe_no" for you to confirm —
+ * Denied only for a no with nothing else in it.
+ */
+export function guardNo(kind: IncomingKind, text: string): IncomingKind {
+  if (kind !== "no") return kind;
+  const all = sentences(stripQuoted(text));
+  if (all.some((s) => STOP.some((re) => re.test(s)))) return kind;
+  return talksPrice(all) || strongYes(all) || all.some((s) => OPEN_DOOR.some((re) => re.test(s))) ? "maybe_no" : kind;
 }
 
 export function declined(text: string) {
@@ -257,6 +347,12 @@ const OPEN_DOOR = [
   /\b(?:book|schedule|set up|hop on|jump on|have) a (?:quick )?(?:call|chat|meeting)\b/i,
   /\bkeep (?:me|us) (?:posted|updated|in the loop)\b/i,
   /\bwhat(?:'s| is) (?:the|your) (?:budget|offer|rate)\b/i,
+  // "I don't do sponsorships, only affiliate deals" / "…but we could do a short": something else is on the table.
+  /\bonly (?:do|doing|accept|accepting|take|taking|work with|offer|offering)\b/i,
+  /\b(?:but|however|instead),? (?:i|we) (?:could|can|would|might|do|'d)\b/i,
+  /\b(?:i'?ll|we'?ll|i will|we will) (?:be sure to |definitely |surely |gladly )?(?:reach out|get in touch|let you know|keep you in mind|come back to you|circle back)\b/i,
+  // "Not interested right now, but feel free to reach out next year": they asked to be asked again.
+  /\b(?:reach out|circle back|check back|try (?:me|us) again|ask (?:me|us) again|contact (?:me|us)|get in touch|hit (?:me|us) up)(?: again)?\b[^.]{0,30}\b(?:later|next (?:year|month|quarter|season)|in (?:a few|a couple|\d+|the new) |another time|(?:the )?future|q[1-4])/i,
 ];
 
 // Words that only acknowledge. What's left after them (and small filler words)
