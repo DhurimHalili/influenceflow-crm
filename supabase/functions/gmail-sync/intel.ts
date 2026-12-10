@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { aiCan, aiEnabled, aiReadyAt, hasAudience, QuotaExhausted, readAttachment, readCreatorEmail, type AudienceFacts, type FileReading } from "../_shared/ai.ts";
+import { aiCan, aiEnabled, aiReadyAt, checkAgreement, hasAudience, QuotaExhausted, readAttachment, readCreatorEmail, type AudienceFacts, type FileReading } from "../_shared/ai.ts";
 import { decodeEntities } from "../_shared/leadScanner.ts";
 import { dropBlocks, mapTags } from "../_shared/htmlText.ts";
 import { awaitingYours, backfillList, dropRepeatOffers, isRateCurrency, negotiate, normalizeRateHistory, normalizeRateMeta, offerEvent, openOffers, reanchor, setListPrices, theirPrices, type RateCurrency, type RateEvent, type RateKey, type RateMetaMap, type Rates } from "../_shared/negotiation.ts";
@@ -622,6 +622,26 @@ async function tryAi(ctx: MailCtx) {
   return ctx.budget.ai > 0 && (await aiAllowed(ctx.admin, ctx.userId));
 }
 
+/**
+ * Roster guard (owner, Dec 10 2026: "if the rules put it in Roster and it isn't a yes, the AI steps up"). A price
+ * the RULES read as agreed moves a creator to the Roster; first the AI reads that email once more. Returns why to
+ * hold the move, or null = go ahead (also when there is no AI, no quota, or the AI isn't sure — the rules stand).
+ */
+async function rosterHold(ctx: MailCtx, input: Parameters<typeof checkAgreement>[0]): Promise<string | null> {
+  if (ctx.historical || !(await tryAi(ctx))) return null;
+  ctx.budget.ai--;
+  try {
+    const c = await checkAgreement(input);
+    return c && c.verdict === "not_agreed" && c.confidence >= 0.75 ? c.reason || "it doesn't read as a yes to that price" : null;
+  } catch (e) {
+    if (e instanceof QuotaExhausted) ctx.budget.ai = 0;
+    return null;
+  }
+}
+const heldNote = (name: string, terms: string, why: string) =>
+  `Not moved to Roster: the rules read ${name}'s email as agreeing ${terms}, but the AI double-checked and says it isn't a yes (${why.replace(/\.$/, "")}). If it is, agree the price on their card.`;
+const termsOf = (list: { key: RateKey; amount: number }[]) => list.map((a) => `${a.amount.toLocaleString("en-US")} for ${RATE_WORD[a.key] || a.key}`).join(", ");
+
 const RATE_WORD: Partial<Record<RateKey, string>> = { video: "an integration", extended: "an extended integration", dedicated: "a dedicated video", bundle: "a bundle", short: "a short", post: "a post", carousel: "a carousel", story: "a story", stream: "a stream", podcast: "a podcast", ugc: "UGC", link_in_bio: "a link in bio", usage_rights: "usage rights", exclusivity: "exclusivity" };
 
 /** Pictures in email bodies already measured as logos (per instance; a signature repeats in every email). */
@@ -715,6 +735,8 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
   let agreed: { key: RateKey; amount: number; currency: string }[] = [...rules.agreed];
   let evidence = rules.agreed[0]?.quote || rules.stated[0]?.quote || "";
   let fromAi = false;
+  // The AI already confirmed every rule-read agreement in this email: no second check needed.
+  let aiConfirmed = false;
   // The AI reads an email only when it adds something the rules couldn't, in
   // the part of the relationship where prices matter:
   //   • prices on the page that the rules didn't read (e.g. tangled wording), or
@@ -739,6 +761,7 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
         const aiAgreed = claims.agreement ? onPage(claims.agreement.items) : [];
         const aiStated = onPage(claims.statedRates).filter((x) => !aiAgreed.some((a) => a.key === x.key));
         if (aiAgreed.length) { agreed = add(agreed, aiAgreed); evidence = evidence || claims.agreement!.quote; fromAi = fromAi || !rules.agreed.length; }
+        aiConfirmed = rules.agreed.every((a) => aiAgreed.some((x) => x.key === a.key && x.amount === a.amount));
         if (aiStated.length) { stated = add(stated, aiStated).filter((x) => !agreed.some((a) => a.key === x.key)); evidence = evidence || claims.statedQuote || subject; fromAi = fromAi || !rules.stated.length; }
         if (hasAudience(claims.audience) && p.setAudience("claimed", audienceBlock(claims.audience, { at, subject }), at)) p.activities.push(`${p.c.name} described their audience by email (not proven)`);
       }
@@ -747,6 +770,14 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
     }
   }
   const label = fromAi ? "" : "Read by rules: ";
+  if (rules.agreed.length && !aiConfirmed && live) {
+    const why = await rosterHold(ctx, { creator: p.c.name, writer: "creator", subject, body: ownText(text) || text, items: rules.agreed });
+    if (why) {
+      p.activities.push(heldNote(p.c.name, termsOf(rules.agreed), why));
+      agreed = agreed.filter((a) => !rules.agreed.some((r) => r.key === a.key));
+      p.reach("negotiating", at, "they talked price by email");
+    }
+  }
   if (agreed.length && p.agree(agreed, at, `${label}“${evidence}”`, historical, "Agreed by email with")) p.reach("roster", at, `they agreed ${agreed.map((a) => `${a.amount.toLocaleString("en-US")} for ${a.key}`).join(", ")} by email`);
   else if (agreed.length) p.reach("roster", at, "they agreed a price by email");
   if (stated.length) {
@@ -761,7 +792,10 @@ export async function processCreatorMail(ctx: MailCtx & { message: FullMessage; 
     const last = before[before.length - 1];
     if (last && (last.labelIds || []).includes("SENT")) {
       const offer = readOffer(bodyOf(last).text);
-      if (offer) {
+      const why = offer ? await rosterHold(ctx, { creator: p.c.name, writer: "creator", subject, body: ownText(text) || text, answering: bodyOf(last).text, items: [offer] }) : null;
+      if (offer && why) {
+        p.activities.push(heldNote(p.c.name, termsOf([offer]), why));
+      } else if (offer) {
         p.agree([offer], at, `They said yes to your offer: “${offer.quote}”`, historical, "Agreed by email with");
         p.reach("roster", at, `they said yes to your ${offer.amount.toLocaleString("en-US")} offer`);
       }
@@ -786,7 +820,11 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
   const priced = Object.keys(asking) as RateKey[];
   const soleKey = priced.length === 1 ? priced[0] : offers.length === 1 ? offers[0].key : null;
   const mine = readMine(text, asking, { current, soleKey, cur, home });
-  if (mine.accepted) {
+  const subject = decodeEntities(ctx.message.payload?.headers?.find((h) => h.name.toLowerCase() === "subject")?.value || "").slice(0, 200);
+  const why = mine.accepted ? await rosterHold(ctx, { creator: p.c.name, writer: "agency", subject, body: ownText(text) || text, items: [mine.accepted] }) : null;
+  if (mine.accepted && why) {
+    p.activities.push(`Not moved to Roster: your email to ${p.c.name} reads as agreeing ${termsOf([mine.accepted])}, but the AI double-checked and says it isn't a yes (${why.replace(/\.$/, "")}). If it is, agree the price on their card.`);
+  } else if (mine.accepted) {
     p.agree([mine.accepted], at, `You agreed: “${mine.accepted.quote}”`, !!ctx.historical, "Agreed by email with");
     p.reach("roster", at, `you agreed ${mine.accepted.amount.toLocaleString("en-US")} by email`);
   } else if (mine.offer) {
@@ -798,7 +836,10 @@ export async function processMyMail(ctx: MailCtx & { message: FullMessage; creat
     const before = (thread?.messages || []).filter((m) => Number(m.internalDate || 0) < Number(ctx.message.internalDate || 0));
     const last = before[before.length - 1];
     const yes = last && !(last.labelIds || []).includes("SENT") ? yesToTheirPrice(bodyOf(last).text, asking, { current, cur, home }) : null;
-    if (yes) {
+    const held = yes ? await rosterHold(ctx, { creator: p.c.name, writer: "agency", subject, body: ownText(text) || text, answering: bodyOf(last).text, items: [yes] }) : null;
+    if (yes && held) {
+      p.activities.push(`Not moved to Roster: your reply to ${p.c.name} reads as a yes to ${termsOf([yes])}, but the AI double-checked and says it isn't (${held.replace(/\.$/, "")}). If it is, agree the price on their card.`);
+    } else if (yes) {
       p.agree([yes], at, `You said yes to their price: “${yes.quote}”`, !!ctx.historical, "Agreed by email with");
       p.reach("roster", at, `you said yes to their ${yes.amount.toLocaleString("en-US")} by email`);
       await p.save();

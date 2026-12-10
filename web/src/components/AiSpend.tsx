@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
-import { keysCall } from "../lib/apiKeys";
+import { keysCall, usable, useKeyStatus } from "../lib/apiKeys";
+import { ClaudeSpend, type ClaudeReport } from "./ClaudeSpend";
 import { readAiSpend } from "../lib/prefs";
 import { hasSupabase } from "../lib/supabase";
 import { Button, Modal } from "./ui";
@@ -20,12 +21,13 @@ type Report = {
   tasks: Record<string, TaskRow>;
   models: Record<string, { model: string; ladder?: string[]; label: string; priority: "high" | "low"; price: { in: number; out: number } }>;
   blocked: { high: boolean; low: boolean };
+  claude?: ClaudeReport | null;
 };
 
 const usd = (n: number) => (n === 0 ? "$0" : n < 0.01 ? "<$0.01" : n < 10 ? `$${n.toFixed(2)}` : `$${Math.round(n).toLocaleString("en-US")}`);
 const PRESETS = [5, 10, 20, 50];
 // One hue per task family, from the theme's chart colours.
-const TONE: Record<string, string> = { prices: "c1", kits: "c1", replies: "c2", followups: "c2", import: "c2", people: "c3", family: "c3", verify: "c4", brand_research: "c4", site_find: "c4", listen: "c5", decide: "c2" };
+const TONE: Record<string, string> = { guard: "c1", prices: "c1", kits: "c1", replies: "c2", followups: "c2", import: "c2", people: "c3", family: "c3", verify: "c4", brand_research: "c4", site_find: "c4", listen: "c5", decide: "c2" };
 
 export function AiSpendSettings() {
   const data = useData();
@@ -33,6 +35,7 @@ export function AiSpendSettings() {
   const cloud = hasSupabase && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(data.profile.id || "") && !data.demoSeeded;
   const saved = readAiSpend(data.profile.preferences?.ai_spend);
   const [report, setReport] = useState<Report | null>(null);
+  const { status: keys } = useKeyStatus(cloud);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [cap, setCap] = useState(String(saved.monthly));
@@ -70,8 +73,10 @@ export function AiSpendSettings() {
   const month = cfg.paid ? report?.month || 0 : report?.freeWorth ?? report?.month ?? 0;
   const pct = cfg.monthly ? Math.min(100, (month / cfg.monthly) * 100) : 0;
 
-  return <section id="ai-spend" className="settings-section"><div className="settings-heading"><span><Wallet /></span><div><h2>AI spending</h2><p>What Gemini costs, task by task — and a monthly cap so a paid plan lasts the whole month. Rules still read first; the AI only looks when they can't.</p></div></div><div className="settings-body aisp">
+  return <section id="ai-spend" className="settings-section"><div className="settings-heading"><span><Wallet /></span><div><h2>AI spending</h2><p>What Claude and Gemini cost, task by task — each paid key inside a monthly cap, so it lasts the whole month. Rules still read first; the AI only looks when they can't.</p></div></div><div className="settings-body aisp">
     {!cloud ? <p className="lk-note">Sign in to your cloud workspace to see AI spending.</p> : <>
+      <ClaudeSpend report={report?.claude} labels={Object.fromEntries(Object.entries(report?.models || {}).map(([k, m]) => [k, m.label]))} cloud={cloud} owner={!!keys?.owner} onSaved={() => void load()} />
+      <div className="aisp-sub"><h3>Gemini</h3><p>Second in line — and first for anything Claude can't take right now.</p></div>
       <div className="aisp-plan" role="radiogroup" aria-label="Your Gemini plan">
         <button type="button" role="radio" aria-checked={!saved.paid} className={!saved.paid ? "on" : ""} onClick={() => saved.paid && save({ ...saved, paid: false }, "Free tier — nothing is capped by the CRM")}>
           <b>Free tier</b><small>Google limits how much you can use each day. Nothing costs money; the numbers below show what it would cost with billing on.</small>
@@ -81,7 +86,7 @@ export function AiSpendSettings() {
         </button>
       </div>
 
-      <KeyFlow report={report} paid={saved.paid} />
+      <KeyFlow report={report} paid={saved.paid} claude={usable(keys?.rows.find((r) => r.service === "anthropic"))} />
       <p className="aisp-own"><KeyRound size={13} aria-hidden="true" /><span>Your own keys only — every member brings theirs in <Link to="/app/settings#keys">Your API keys</Link> (a free Gemini key, and a pay-as-you-go one if you want). Nobody's work runs on someone else's key, and nobody else's bill is ever touched.</span></p>
 
       {saved.paid && <form className="aisp-cap" onSubmit={(e) => { e.preventDefault(); if (capOk && typedCap !== saved.monthly) save({ paid: true, monthly: typedCap }, `Monthly cap set to ${usd(typedCap)}`); }}>
@@ -147,17 +152,19 @@ export function AiSpendSettings() {
   </div></section>;
 }
 
-/** How a piece of AI work picks its key: free key model by model → paid key (Pay as you go only) → free AIs. */
-function KeyFlow({ report, paid }: { report: Report | null; paid: boolean }) {
+/** How a piece of AI work picks its key: Claude (inside its cap) → Gemini free key model by model → Gemini paid key (Pay as you go only) → free AIs. */
+function KeyFlow({ report, paid, claude }: { report: Report | null; paid: boolean; claude: boolean }) {
   const ladder = report?.models?.prices?.ladder || ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"];
   const free = report?.keys?.free ?? null;
   const hasPaid = !!report?.keys?.paid;
   const short = (m: string) => m.replace(/^gemini-/, "").replace(/-flash/, " Flash").replace(/-lite/, " Lite");
   return <ol className="aisp-flow" aria-label="Which key answers, in order">
-    <li className={free === 0 ? "off" : ""}><span className="aisp-flow-n">1</span><div><b>Free key</b><small>{free === null ? "…" : free ? `${ladder.map(short).join(" → ")} · each model has its own daily allowance` : "No free key yet"}</small></div></li>
+    <li className={claude ? "" : "off"}><span className="aisp-flow-n">1</span><div><b>Claude</b><small>{claude ? "Haiku 5.5 · inside its own cap above" : "No Claude key — skipped"}</small></div></li>
     <ArrowRight className="aisp-flow-arrow" size={14} aria-hidden="true" />
-    <li className={!paid || !hasPaid ? "off" : "paid"}><span className="aisp-flow-n">2</span><div><b>Pay-as-you-go key</b><small>{!paid ? "Off — Free tier plan" : hasPaid ? "Only when the free key is out · inside your cap" : "Not added yet — nothing billed"}</small></div></li>
+    <li className={free === 0 ? "off" : ""}><span className="aisp-flow-n">2</span><div><b>Gemini free key</b><small>{free === null ? "…" : free ? `${ladder.map(short).join(" → ")} · each model has its own daily allowance` : "No free key yet"}</small></div></li>
     <ArrowRight className="aisp-flow-arrow" size={14} aria-hidden="true" />
-    <li><span className="aisp-flow-n">3</span><div><b>Free AIs</b><small>Groq · Cloudflare · OpenRouter — or the work waits</small></div></li>
+    <li className={!paid || !hasPaid ? "off" : "paid"}><span className="aisp-flow-n">3</span><div><b>Gemini pay-as-you-go</b><small>{!paid ? "Off — Free tier plan" : hasPaid ? "Only when the free key is out · inside your cap" : "Not added yet — nothing billed"}</small></div></li>
+    <ArrowRight className="aisp-flow-arrow" size={14} aria-hidden="true" />
+    <li><span className="aisp-flow-n">4</span><div><b>Free AIs</b><small>Groq · Cloudflare · OpenRouter — or the work waits</small></div></li>
   </ol>;
 }

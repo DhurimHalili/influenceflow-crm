@@ -2,7 +2,7 @@ import { AlertTriangle, CalendarDays, CirclePause, Target, Check, LoaderCircle, 
 import { GoalRampSettings } from "./GoalRamp";
 import { MailAppSetting } from "./MailApp";
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useGmail } from "../contexts/GmailContext";
 import { useToast } from "../contexts/ToastContext";
@@ -333,14 +333,14 @@ function AiStatus() {
           <span className={`ai-state ${failed.length ? "bad" : waiting ? "wait" : "ok"}`}>{failed.length ? `Check failed: ${failed[0].error || "no answer"}` : waiting ? `Resting until ${when(c.readyAt!)}` : passed ? "Tested · working" : "Ready"}</span></li>;
       })}</ol>}
       <div className="ai-actions"><Button size="sm" variant="secondary" onClick={() => void test()} loading={testing}>Test every provider</Button></div>
-      {chain.some((c) => c.provider === "gemini") && <small className="ai-note">Free-tier Gemini may use what it reads to improve Google's products. Only attachments and the creator's own words are sent — never your whole inbox.</small>}
+      {chain.some((c) => c.provider === "gemini") && <small className="ai-note">Free-tier Gemini may use what it reads to improve Google's products (Claude and paid Gemini don't). Only attachments and the creator's own words are sent — never your whole inbox. Switch any of them off in Settings → AI privacy.</small>}
     </div></div>;
   }
   return <div className="ai-status off"><Sparkles size={15} /><div><strong>AI reading is off</strong>
     <small>Without it, kits and stats screenshots are still saved and downloadable, and prices are read from emails by strict rules (“Integration: $1,500”, “$2,500 for the integration works for me”). The AI adds the audience numbers inside the files.</small>
     <details className="ai-setup"><summary>Switch it on</summary><ol>
-      <li>Get a key from any of: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Gemini</a>, <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Groq</a>, <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">OpenRouter</a> or Cloudflare Workers AI.</li>
-      <li>Supabase → Edge Functions → <b>Secrets</b> → add <code>GEMINI_API_KEYS</code>, <code>GROQ_API_KEY</code>, <code>OPENROUTER_API_KEY</code>, or <code>CLOUDFLARE_ACCOUNT_ID</code> + <code>CLOUDFLARE_AI_TOKEN</code>.</li>
+      <li>Get a key from any of: <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude</a> (paid per use), <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Gemini</a> (free), <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Groq</a>, <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">OpenRouter</a> or Cloudflare Workers AI.</li>
+      <li>Paste it in <Link to="/app/settings#keys">Settings → Your API keys</Link> — it's checked, then locked on the server. Also check <Link to="/app/settings#ai-privacy">AI privacy</Link>: a switched-off AI gets no key.</li>
       <li>Done. The next sync reads every saved kit, media kits first.</li>
     </ol></details>
   </div></div>;

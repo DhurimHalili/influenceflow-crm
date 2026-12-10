@@ -10,6 +10,7 @@ import { readAiPrivacy, type AiPrivacy } from "../lib/prefs";
 
 type Row = { key: keyof AiPrivacy; name: string; trains: "yes" | "no" | "no_routed"; what: string; terms: string };
 const ROWS: Row[] = [
+  { key: "anthropic", name: "Claude (Anthropic)", trains: "no", what: "Reads first: prices, replies, media kits, the double-check before a Roster move, quick yes/no checks", terms: "Anthropic's API terms: what you send isn't used to train its models; it's kept only for a short time to catch abuse, then deleted." },
   { key: "gemini_free", name: "Gemini · free keys", trains: "yes", what: "Kits (PDFs, images), prices, listening to sponsor clips, brand research, quick decisions", terms: "Google's free tier: your prompts and answers may be used to improve Google's products, and people may review them." },
   { key: "gemini_paid", name: "Gemini · pay-as-you-go key", trains: "no", what: "the same work, once free keys run out (only on Pay as you go)", terms: "Google's paid tier: not used to improve its products; kept for a short time only to catch abuse." },
   { key: "groq", name: "Groq", trains: "no", what: "Email reading, follow-up wording, people ranking, kit images", terms: "Groq says it doesn't train on what you send and keeps no inputs by default." },

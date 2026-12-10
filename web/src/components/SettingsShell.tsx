@@ -2,8 +2,8 @@ import { AlertTriangle, Bell, Building, CalendarDays, ChevronRight, CornerUpLeft
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
-import { readiness, useKeyStatus } from "../lib/apiKeys";
-import { readAiSpend } from "../lib/prefs";
+import { readiness, usable, useKeyStatus } from "../lib/apiKeys";
+import { readAiClaude, readAiSpend } from "../lib/prefs";
 import { readFinder } from "../lib/peopleFinder";
 import { hasSupabase } from "../lib/supabase";
 import { useSessionState } from "../hooks/useSessionState";
@@ -28,9 +28,9 @@ export const SETTINGS_SECTIONS: Section[] = [
   { id: "templates", label: "Email templates", icon: FileText, words: "email templates outreach first email starter tokens" },
   { id: "youtube", label: "YouTube stats", icon: Youtube, words: "youtube stats refresh views engagement criteria min views subscribers auto" },
   { id: "scoring", label: "Creator scoring", icon: Gauge, words: "scoring stars rating weights score" },
-  { id: "keys", label: "Your API keys", icon: KeyRound, words: "api keys youtube gemini groq cloudflare openrouter apollo hunter clay brave pay as you go paid key" },
-  { id: "ai-spend", label: "AI spending", icon: Wallet, words: "ai spending gemini cost money billing pay as you go free tier cap budget flash decision model" },
-  { id: "ai-privacy", label: "AI privacy", icon: EyeOff, words: "ai privacy training train data google gemini free paid groq cloudflare openrouter switch off turn off private emails" },
+  { id: "keys", label: "Your API keys", icon: KeyRound, words: "api keys claude anthropic haiku youtube gemini groq cloudflare openrouter apollo hunter clay brave pay as you go paid key" },
+  { id: "ai-spend", label: "AI spending", icon: Wallet, words: "ai spending claude anthropic haiku team key share gemini cost money billing pay as you go free tier cap budget flash decision model" },
+  { id: "ai-privacy", label: "AI privacy", icon: EyeOff, words: "ai privacy training train data google claude anthropic gemini free paid groq cloudflare openrouter switch off turn off private emails" },
   { id: "team", label: "Team", icon: Users, words: "team teammates leaderboard invite members" },
   { id: "reminders", label: "Notifications", icon: Bell, words: "notifications weekly report email sunday monday backup reminders alerts" },
   { id: "data", label: "Data & backup", icon: Database, words: "data backup export import excel csv json workbook download restore" },
@@ -145,6 +145,9 @@ function useGroupStatus(): Partial<Record<GroupId, { line: string; tone?: "ok" |
   const { status } = useKeyStatus(cloud);
   const ready = readiness(status);
   const spend = readAiSpend(prefs?.ai_spend);
+  // Claude leads when there's a key to use (your own, or the owner's team key).
+  const claudeRow = status?.rows.find((r) => r.service === "anthropic");
+  const claudeLine = usable(claudeRow) ? (claudeRow?.claude?.team && !claudeRow.keys.length ? "Claude on the team key · " : `Claude, cap $${readAiClaude(prefs?.ai_claude).monthly} · `) : "";
   const titles = readFinder(prefs?.people_finder).titles.length;
   const tpl = Object.values(prefs?.followup_templates || {}).reduce((n, list) => n + (Array.isArray(list) ? list.length : 0), 0);
   const weekly = prefs?.weekly_report === "off" ? "Weekly report off" : prefs?.weekly_report === "monday" ? "Weekly report Mondays 08:00" : "Weekly report Sundays 18:00";
@@ -152,7 +155,7 @@ function useGroupStatus(): Partial<Record<GroupId, { line: string; tone?: "ok" |
     you: { line: data.profile.display_name ? data.profile.display_name : "Add your name", tone: data.profile.display_name ? "ok" : "warn" },
     email: { line: `${prefs?.daily_email_goal || 0} emails a day · ${tpl} follow-up template${tpl === 1 ? "" : "s"}`, tone: tpl ? "ok" : "warn" },
     find: { line: `${titles} job title${titles === 1 ? "" : "s"} ranked · YouTube refresh ${prefs?.youtube_auto ? "on" : "off"}` },
-    keys: status ? { line: `${ready.done} of 4 keys · ${spend.paid ? `Pay as you go, cap $${spend.monthly}` : "Free tier"}`, tone: ready.all ? "ok" : "warn" } : { line: spend.paid ? `Pay as you go, cap $${spend.monthly}` : "Free tier" },
+    keys: status ? { line: `${ready.done} of 4 keys · ${claudeLine}${spend.paid ? `Gemini pay as you go, cap $${spend.monthly}` : "Gemini free tier"}`, tone: ready.all ? "ok" : "warn" } : { line: spend.paid ? `Gemini pay as you go, cap $${spend.monthly}` : "Gemini free tier" },
     team: { line: weekly },
     data: { line: prefs?.weekly_backup === false ? "Weekly Excel backup off" : "Weekly Excel backup on", tone: prefs?.weekly_backup === false ? "warn" : "ok" },
   };

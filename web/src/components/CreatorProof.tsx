@@ -157,7 +157,7 @@ export function AudienceProof({ creator }: { creator: Creator }) {
     const { data: res, error } = await supabase.functions.invoke("gmail-sync", { body: { action: "analyze_file", id: file.id } });
     setBusy("");
     const msg = (res as { error?: string; verdict?: string } | null)?.error || (error ? "Couldn't check the file" : "");
-    if (msg) return toast(/GEMINI|ANTHROPIC|not set up|AI reading/i.test(msg) ? "AI reading isn't switched on yet — add a free Gemini key (Settings → Gmail)" : msg, /queued/i.test(msg) ? "info" : "error");
+    if (msg) return toast(/GEMINI|ANTHROPIC|not set up|AI reading/i.test(msg) ? "AI reading isn't switched on yet — add a Claude key or a free Gemini key in Settings → Your API keys" : msg, /queued/i.test(msg) ? "info" : "error");
     const took = await takeFresh(asked);
     toast(took === "replaced" ? `Their ${kitWord(file.kind)} replaced your numbers — “Bring mine back” undoes it` : (res as { verdict?: string })?.verdict || "File checked");
     void load();

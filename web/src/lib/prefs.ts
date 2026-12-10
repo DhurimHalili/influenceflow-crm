@@ -101,10 +101,17 @@ export const readAiSpend = (value: unknown): { paid: boolean; monthly: number } 
 };
 
 /** Same rules as the server's readAiPrivacy (_shared/keyring.ts): every provider on unless switched off. */
-export type AiPrivacy = { gemini_free: boolean; gemini_paid: boolean; groq: boolean; cloudflare: boolean; openrouter: boolean };
+export type AiPrivacy = { anthropic: boolean; gemini_free: boolean; gemini_paid: boolean; groq: boolean; cloudflare: boolean; openrouter: boolean };
 export const readAiPrivacy = (value: unknown): AiPrivacy => {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  return { gemini_free: v.gemini_free !== false, gemini_paid: v.gemini_paid !== false, groq: v.groq !== false, cloudflare: v.cloudflare !== false, openrouter: v.openrouter !== false };
+  return { anthropic: v.anthropic !== false, gemini_free: v.gemini_free !== false, gemini_paid: v.gemini_paid !== false, groq: v.groq !== false, cloudflare: v.cloudflare !== false, openrouter: v.openrouter !== false };
+};
+
+/** Same rules as the server's readClaudeConfig (_shared/aiSpend.ts): a $1–$10,000 monthly Claude cap (default $10), shared unless turned off. */
+export const readAiClaude = (value: unknown): { monthly: number; share: boolean } => {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const monthly = Number(v.monthly);
+  return { monthly: Number.isFinite(monthly) && monthly >= 1 ? Math.min(Math.round(monthly * 100) / 100, 10_000) : 10, share: v.share !== false };
 };
 
 export const normalizePreferences =(value: unknown): WorkspacePreferences => {
@@ -132,6 +139,7 @@ export const normalizePreferences =(value: unknown): WorkspacePreferences => {
     ...(v.people_finder !== undefined ? { people_finder: readFinder(v.people_finder) } : {}),
     ...(v.ai_spend !== undefined ? { ai_spend: readAiSpend(v.ai_spend) } : {}),
     ...(v.ai_privacy !== undefined ? { ai_privacy: readAiPrivacy(v.ai_privacy) } : {}),
+    ...(v.ai_claude !== undefined ? { ai_claude: readAiClaude(v.ai_claude) } : {}),
     action_digest: v.action_digest !== false,
     followup_rules: normalizeFollowupRules(v.followup_rules),
     ...(v.brand_followup_rules && typeof v.brand_followup_rules === "object" ? { brand_followup_rules: normalizeFollowupRules(v.brand_followup_rules) } : {}),

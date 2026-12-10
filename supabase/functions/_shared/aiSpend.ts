@@ -16,7 +16,7 @@
 
 import { cred, currentRing, scoped } from "./keyring.ts";
 
-export type SpendTask = "prices" | "kits" | "replies" | "followups" | "import" | "brand_research" | "site_find" | "listen" | "verify" | "people" | "family" | "decide" | "inbound" | "test";
+export type SpendTask = "prices" | "kits" | "replies" | "followups" | "import" | "brand_research" | "site_find" | "listen" | "verify" | "people" | "family" | "decide" | "inbound" | "guard" | "test";
 
 /** Which model family each task uses, and whether it may run on the last part of the budget. */
 export const SPEND_TASKS: Record<SpendTask, { label: string; tier: "lite" | "smart"; priority: "high" | "low" }> = {
@@ -33,6 +33,7 @@ export const SPEND_TASKS: Record<SpendTask, { label: string; tier: "lite" | "sma
   listen: { label: "Listening to sponsor clips", tier: "smart", priority: "low" },
   decide: { label: "Quick yes / no checks", tier: "lite", priority: "low" },
   inbound: { label: "Inbound: who wants to work with you", tier: "lite", priority: "high" },
+  guard: { label: "Checking Roster moves", tier: "smart", priority: "high" },
   test: { label: "Provider tests", tier: "lite", priority: "high" },
 };
 
@@ -338,3 +339,144 @@ export async function taskMonth(task: SpendTask): Promise<number> {
 export function addTaskSpend(task: SpendTask, usd: number) { const hit = taskCache.get(scoped(`usd-${task}`)); if (hit) hit.usd += usd; }
 /** Gemini Decision stops here each month (then Cloudflare's Clef answers). */
 export const DECIDE_MONTHLY = () => Math.max(0, Number(env("GEMINI_DECIDE_MONTHLY")) || 3);
+
+// ---- Claude (Anthropic): the main brain, paid per use, inside its own monthly cap ------------------------------
+// Owner, Dec 10 2026: "Haiku number 1, Gemini second — and it has to stay within $10 a month for everyone."
+// Every Claude answer is priced from Anthropic's own usage numbers and kept per PAYER (whose key it was): the owner
+// (unscoped, and that includes members working on the owner's shared team key) or a member with their own key
+// (`@<member id>`). Routes: `cl-<task>` (per task, for the report), `clsum` (the month's money, for the gate — one
+// row a day, so the check reads ≤ 31 rows), `clteam-<member id>` (who used the shared team key).
+
+/** USD per 1M tokens. Haiku 5.5 has two rate cards: prompts over 100,000 tokens pay 5×. Anthropic pricing, Dec 2026. */
+export type ClaudePrice = { in: number; out: number; longIn?: number; longOut?: number };
+const CLAUDE_PRICES: [RegExp, ClaudePrice][] = [
+  [/^claude-haiku-5-5/, { in: 0.10, out: 0.50, longIn: 0.50, longOut: 2.50 }],
+  [/^claude-sonnet-5(-5)?$/, { in: 2.00, out: 10.00 }],
+  [/^claude-opus-5-5/, { in: 4.00, out: 20.00 }],
+  [/^claude-haiku-4-5/, { in: 1.00, out: 5.00 }],
+];
+/** An unknown Claude model is priced like Opus, so the cap never under-counts. */
+const CLAUDE_UNKNOWN: ClaudePrice = { in: 5.00, out: 25.00 };
+export const claudePriceOf = (model: string): ClaudePrice => CLAUDE_PRICES.find(([re]) => re.test(model))?.[1] || CLAUDE_UNKNOWN;
+export const CLAUDE_LONG_PROMPT = 100_000;
+
+export type ClaudeUsage = { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
+/** What one Claude answer cost in USD (thinking is billed as output; cache reads 0.1×, cache writes 1.25×). */
+export function claudeCostOf(model: string, usage: ClaudeUsage | null | undefined): number {
+  const u = usage || {};
+  const input = n(u.input_tokens), read = n(u.cache_read_input_tokens), write = n(u.cache_creation_input_tokens), output = n(u.output_tokens);
+  const p = claudePriceOf(model);
+  const long = input + read + write > CLAUDE_LONG_PROMPT && p.longIn !== undefined;
+  const pin = long ? p.longIn! : p.in, pout = long ? (p.longOut ?? p.out) : p.out;
+  return Math.round(((input * pin + read * pin * 0.1 + write * pin * 1.25 + output * pout) / 1_000_000) * 1_000_000) / 1_000_000;
+}
+
+/** `preferences.ai_claude` of the payer: their monthly cap ($1–$10,000, default $10) and — the owner's — sharing. */
+export type ClaudeConfig = { monthly: number; share: boolean };
+export const DEFAULT_CLAUDE: ClaudeConfig = { monthly: 10, share: true };
+export const readClaudeConfig = (value: unknown): ClaudeConfig => {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const monthly = Number(v.monthly);
+  return { monthly: Number.isFinite(monthly) && monthly >= 1 ? Math.min(Math.round(monthly * 100) / 100, 10_000) : DEFAULT_CLAUDE.monthly, share: v.share !== false };
+};
+/** May Claude spend for this task now? Same month / day rule as Gemini's pay-as-you-go key, always on. */
+export const claudeVerdict = (cfg: ClaudeConfig, s: SpendState, task: SpendTask, now = new Date()): Verdict =>
+  task === "test" ? { ok: true } : spendVerdict({ paid: true, monthly: cfg.monthly }, s, task, now);
+
+/** Whose Claude budget the work running now spends: "" = the owner's (also the shared team key), else a member id. */
+export const claudePayer = () => { const r = currentRing(); return r ? r.claudePayer ?? (r.owner ? "" : r.userId) : ""; };
+const payerRoute = (base: string, payer: string) => (payer ? `${base}@${payer}` : base);
+
+const claudeCfgCache = new Map<string, { at: number; cfg: ClaudeConfig }>();
+export async function claudeConfigFor(payer: string): Promise<ClaudeConfig> {
+  const hit = claudeCfgCache.get(payer);
+  if (hit && Date.now() - hit.at < 60_000) return hit.cfg;
+  let cfg = DEFAULT_CLAUDE;
+  if (admin) {
+    try {
+      const q = admin.from("profiles").select("ai_claude:preferences->ai_claude").limit(1);
+      const { data } = await (payer ? q.eq("id", payer) : q.eq("role", "owner").eq("access", "approved")).maybeSingle();
+      cfg = readClaudeConfig(data?.ai_claude);
+    } catch { /* unreadable: the default $10 cap */ }
+  }
+  claudeCfgCache.set(payer, { at: Date.now(), cfg });
+  return cfg;
+}
+
+const claudeStateCache = new Map<string, { at: number; day: string; state: SpendState }>();
+/** The payer's Claude spend this month and today: one row a day (`clsum`), cached 30 s and added to locally. */
+export async function claudeState(payer = claudePayer()): Promise<SpendState> {
+  const day = utcDay();
+  const hit = claudeStateCache.get(payer);
+  if (hit && hit.day === day && Date.now() - hit.at < 30_000) return hit.state;
+  const state: SpendState = { month: 0, today: 0, searches: 0 };
+  if (admin) {
+    const { data } = await admin.from("ai_budget").select("day, units").eq("route", payerRoute("clsum", payer)).gte("day", monthStart()).limit(40);
+    for (const r of (data || []) as { day: string; units: number }[]) { const u = Number(r.units) || 0; state.month += u; if (r.day === day) state.today += u; }
+  }
+  claudeStateCache.set(payer, { at: Date.now(), day, state });
+  return state;
+}
+
+/** May the work running now spend Claude on this task? No store wired = never (every cent must be counted). */
+export async function claudeGate(task: SpendTask): Promise<Verdict> {
+  if (task === "test") return { ok: true };
+  if (!admin) return { ok: false, why: "month", until: nextUtcMonth(new Date()) };
+  const payer = claudePayer();
+  const [cfg, s] = await Promise.all([claudeConfigFor(payer).catch(() => DEFAULT_CLAUDE), claudeState(payer).catch(() => null)]);
+  if (!s) return { ok: false, why: "day", until: Date.now() + 10 * 60_000 };
+  return claudeVerdict(cfg, s, task);
+}
+
+/** Record what one Claude answer cost, against its payer (and, on the shared team key, who used it). */
+export async function noteClaude(task: SpendTask, model: string, usage: ClaudeUsage | null | undefined): Promise<number> {
+  const usd = claudeCostOf(model, usage);
+  const payer = claudePayer();
+  const r = currentRing();
+  const hit = claudeStateCache.get(payer);
+  if (hit) { hit.state.month += usd; hit.state.today += usd; }
+  if (admin) {
+    const use = (route: string) => Promise.resolve(admin!.rpc("ai_budget_use", { p_route: route, p_units: usd })).catch(() => null);
+    await Promise.all([use(payerRoute(`cl-${task}`, payer)), use(payerRoute("clsum", payer)), ...(r && !r.owner && payer !== r.userId ? [use(`clteam-${r.userId}`)] : [])]);
+  }
+  return usd;
+}
+
+/** For Settings → AI spending: Claude this month (by task, today, pace) for the payer of the person asking. */
+export async function claudeReport() {
+  const payer = claudePayer();
+  const r = currentRing();
+  const shared = !!r && !r.owner && payer !== r.userId;
+  const cfg = await claudeConfigFor(payer).catch(() => DEFAULT_CLAUDE);
+  const now = new Date();
+  const day = utcDay(now);
+  const tasks: Record<string, { month: number; today: number; calls: number }> = {};
+  const team: Record<string, { month: number; calls: number }> = {};
+  let month = 0, today = 0;
+  if (admin) {
+    // Per-task rows of this payer only (a like() per scope; the owner's rows have no "@").
+    const q = admin.from("ai_budget").select("route, day, units, calls").gte("day", monthStart(now)).limit(2000);
+    const { data } = await (payer ? q.like("route", `cl%@${payer}`) : q.like("route", "cl%").not("route", "like", "%@%"));
+    for (const row of (data || []) as { route: string; day: string; units: number; calls: number }[]) {
+      const units = Number(row.units) || 0, calls = Number(row.calls) || 0;
+      const base = row.route.split("@")[0];
+      if (base === "clsum") { month += units; if (row.day === day) today += units; continue; }
+      if (base.startsWith("clteam-")) { const t = (team[base.slice(7)] ||= { month: 0, calls: 0 }); t.month += units; t.calls += calls; continue; }
+      if (!base.startsWith("cl-")) continue;
+      const t = (tasks[base.slice(3)] ||= { month: 0, today: 0, calls: 0 });
+      t.month += units; t.calls += calls; if (row.day === day) t.today += units;
+    }
+  }
+  const state = { month, today, searches: 0 };
+  const days = daysIn(now), elapsed = now.getUTCDate();
+  return {
+    cfg, shared, month, today, days, elapsed,
+    ceiling: dailyCeiling({ paid: true, monthly: cfg.monthly }, state, now),
+    projected: elapsed ? Math.round((month / elapsed) * days * 100) / 100 : 0,
+    // A member on the team key sees their own share only, never the others'.
+    tasks, team: r && !r.owner ? {} : team,
+    // A member on the team key: what they themselves used of it.
+    mine: shared && r ? team[r.userId] || { month: 0, calls: 0 } : null,
+    blocked: { high: !claudeVerdict(cfg, state, "prices", now).ok, low: !claudeVerdict(cfg, state, "listen", now).ok },
+  };
+}
