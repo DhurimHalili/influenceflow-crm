@@ -292,6 +292,30 @@ export const isPlainYes = (body: string) => {
   return own.length > 0 && own.length < 400 && YES.test(own) && !COUNTER.test(own) && !own.includes("?") && Array.from(own.matchAll(MONEY)).length === 0;
 };
 
+/**
+ * The one price of theirs that your plain yes ("Sounds good, looking forward to working together!") answers:
+ * their email just before yours names exactly one amount that is one of their prices now — the asking price
+ * or where they came down. "Our standard rate is $1,200 … we can move forward at $1,100" + your "Sounds good"
+ * = $1,100 agreed (More Reaxtion, Dec 2026). Null when none or more than one of their prices is named.
+ */
+export function yesToTheirPrice(theirBody: string, theirPrices: Partial<Record<RateKey, number>>, opts: { current?: Partial<Record<RateKey, number>>; cur?: Partial<Record<RateKey, string>>; home?: string } = {}): PriceHit | null {
+  const hits: PriceHit[] = [];
+  for (const sentence of sentences(ownText(theirBody))) {
+    const plain = withoutDurations(withoutOld(sentence));
+    if (RANGE.test(plain) || PER_UNIT.test(plain)) continue;
+    for (const m of plain.matchAll(MONEY)) {
+      const g = m.groups || {};
+      const amount = parseAmount(g.a || g.b || "", !!(g.ka || g.kb));
+      if (amount < 25 || amount > 1_000_000) continue;
+      const said = CURRENCY(g.pre || g.post || "$");
+      const inCur = (k: RateKey) => !opts.home || (opts.cur?.[k] || opts.home) === said;
+      const keys = new Set([theirPrices, opts.current || {}].flatMap((table) => (Object.keys(table) as RateKey[]).filter((k) => table[k] === amount && inCur(k))));
+      for (const key of keys) if (!hits.some((h) => h.key === key && h.amount === amount)) hits.push({ key, amount, currency: said, quote: sentence.slice(0, 300) });
+    }
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /** The one price YOU offered in your message ("Would you do $2,500 for the integration?"). Null when there's none or more than one. */
 export function readOffer(body: string): PriceHit | null {
   const hits: PriceHit[] = [];
