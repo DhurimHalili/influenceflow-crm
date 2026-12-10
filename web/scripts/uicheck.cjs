@@ -434,6 +434,22 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
             { id: 'c', name: '2nd · Bad time', text: 'Is this a bad time?', score: 0.4, echo: false, clash: false, again: true, why: 'they got these words in an earlier thread', by: 'rules' },
             { id: 'd', name: '2nd · Again', text: 'Would you be interested in this?', score: 0.05, echo: true, clash: false, again: false, why: 'asks your last question again', by: 'rules' },
           ], smart: { at: now + 3 * 3600000, theirClock: '10:41', offBy: 12 }, asleep: null, firstAt: now - 3 * day, lastAt: now - 2 * day, window: { from: now, until: now + 8 * 3600000 }, theirNow: '7:41' });
+        // IMPORT=ok|slow|fail (Dec 10 2026): Smart Import's AI pass on a Spanish sheet under a title row — the header row,
+        // every column, the status words and the cells the rules couldn't read ("1,2 mil", "CDMX", "quinientos").
+        if (process.env.IMPORT && p.endsWith('/gmail-sync') && body.action === 'import_assist') {
+          if (process.env.IMPORT === 'fail') return json({ error: 'Every AI provider is out of quota for now — the rules\' plan is kept.' }, 429);
+          if (process.env.IMPORT === 'slow') await new Promise((r) => setTimeout(r, 60000));
+          const F = { firma: 'name', webseite: 'domain', 'e-mail': 'email', branche: 'brand_type', land: 'markets', stand: 'status', wer: 'name', kontakt: 'email', kanal: 'social:YouTube', abos: 'followers', ort: 'country', phase: 'status', nombre: 'name', correo: 'email', canal: 'social:YouTube', seguidores: 'followers', 'ubicación': 'country', estado: 'status', 'último contacto': 'date_contacted', tarifa: 'rate:video', 'notas internas': 'extra' };
+          const S = { 'angebot geschickt': 'interested', 'kein interesse': 'denied', angeschrieben: 'contacted', geantwortet: 'replied', abgesagt: 'denied', contactado: 'contacted', 'respondió': 'replied', 'en negociación': 'negotiating', 'sin respuesta': 'no_reply', firmado: 'roster' };
+          const V = { hamburg: 'Germany', '12 tsd.': '12000', 'ca. 80 tausend': '80000', 'münchen': 'Germany', 'wien': 'Austria', '1,2 mil': '1200000', '45 mil': '45000', 'medio millón': '500000', cdmx: 'Mexico', 'bay area': 'United States', quinientos: '500', 'mil doscientos': '1200', '5 oct 2026': '2026-10-05', 'principios de oct': '' };
+          const top = body.top || [];
+          const hr = top.findIndex((r) => ['nombre', 'wer', 'firma'].includes((r[0] || '').toLowerCase()));
+          const head = hr >= 0 ? top[hr] : body.allHeaders || [];
+          return json({ ok: true, by: 'claude', headerRow: top.length ? hr : null,
+            columns: (body.columns || []).map((c) => ({ index: c.index, field: F[String(head[c.index] || c.header || '').toLowerCase()] || 'extra', confidence: 0.9 })),
+            statuses: (body.statuses || []).map((w) => ({ raw: w, status: S[w.toLowerCase()] || 'unknown' })).filter((x) => x.status !== 'unknown'),
+            values: (body.values || []).map((v) => ({ field: v.field, raw: v.raw, value: V[v.raw.toLowerCase()] ?? '' })) });
+        }
         if (p.endsWith('/gmail-sync') && body.action === 'read_mail') {
             if (process.env.MAILLOG) console.log(`READ_MAIL ${(body.threadIds || []).length} threads`);
             const long = ['Thanks so much for reaching out — we love the channel and the way you walk people through a build.', '', 'Before we lock anything in, a few things from our side:', '• We plan a 60–90 second integration in the first third of the video', '• Usage rights for 30 days on our paid social', '• Draft due 5 business days before publishing', '', 'Our brief is here: https://www.northstarlabs.com/creators/briefs/2026/winter-launch/gpu-dock?utm_source=email&utm_campaign=creator-outreach', '', ...Array.from({ length: 18 }, (_, i) => `Point ${i + 1}: details on deliverables, timing and the talking points we would love you to cover in your own words.`), '', 'Looking forward to hearing back,', 'Anna Berg-Lindqvist', 'Brand partnerships lead'].join('\n');
@@ -466,9 +482,13 @@ const tables = { inbound_leads: inbound, creator_files: files, creator_brands: c
       // The Monday goal popup covers every screen: closed unless the target is about it (RAMP=… or keepGoal).
       if (!process.env.RAMP && !t.keepGoal && await page.locator('.gr-x').count()) { await page.click('.gr-x').catch(() => {}); await page.waitForTimeout(400); }
       for (const c of [].concat(t.click || [])) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), c); await page.click(c).catch((e) => errors.push('click ' + e.message.slice(0, 80))); await page.waitForTimeout(500); }
+      // upload: {sel, file} — a file chosen in a file input (Smart Import's .xlsx), after the clicks.
+      if (t.upload) { await page.setInputFiles(t.upload.sel, t.upload.file).catch((e) => errors.push('upload ' + e.message.slice(0, 80))); await page.waitForTimeout(800); }
       if (t.fill) { await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), t.fill.sel); await page.fill(t.fill.sel, t.fill.text).catch((e) => errors.push('fill ' + e.message.slice(0, 80))); await page.waitForTimeout(300); }
       // press: keys sent to the focused element after click/fill (e.g. ["ArrowDown","Enter"] to pick from a combobox).
       for (const k of [].concat(t.press || [])) { await page.keyboard.press(k); await page.waitForTimeout(200); }
+      // then: clicks after the fill and keys (a flow that types first, then goes on — e.g. Smart Import's "Clean & preview").
+      for (const c of [].concat(t.then || [])) { await page.waitForTimeout(t.thenWait || 0); await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), c); await page.click(c).catch((e) => errors.push('then ' + e.message.slice(0, 80))); await page.waitForTimeout(500); }
       // probe: a JS expression read after the clicks (waitMs first) — proves behaviour, not just layout.
       if (t.waitMs) await page.waitForTimeout(t.waitMs);
       if (process.env.NEVER) console.log('FLASH', w, t.name, JSON.stringify(await page.evaluate(() => ({ seen: window.__flash, boot: window.__boot })).catch(() => null)));

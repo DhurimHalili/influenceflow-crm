@@ -48,7 +48,7 @@ export const CREATOR_FIELDS: FieldDef[] = [
   { key: "followers", label: "Subscribers / followers", group: "Numbers", canonical: "Followers", synonyms: ["subscribers", "subs", "followers", "follower_count", "subscriber_count", "audience_size", "fans", "reach", "size", "sub_count"] },
   { key: "status", label: "Pipeline status", group: "Pipeline", canonical: "Status", synonyms: STATUS_SYN },
   { key: "priority", label: "Priority", group: "Pipeline", canonical: "Priority", synonyms: ["priority", "importance", "urgency", "prio", "hot", "tier"] },
-  { key: "date_contacted", label: "Date contacted", group: "Pipeline", canonical: "Date contacted", synonyms: ["date_contacted", "contacted", "contacted_on", "date", "first_contact", "outreach_date", "date_reached", "reached_on", "sent_on", "email_date", "last_contacted", "contact_date", "date_sent"] },
+  { key: "date_contacted", label: "Date contacted", group: "Pipeline", canonical: "Date contacted", synonyms: ["date_contacted", "contacted", "contacted_on", "date", "first_contact", "outreach_date", "date_reached", "reached_on", "sent_on", "email_date", "last_contacted", "last_contact", "contact_date", "date_sent"] },
   { key: "action_due", label: "Next action date", group: "Pipeline", canonical: "Action due", synonyms: ["action_due", "due", "due_date", "follow_up_date", "followup_date", "next_follow_up", "next_date", "reminder", "follow_up_on", "next_followup"] },
   { key: "next_action", label: "Next action", group: "Pipeline", canonical: "Next action", synonyms: ["next_action", "next_step", "todo", "to_do", "action", "next", "follow_up"] },
   { key: "notes", label: "Notes", group: "Pipeline", canonical: "Notes", multi: true, synonyms: ["notes", "note", "comments", "comment", "remarks", "details", "info", "description", "bio", "about", "summary", "feedback"] },
@@ -72,7 +72,7 @@ export const BRAND_FIELDS: FieldDef[] = [
   ...(["Instagram", "TikTok", "YouTube", "LinkedIn", "X", "Facebook"] as const).map((p) => ({ key: `social:${p}`, label: `${p} link or @handle`, group: "Socials", canonical: p, multi: true, synonyms: socialSyn[p].filter((s) => !["channel", "channel_link", "channel_url"].includes(s)) })),
   { key: "status", label: "Pipeline status", group: "Pipeline", canonical: "Status", synonyms: STATUS_SYN },
   { key: "priority", label: "Priority", group: "Pipeline", canonical: "Priority", synonyms: ["priority", "importance", "urgency", "prio", "hot", "tier"] },
-  { key: "date_contacted", label: "Date contacted", group: "Pipeline", canonical: "Date contacted", synonyms: ["date_contacted", "contacted", "contacted_on", "date", "first_contact", "outreach_date", "date_reached", "sent_on", "email_date", "last_contacted", "contact_date", "date_sent"] },
+  { key: "date_contacted", label: "Date contacted", group: "Pipeline", canonical: "Date contacted", synonyms: ["date_contacted", "contacted", "contacted_on", "date", "first_contact", "outreach_date", "date_reached", "sent_on", "email_date", "last_contacted", "last_contact", "contact_date", "date_sent"] },
   { key: "action_due", label: "Next action date", group: "Pipeline", canonical: "Action due", synonyms: ["action_due", "due", "due_date", "follow_up_date", "followup_date", "next_follow_up", "next_date", "reminder", "next_followup"] },
   { key: "next_action", label: "Next action", group: "Pipeline", canonical: "Next action", synonyms: ["next_action", "next_step", "todo", "to_do", "action", "next", "follow_up"] },
   { key: "notes", label: "Notes", group: "Pipeline", canonical: "Notes", multi: true, synonyms: ["notes", "note", "comments", "comment", "remarks", "details", "info", "description", "about", "summary", "feedback"] },
@@ -87,7 +87,10 @@ export const fieldsFor = (kind: ImportKind) => (kind === "creator" ? CREATOR_FIE
 export const keyOf = (cell: string) => cell.normalize("NFKD").replace(/[̀-ͯ]/g, "").trim().toLowerCase().replace(/[()[\]{}:?!'"’]/g, "").replace(/[\s./\\-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
 const clean = (cell: unknown) => String(cell ?? "").replace(/^'(?=[=+\-@])/, "").replace(/ /g, " ").trim();
 
-export type Sheet = { header: string[]; rows: string[][]; headerRow: number; skippedTop: number; sections: number; rowNumbers: number[]; sectionOf: (string | null)[] };
+export type Sheet = { header: string[]; rows: string[][]; headerRow: number; skippedTop: number; sections: number; rowNumbers: number[]; sectionOf: (string | null)[]; tabStatus: string | null };
+
+/** `headerRow`: the header row someone (or the AI) picked, -1 = none; `tab`: the workbook tab's name — a tab called "Contacted" is the status of rows that have none. */
+export type SheetOptions = { headerRow?: number; tab?: string };
 
 /** How much a cell sounds like a header for one of the fields (0..1). */
 function headerScore(cell: string, f: FieldDef): number {
@@ -107,23 +110,27 @@ function headerScore(cell: string, f: FieldDef): number {
 const looksData = (cell: string) => /@|:\/\/|^www\./i.test(cell) || /^\d[\d,.\s]*[km%]?$/i.test(cell);
 
 /** Find the header row (title rows above it are skipped), drop empties, read section rows. */
-export function readSheet(raw: unknown[][], kind: ImportKind): Sheet {
+export function readSheet(raw: unknown[][], kind: ImportKind, opts: SheetOptions = {}): Sheet {
   const grid = raw.map((r) => (Array.isArray(r) ? r.map(clean) : [])).map((r) => { let end = r.length; while (end > 0 && !r[end - 1]) end--; return r.slice(0, end); });
   const fields = fieldsFor(kind);
   let headerRow = -1;
   let best = 0;
+  const wide = Math.max(0, ...grid.map((r) => r.length));
   for (let i = 0; i < Math.min(grid.length, 15); i++) {
     const cells = grid[i].filter(Boolean);
-    if (cells.length < 1 || cells.some(looksData)) continue;
+    // A header names most columns: a one-cell title ("Creator list Q4") over a six-column sheet is never it.
+    if (cells.length < 1 || cells.some(looksData) || cells.length < Math.ceil(wide / 2)) continue;
     const hits = cells.filter((c) => fields.some((f) => headerScore(c, f) >= 0.7)).length;
     if (hits >= 2 || (hits === 1 && cells.length <= 2)) { if (hits > best) { best = hits; headerRow = i; } }
   }
+  if (opts.headerRow !== undefined && Number.isInteger(opts.headerRow) && opts.headerRow >= -1 && opts.headerRow < grid.length && (opts.headerRow < 0 || grid[opts.headerRow].some(Boolean))) headerRow = opts.headerRow;
   const width = Math.max(0, ...grid.map((r) => r.length));
   const header = headerRow >= 0 ? Array.from({ length: width }, (_, i) => grid[headerRow][i] || `Column ${i + 1}`) : Array.from({ length: width }, (_, i) => `Column ${i + 1}`);
   const rows: string[][] = [];
   const rowNumbers: number[] = [];
   const sectionOf: (string | null)[] = [];
-  let section: string | null = null;
+  const tabStatus = opts.tab && opts.tab.trim().length <= 40 && statusWord(opts.tab, kind) ? opts.tab.trim() : null;
+  let section: string | null = tabStatus;
   let sections = 0;
   const start = headerRow + 1;
   for (let i = start; i < grid.length; i++) {
@@ -141,7 +148,7 @@ export function readSheet(raw: unknown[][], kind: ImportKind): Sheet {
     rowNumbers.push(i + 1);
     sectionOf.push(section);
   }
-  return { header, rows, headerRow, skippedTop: Math.max(0, headerRow), sections, rowNumbers, sectionOf };
+  return { header, rows, headerRow, skippedTop: Math.max(0, headerRow), sections, rowNumbers, sectionOf, tabStatus };
 }
 
 // ---- values -----------------------------------------------------------------------
@@ -189,7 +196,10 @@ export function statusWord(value: string, kind: ImportKind): string {
     for (const [re, st] of BRAND_DICT) if (re.test(v)) return st;
   }
   const exact: Record<string, string> = { new: "new", inbound: "inbound", contacted: "contacted", replied: "replied", negotiating: "negotiating", roster: "roster", signed: "signed", denied: "denied", "no reply": "no_reply" };
-  let s = exact[v] || "";
+  // The words decide first ("Replied ✅" = replied); a mark like ✅ / ❌ counts only when the words say nothing.
+  const words = v.replace(/[✅❌📧✉]/gu, " ").replace(/\s+/g, " ").trim();
+  let s = exact[v] || exact[words] || "";
+  if (!s && words) for (const [re, st] of STATUS_DICT) if (re.test(words)) { s = st; break; }
   if (!s) for (const [re, st] of STATUS_DICT) if (re.test(v)) { s = st; break; }
   if (s === "signed" || s === "roster") return kind === "creator" ? "roster" : "signed";
   return s;
@@ -431,7 +441,7 @@ export function statusValues(sheet: Sheet, plan: ColumnPlan[], kind: ImportKind)
 export type Cleaned = { header: string[]; rows: string[][]; rowNumbers: number[]; guessedNames: number; fixes: Record<string, number> };
 
 /** Rows under the CRM's headers, every value normalized. `statusMap` = raw word → status key. */
-export function toCanonical(sheet: Sheet, plan: ColumnPlan[], kind: ImportKind, statusMap: Record<string, string>): Cleaned {
+export function toCanonical(sheet: Sheet, plan: ColumnPlan[], kind: ImportKind, statusMap: Record<string, string>, valueMap: ValueMap = {}): Cleaned {
   const defs = new Map(fieldsFor(kind).map((f) => [f.key, f]));
   const active = plan.filter((p) => p.field !== "ignore");
   const fixes: Record<string, number> = {};
@@ -454,8 +464,11 @@ export function toCanonical(sheet: Sheet, plan: ColumnPlan[], kind: ImportKind, 
     const extraLinks: string[] = [];
     const put = (h: string, v: string) => { const i = at.get(h); if (i !== undefined && v && !out[i]) out[i] = v; };
     for (const p of active) {
-      const v = (r[p.index] || "").trim();
+      let v = (r[p.index] || "").trim();
       if (!v) continue;
+      // A cell the rules couldn't read that the AI rewrote (checked by acceptValue) is read in its new form.
+      const read = valueMap[p.field]?.[v];
+      if (read) { v = read; fix(AI_FIX); }
       const def = defs.get(p.field);
       switch (p.field) {
         case "extra": notes.push(`${p.header}: ${v}`); break;
@@ -542,12 +555,125 @@ export function toCanonical(sheet: Sheet, plan: ColumnPlan[], kind: ImportKind, 
 /** CSV text for the existing importers (quotes everything that needs it). */
 export const toCsv = (c: { header: string[]; rows: string[][] }) => [c.header, ...c.rows].map((r) => r.map((v) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(",")).join("\n");
 
-/** What we'd ask an AI to double-check: unsure columns + status words we couldn't read. Personal data is masked. */
-export function aiQuestion(sheet: Sheet, plan: ColumnPlan[], statuses: { raw: string; status: string }[]) {
-  const mask = (v: string) => v.replace(/[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi, "<email>").replace(/\+?\d[\d\s().-]{7,}\d/g, "<phone>").slice(0, 60);
+// ---- what the AI helps with -----------------------------------------------------------
+
+/** Field → { cell as written → the same value in the CRM's format }. */
+export type ValueMap = Record<string, Record<string, string>>;
+export const AI_FIX = "hard-to-read cells read by AI (“1.2 mil”, “Bay Area”)";
+
+/** Fields whose cells have a format the rules check, and the AI may rewrite. */
+export const VALUE_FIELDS = ["date_contacted", "action_due", "avg_views", "followers", "engagement_rate", "stars", "country", "markets", "priority", "platform", "rate:video", "rate:dedicated", "rate:short"];
+
+const percentOf = (v: string) => { const t = v.replace("%", "").replace(",", ".").replace(/[^\d.]/g, ""); return /\d/.test(t) ? Number(t) : NaN; };
+
+/** Can the rules read this cell for this field? */
+export function readable(field: string, value: string): boolean {
+  const v = value.trim();
+  if (!v) return true;
+  switch (field) {
+    case "date_contacted": case "action_due": return !!dateOf(v) || !!dateOf(v, true);
+    case "avg_views": case "followers": { const n = numberOf(v); return Number.isFinite(n) && n >= 0; }
+    case "engagement_rate": return Number.isFinite(percentOf(v));
+    case "stars": { const n = numberOf(v); return Number.isFinite(n) && n > 0; }
+    case "country": case "markets": return !!countryOf(v);
+    case "priority": return !!priorityWord(v);
+    case "platform": return !!platformOf(v);
+    default: if (field.startsWith("rate:")) { const n = moneyOf(v); return Number.isFinite(n) && n > 0; } return true;
+  }
+}
+
+/** An AI answer for a cell, in the CRM's format — or "" when it isn't one. Nothing the AI says is used unchecked. */
+export function acceptValue(field: string, value: string): string {
+  const v = String(value ?? "").trim();
+  if (!v) return "";
+  switch (field) {
+    case "date_contacted": case "action_due": return /^\d{4}-\d{2}-\d{2}$/.test(v) && dateOf(v) === v ? v : "";
+    case "avg_views": case "followers": return /^\d{1,10}$/.test(v) ? String(Number(v)) : "";
+    case "engagement_rate": { const n = Number(v.replace("%", "")); return Number.isFinite(n) && n > 0 && n <= 100 ? `${Math.round(n * 100) / 100}%` : ""; }
+    case "stars": return /^[1-5]$/.test(v) ? v : "";
+    case "country": case "markets": return countryOf(v);
+    case "priority": return ["urgent", "soon", "none"].includes(v.toLowerCase()) ? v.toLowerCase() : "";
+    case "platform": { const p = platformOf(v); return p && !["Podcast", "Newsletter", "Blog"].includes(p) ? p : ""; }
+    default: if (field.startsWith("rate:")) return /^\d{1,8}$/.test(v) && Number(v) > 0 ? String(Number(v)) : ""; return "";
+  }
+}
+
+const maskCell = (v: string) => v.replace(/[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/gi, "<email>").replace(/\+?\d[\d\s().-]{7,}\d/g, "<phone>");
+
+/** Distinct cells the rules couldn't read, per field, most rows first. Cells holding an email or phone number are never sent. */
+export function unreadValues(sheet: Sheet, plan: ColumnPlan[], limit = 80): { field: string; raw: string; count: number }[] {
+  const counts = new Map<string, { field: string; raw: string; count: number }>();
+  for (const p of plan) {
+    if (!VALUE_FIELDS.includes(p.field)) continue;
+    for (const r of sheet.rows) {
+      const raw = (r[p.index] || "").trim();
+      if (!raw || raw.length > 60 || readable(p.field, raw) || maskCell(raw) !== raw) continue;
+      const k = `${p.field}\u0000${raw}`;
+      const hit = counts.get(k);
+      if (hit) hit.count++; else counts.set(k, { field: p.field, raw, count: 1 });
+    }
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, limit);
+}
+
+/** True when the rules aren't sure where the header is: no header row, a header naming under half the columns, or fewer than two columns its names settled. */
+export function layoutUnsure(sheet: Sheet, plan: ColumnPlan[]): boolean {
+  if (sheet.headerRow < 0) return true;
+  const filled = plan.filter((p) => p.filled > 0);
+  const named = filled.filter((p) => !/^Column \d+$/.test(p.header)).length;
+  const byHeader = filled.filter((p) => p.confidence === "sure" && p.why.startsWith("header")).length;
+  return named < Math.ceil(filled.length / 2) || byHeader < Math.min(2, filled.length);
+}
+
+/** The sheet's first non-empty rows (masked), with their row numbers in the grid, for finding the header row. */
+export function topRows(raw: unknown[][], count = 8): { rows: string[][]; at: number[] } {
+  const rows: string[][] = [];
+  const at: number[] = [];
+  for (let i = 0; i < raw.length && rows.length < count; i++) {
+    const r = (Array.isArray(raw[i]) ? raw[i] : []).map(clean);
+    if (!r.some(Boolean)) continue;
+    rows.push(r.slice(0, 20).map((v) => maskCell(v).slice(0, 40)));
+    at.push(i);
+  }
+  return { rows, at };
+}
+
+/** What we'd ask an AI: unsure columns (every column when the layout is unsure), status words we couldn't read,
+ *  the first rows when the header row is unclear, and cells the rules couldn't read. Personal data is masked. */
+export function aiQuestion(sheet: Sheet, plan: ColumnPlan[], statuses: { raw: string; status: string }[], raw?: unknown[][]) {
+  const layout = !!raw && layoutUnsure(sheet, plan);
+  const top = layout && raw ? topRows(raw) : { rows: [], at: [] };
   return {
-    columns: plan.filter((p) => p.filled > 0 && (p.confidence === "guess" || p.confidence === "none")).slice(0, 40).map((p) => ({ index: p.index, header: p.header.slice(0, 60), samples: p.samples.slice(0, 4).map(mask) })),
+    columns: plan.filter((p) => p.filled > 0 && (layout ? p.confidence !== "you" : p.confidence === "guess" || p.confidence === "none")).slice(0, 40).map((p) => ({ index: p.index, header: p.header.slice(0, 60), samples: p.samples.slice(0, 4).map((v) => maskCell(v).slice(0, 60)) })),
     statuses: statuses.filter((s) => !s.status).slice(0, 40).map((s) => s.raw.slice(0, 60)),
     allHeaders: sheet.header.slice(0, 60).map((h) => h.slice(0, 60)),
+    top: top.rows,
+    topAt: top.at,
+    values: unreadValues(sheet, plan).map(({ field, raw: cell }) => ({ field, raw: cell })),
   };
+}
+
+/**
+ * A workbook kept as one tab per stage ("To contact", "Contacted", "Replied", "Signed"): every tab named like a
+ * status, as one grid — one header (columns matched by name, new ones added at the end) and each tab's rows under
+ * a section row with its name, so the tab is the status of rows that don't say otherwise. null when fewer than two tabs fit.
+ */
+export function mergeTabs(tabs: { name: string; rows: unknown[][] }[], kind: ImportKind): { rows: string[][]; names: string[]; count: number; rowAt: number[] } | null {
+  const fit = tabs.map((t) => ({ name: t.name.trim(), sheet: readSheet(t.rows, kind) })).filter((t) => t.name.length <= 40 && statusWord(t.name, kind) && t.sheet.headerRow >= 0 && t.sheet.rows.length > 0);
+  if (fit.length < 2) return null;
+  const header: string[] = [];
+  const keyAt = new Map<string, number>();
+  const place = (h: string) => { const k = keyOf(h) || h; if (!keyAt.has(k)) { keyAt.set(k, header.length); header.push(h); } return keyAt.get(k)!; };
+  const maps = fit.map((t) => t.sheet.header.map(place));
+  if (header.length < 3) return null;
+  const rows: string[][] = [header.slice()];
+  // rowAt[i] = the row number in its own tab of merged row i (0 for the header and the tab-name rows), so the
+  // preview says "row 2" of the Replied tab, not row 6 of a grid nobody has seen.
+  const rowAt: number[] = [0];
+  let count = 0;
+  fit.forEach((t, ti) => {
+    rows.push([t.name]); rowAt.push(0);
+    t.sheet.rows.forEach((r, ri) => { const out = header.map(() => ""); r.forEach((v, i) => { if (v) out[maps[ti][i]] = v; }); rows.push(out); rowAt.push(t.sheet.rowNumbers[ri]); count++; });
+  });
+  return { rows, names: fit.map((t) => t.name), count, rowAt };
 }

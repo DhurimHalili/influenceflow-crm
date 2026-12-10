@@ -3,7 +3,7 @@ import { useSpendStore } from "../_shared/aiSpend.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { isSealed, openToken, sealToken } from "../_shared/googleTokens.ts";
-import { aiChain, aiEnabled, aiKeyCount, aiModel, aiProvider, aiReadyAt, classifyInbound, planImport, QuotaExhausted, readReply, suggestFollowups, testAi, useKeyStore } from "../_shared/ai.ts";
+import { aiChain, aiEnabled, aiKeyCount, aiModel, aiProvider, aiReadyAt, classifyInbound, IMPORT_VALUE_FORMATS, planImport, QuotaExhausted, readReply, suggestFollowups, testAi, useKeyStore } from "../_shared/ai.ts";
 import { mergeInbound, readInbound, worthAsking } from "../_shared/inbound.ts";
 import { clefStatus, useClefBudget } from "../_shared/clef.ts";
 import { asMember } from "../_shared/keyring.ts";
@@ -2227,15 +2227,19 @@ Deno.serve(async (req) => {
   if (action === "import_assist") {
     // Spreadsheet import: only headers, a few masked sample values and status
     // words come in; the answer is checked against the CRM's own field list.
-    if (!aiEnabled()) return json({ error: "Add an AI key first — Settings → Your API keys (Gemini is free).", code: "no_ai" }, 503);
+    if (!aiEnabled()) return json({ error: "Add an AI key first — Settings → Your API keys (Claude, or Gemini for free).", code: "no_ai" }, 503);
     const kind = input.kind === "brand" ? "brand" : "creator";
     const text = (v: unknown, max: number) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").slice(0, max);
     const headers = (Array.isArray(input.headers) ? input.headers : []).slice(0, 60).map((h) => text(h, 60));
     const columns = (Array.isArray(input.columns) ? input.columns : []).slice(0, 40).map((c) => (c && typeof c === "object" ? c as Record<string, unknown> : {})).filter((c) => Number.isInteger(c.index) && Number(c.index) >= 0 && Number(c.index) < 500).map((c) => ({ index: Number(c.index), header: text(c.header, 60), samples: (Array.isArray(c.samples) ? c.samples : []).slice(0, 4).map((v) => text(v, 60)) }));
     const statuses = (Array.isArray(input.statuses) ? input.statuses : []).slice(0, 40).map((v) => text(v, 60)).filter(Boolean);
-    if (!columns.length && !statuses.length) return json({ ok: true, columns: [], statuses: [] });
+    // The sheet's first rows (masked by the app) when the rules found no header row, and cells they couldn't read.
+    const top = (Array.isArray(input.top) ? input.top : []).slice(0, 8).map((r) => (Array.isArray(r) ? r : []).slice(0, 20).map((v) => text(v, 40)));
+    const values = (Array.isArray(input.values) ? input.values : []).slice(0, 80).map((v) => (v && typeof v === "object" ? v as Record<string, unknown> : {}))
+      .map((v) => ({ field: text(v.field, 30), raw: text(v.raw, 60) })).filter((v) => v.raw && IMPORT_VALUE_FORMATS[v.field]);
+    if (!columns.length && !statuses.length && !top.length && !values.length) return json({ ok: true, columns: [], statuses: [], headerRow: null, values: [], by: null });
     try {
-      const plan = await planImport({ kind, headers, columns, statuses });
+      const plan = await planImport({ kind, headers, columns, statuses, top, values });
       return plan ? json({ ok: true, ...plan }) : json({ error: "The AI couldn't read the sheet — the rules' plan is kept." }, 502);
     } catch (e) {
       return json({ error: e instanceof QuotaExhausted ? "Every AI provider is out of quota for now — the rules' plan is kept." : "The AI didn't answer — the rules' plan is kept." }, e instanceof QuotaExhausted ? 429 : 502);

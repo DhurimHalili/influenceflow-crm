@@ -1,8 +1,8 @@
 import Papa from "papaparse";
 import { ArrowRight, Check, ClipboardPaste, FileSpreadsheet, Sparkles, TriangleAlert, Upload, Wand2 } from "lucide-react";
-import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { useGmail } from "../contexts/GmailContext";
-import { aiQuestion, fieldsFor, isCrmExport, planColumns, readSheet, statusValues, toCanonical, toCsv, type ColumnPlan, type Confidence, type ImportKind, type Sheet } from "../lib/smartImport";
+import { acceptValue, AI_FIX, aiQuestion, fieldsFor, isCrmExport, mergeTabs, planColumns, readSheet, statusValues, toCanonical, toCsv, unreadValues, type ColumnPlan, type Confidence, type ImportKind, type Sheet, type ValueMap } from "../lib/smartImport";
 import { supabase } from "../lib/supabase";
 import { readXlsx, type Workbook } from "../lib/xlsxRead";
 import { BRAND_STATUSES, ENTITY_STATUSES, labelOf, type EntityStatus } from "../types";
@@ -13,11 +13,21 @@ import { Button, Textarea } from "./ui";
 //      TSV or .xlsx (several tabs → pick one).
 //   2. "Here's how we read it": every column with what it became and how
 //      sure we are, every status word translated (reached → Contacted), and
-//      what gets cleaned. Change anything; ask AI to double-check what the
-//      rules weren't sure about. Then the page's own preview takes over
+//      what gets cleaned. Change anything. When an AI key is on (Claude
+//      first), the AI reads what the rules weren't sure about by itself:
+//      the header row, unsure columns, status words and cells like
+//      "1.2 mil" or "Bay Area" — every answer checked before it's used.
+//      A workbook kept as one tab per stage is joined, each tab's name
+//      becoming the status. Then the page's own preview takes over
 //      (validation, duplicates, import).
 
-export type ImportSummary = { kind?: ImportKind; crm?: boolean; rows: number; rowNumbers: number[]; sheetName: string; skippedTop: number; sections: number; kept: string[]; ignored: string[]; statuses: { raw: string; status: string; count: number }[]; fixes: Record<string, number>; guessedNames: number; ai: boolean };
+export type ImportSummary = { kind?: ImportKind; crm?: boolean; rows: number; rowNumbers: number[]; sheetName: string; skippedTop: number; sections: number; kept: string[]; ignored: string[]; statuses: { raw: string; status: string; count: number }[]; fixes: Record<string, number>; guessedNames: number; ai: boolean; aiBy?: string; tabs?: string[]; aiCells?: { raw: string; value: string }[] };
+
+const AI_NAME: Record<string, string> = { claude: "Claude", gemini: "Gemini", groq: "Groq", cloudflare: "Cloudflare AI", openrouter: "OpenRouter" };
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const MERGED = -1;
+// "1 dates read" → "1 date read".
+const ONE: Record<string, string> = { countries: "country", dates: "date", emails: "email", numbers: "number", priorities: "priority", ratings: "rating" };
 
 const CONF_LABEL: Record<Confidence, string> = { sure: "Sure", guess: "Best guess", ai: "AI", you: "Your pick", none: "No match" };
 
@@ -28,33 +38,55 @@ export function SmartImport({ kind, onReady, template }: { kind: ImportKind; onR
   const [text, setText] = useState("");
   const [book, setBook] = useState<{ name: string; sheets: Workbook } | null>(null);
   const [sheetIndex, setSheetIndex] = useState(0);
-  const [grid, setGrid] = useState<{ rows: string[][]; name: string } | null>(null);
+  const [grid, setGrid] = useState<{ rows: string[][]; name: string; tab?: string; tabs?: string[]; rowAt?: number[] } | null>(null);
+  // The header row the AI found when the rules couldn't (undefined = the rules' own pick).
+  const [headerAt, setHeaderAt] = useState<number | undefined>(undefined);
   const [plan, setPlan] = useState<ColumnPlan[]>([]);
   const [statusMap, setStatusMap] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<ValueMap>({});
   const [aiState, setAiState] = useState<"idle" | "busy" | "done" | "error">("idle");
   const [aiNote, setAiNote] = useState("");
+  const [aiBy, setAiBy] = useState("");
+  // What the AI was already asked about for this sheet, and how many passes it ran by itself.
+  const asked = useRef<Set<string>>(new Set());
+  const autoPasses = useRef(0);
+  // What the AI did on this sheet across its passes — the note adds them up.
+  const tally = useRef({ header: false, cols: 0, words: 0, cells: 0 });
   const [error, setError] = useState("");
   const [drag, setDrag] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const sheet: Sheet | null = useMemo(() => (grid ? readSheet(grid.rows, kind) : null), [grid, kind]);
+  const sheet: Sheet | null = useMemo(() => (grid ? readSheet(grid.rows, kind, { headerRow: headerAt, tab: grid.tab }) : null), [grid, kind, headerAt]);
   const statuses = useMemo(() => (sheet ? statusValues(sheet, plan, kind) : []), [sheet, plan, kind]);
   const fields = fieldsFor(kind);
+  const unreadCells = useMemo(() => (sheet ? unreadValues(sheet, plan) : []), [sheet, plan]);
+  const mergeable = useMemo(() => (book ? mergeTabs(book.sheets, kind) : null), [book, kind]);
 
-  const load = (rows: string[][], name: string) => {
+  const load = (rows: string[][], name: string, tab?: string, tabs?: string[], rowAt?: number[]) => {
     setError("");
-    const s = readSheet(rows, kind);
+    const s = readSheet(rows, kind, { tab });
     if (!s.rows.length) { setError("No rows found — check that the sheet has data under its header."); return; }
     // An InfluenceFlow export or weekly backup: straight to the importer, every column read by its own name.
     if (isCrmExport(s, kind)) {
       onReady(toCsv({ header: s.header, rows: s.rows }), { crm: true, rows: s.rows.length, rowNumbers: s.rowNumbers, sheetName: name, skippedTop: s.skippedTop, sections: s.sections, kept: [], ignored: [], statuses: [], fixes: {}, guessedNames: 0, ai: false });
       return;
     }
-    setGrid({ rows, name });
+    setGrid({ rows, name, tab, tabs, rowAt });
+    setHeaderAt(undefined);
     setPlan(planColumns(s, kind));
     setStatusMap({});
+    setValues({});
     setAiState("idle");
     setAiNote("");
+    setAiBy("");
+    asked.current = new Set();
+    autoPasses.current = 0;
+    tally.current = { header: false, cols: 0, words: 0, cells: 0 };
+  };
+  const openTab = (sheets: Workbook, i: number, file: string) => {
+    setSheetIndex(i);
+    if (i === MERGED) { const m = mergeTabs(sheets, kind); if (m) load(m.rows, `${file} · ${m.names.length} stage tabs`, undefined, m.names, m.rowAt); return; }
+    load(sheets[i].rows, `${file} · ${sheets[i].name}`, sheets[i].name);
   };
   const fromText = (raw: string, name: string) => {
     const parsed = Papa.parse<string[]>(raw.replace(/^﻿/, "").trim(), { skipEmptyLines: "greedy" });
@@ -69,10 +101,10 @@ export function SmartImport({ kind, onReady, template }: { kind: ImportKind; onR
         if (!sheets.length) return setError("That workbook has no rows.");
         setBook({ name: file.name, sheets });
         // A CRM workbook / weekly backup opens on its Import tab for this list; any other file on its biggest tab.
+        // A workbook kept as one tab per stage ("Contacted", "Replied"…) opens with those tabs joined.
         const own = sheets.findIndex((s) => { const r = readSheet(s.rows, kind); return r.rows.length > 0 && isCrmExport(r, kind); });
-        const best = own >= 0 ? own : sheets.reduce((bi, s, i) => (s.rows.length > sheets[bi].rows.length ? i : bi), 0);
-        setSheetIndex(best);
-        load(sheets[best].rows, `${file.name} · ${sheets[best].name}`);
+        const best = own >= 0 ? own : mergeTabs(sheets, kind) ? MERGED : sheets.reduce((bi, s, i) => (s.rows.length > sheets[bi].rows.length ? i : bi), 0);
+        openTab(sheets, best, file.name);
       } else if (/\.xls$/i.test(file.name)) {
         setError("Old .xls files can't be read — in Excel choose File → Save As → .xlsx or CSV.");
       } else {
@@ -88,40 +120,96 @@ export function SmartImport({ kind, onReady, template }: { kind: ImportKind; onR
 
   const setField = (index: number, field: string) => setPlan((p) => p.map((c) => (c.index === index ? { ...c, field, confidence: "you", why: "you chose it" } : c)));
 
-  const askAi = async () => {
-    if (!sheet) return;
-    const q = aiQuestion(sheet, plan, statuses);
-    if (!q.columns.length && !q.statuses.length) { setAiState("done"); setAiNote("Nothing left to double-check — every column and status word is already clear."); return; }
+  /** The AI reads what the rules weren't sure about. `auto`: only what it wasn't asked yet, at most two passes a sheet. */
+  const askAi = async (auto = false) => {
+    if (!sheet || !grid) return;
+    const full = aiQuestion(sheet, plan, statuses, grid.rows);
+    const key = { col: (i: number) => `c${i}`, word: (w: string) => `s${w}`, value: (f: string, r: string) => `v${f}\u0000${r}` };
+    const fresh = auto ? {
+      ...full,
+      columns: full.columns.filter((c) => !asked.current.has(key.col(c.index))),
+      statuses: full.statuses.filter((w) => !asked.current.has(key.word(w))),
+      top: asked.current.has("top") ? [] : full.top,
+      values: full.values.filter((v) => !asked.current.has(key.value(v.field, v.raw))),
+    } : full;
+    if (!fresh.columns.length && !fresh.statuses.length && !fresh.top.length && !fresh.values.length) {
+      if (!auto) { setAiState("done"); setAiNote("Nothing left to double-check — every column, status word and cell is already clear."); }
+      return;
+    }
+    if (auto) autoPasses.current++;
+    for (const c of fresh.columns) asked.current.add(key.col(c.index));
+    for (const w of fresh.statuses) asked.current.add(key.word(w));
+    for (const v of fresh.values) asked.current.add(key.value(v.field, v.raw));
+    if (fresh.top.length) asked.current.add("top");
     setAiState("busy");
-    const { data, error: err } = await supabase.functions.invoke("gmail-sync", { body: { action: "import_assist", kind, headers: q.allHeaders, columns: q.columns, statuses: q.statuses } });
+    setAiNote("");
+    const { data, error: err } = await supabase.functions.invoke("gmail-sync", { body: { action: "import_assist", kind, headers: fresh.allHeaders, columns: fresh.columns, statuses: fresh.statuses, top: fresh.top, values: fresh.values } });
     if (err || !data) {
       let msg = "The AI didn't answer — the plan below still works.";
       try { const body = await (err as { context?: Response })?.context?.clone().json(); if (body?.error) msg = body.error; } catch { /* keep the default */ }
       setAiState("error"); setAiNote(msg); return;
     }
-    const res = data as { columns?: { index: number; field: string; confidence: number }[]; statuses?: { raw: string; status: string }[] };
+    const res = data as { columns?: { index: number; field: string; confidence: number }[]; statuses?: { raw: string; status: string }[]; headerRow?: number | null; values?: { field: string; raw: string; value: string }[]; by?: string | null };
+    // The header row: the AI answers inside the rows it saw; a different row re-reads the sheet under it.
+    let base = plan;
+    let header = false;
+    if (typeof res.headerRow === "number" && fresh.topAt.length) {
+      const at = res.headerRow < 0 ? -1 : fresh.topAt[res.headerRow];
+      if (at !== undefined && at !== sheet.headerRow) {
+        const next = planColumns(readSheet(grid.rows, kind, { headerRow: at, tab: grid.tab }), kind);
+        base = next.map((c) => { const mine = plan.find((p) => p.index === c.index && p.confidence === "you"); return mine ? { ...c, field: mine.field, confidence: "you" as const, why: mine.why } : c; });
+        setHeaderAt(at);
+        header = true;
+      }
+    }
+    // Worked out here, not inside a state updater (React runs those later — the count read 0).
     let changed = 0;
-    setPlan((p) => p.map((c) => {
-      if (c.confidence === "you" || c.confidence === "sure") return c;
+    const nextPlan = base.map((c) => {
+      if (c.confidence === "you" || (c.confidence === "sure" && !header)) return c;
       const a = res.columns?.find((x) => x.index === c.index);
       if (!a || a.confidence < 0.55 || a.field === c.field) return c;
       changed++;
-      return { ...c, field: a.field, confidence: "ai", why: "AI read the header and values" };
-    }));
+      return { ...c, field: a.field, confidence: "ai" as const, why: "AI read the header and values" };
+    });
+    setPlan(nextPlan);
     const words = Object.fromEntries((res.statuses || []).map((s) => [s.raw, s.status]));
     setStatusMap((m) => ({ ...words, ...m }));
+    // Cells: only answers in the CRM's own format are kept.
+    let cells = 0;
+    const readCells: ValueMap = {};
+    for (const v of res.values || []) {
+      const ok = acceptValue(v.field, v.value);
+      if (!ok) continue;
+      (readCells[v.field] ||= {})[v.raw] = ok;
+      cells++;
+    }
+    setValues((m) => { const next: ValueMap = { ...m }; for (const [f, map] of Object.entries(readCells)) next[f] = { ...(next[f] || {}), ...map }; return next; });
+    const by = AI_NAME[res.by || ""] || "AI";
+    setAiBy(by);
     setAiState("done");
-    setAiNote(`AI checked ${q.columns.length} column${q.columns.length === 1 ? "" : "s"} and ${q.statuses.length} status word${q.statuses.length === 1 ? "" : "s"}${changed || Object.keys(words).length ? "" : " — the rules' plan stands"}.`);
+    const t = tally.current;
+    t.header ||= header; t.cols += changed; t.words += Object.keys(words).length; t.cells += cells;
+    const did = [t.header ? "found the header row" : "", t.cols ? `matched ${plural(t.cols, "column")}` : "", t.words ? `translated ${plural(t.words, "status word")}` : "", t.cells ? `read ${plural(t.cells, "hard-to-read cell")}` : ""].filter(Boolean);
+    setAiNote(did.length ? `${by} ${did.join(", ").replace(/, ([^,]*)$/, " and $1")}. Change anything below.` : `${by} checked ${[fresh.columns.length ? plural(fresh.columns.length, "column") : "", fresh.statuses.length ? plural(fresh.statuses.length, "status word") : "", fresh.values.length ? plural(fresh.values.length, "cell") : ""].filter(Boolean).join(", ")} — the rules' plan stands.`);
   };
+
+  // With an AI key on, the AI reads the unsure parts by itself as soon as a sheet is open — once, plus one more pass
+  // when its first answer changed the columns (new cells to read). You can always change what it picked.
+  useEffect(() => {
+    if (!gmail.ai || !sheet || aiState === "busy" || aiState === "error" || autoPasses.current >= 2) return;
+    void askAi(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gmail.ai, sheet, plan]);
 
   const finish = () => {
     if (!sheet) return;
     const map = Object.fromEntries(statuses.map((s) => [s.raw, statusMap[s.raw] ?? s.status]));
-    const out = toCanonical(sheet, plan, kind, map);
+    const out = toCanonical(sheet, plan, kind, map, values);
     const summary: ImportSummary = {
-      kind, rows: out.rows.length, rowNumbers: out.rowNumbers, sheetName: grid?.name || "", skippedTop: sheet.skippedTop, sections: sheet.sections,
+      kind, rows: out.rows.length, rowNumbers: grid?.rowAt ? out.rowNumbers.map((n) => grid.rowAt?.[n - 1] || n) : out.rowNumbers, sheetName: grid?.name || "", skippedTop: sheet.skippedTop, sections: sheet.sections,
       kept: plan.filter((p) => p.field === "extra").map((p) => p.header), ignored: plan.filter((p) => p.field === "ignore" && p.filled > 0).map((p) => p.header),
-      statuses: statuses.map((s) => ({ ...s, status: map[s.raw] || "" })), fixes: out.fixes, guessedNames: out.guessedNames, ai: aiState === "done",
+      statuses: statuses.map((s) => ({ ...s, status: map[s.raw] || "" })), fixes: out.fixes, guessedNames: out.guessedNames, ai: aiState === "done", aiBy: aiBy || undefined, tabs: grid?.tabs,
+      aiCells: Object.values(values).flatMap((m) => Object.entries(m)).slice(0, 3).map(([raw, value]) => ({ raw, value: /^\d{4,}$/.test(value) ? Number(value).toLocaleString("en-US") : value })),
     };
     onReady(toCsv(out), summary);
   };
@@ -153,6 +241,8 @@ export function SmartImport({ kind, onReady, template }: { kind: ImportKind; onR
   }
 
   const needs = statuses.filter((s) => !(statusMap[s.raw] ?? s.status));
+  const unread = unreadCells.filter((v) => !values[v.field]?.[v.raw]).length;
+  const cellsRead = Object.values(values).reduce((n, m) => n + Object.keys(m).length, 0);
   const unsure = plan.filter((p) => p.filled > 0 && (p.confidence === "guess" || p.confidence === "none"));
   const groups = Array.from(new Set(fields.map((f) => f.group)));
   const sure = plan.filter((p) => p.filled > 0 && p.field !== "ignore" && p.field !== "extra").length;
@@ -164,12 +254,19 @@ export function SmartImport({ kind, onReady, template }: { kind: ImportKind; onR
         <li><Check size={13} /> {sure} of {plan.filter((p) => p.filled > 0).length} columns matched</li>
         {sheet.skippedTop > 0 && <li><Check size={13} /> Header on row {sheet.headerRow + 1} · {sheet.skippedTop} title row{sheet.skippedTop === 1 ? "" : "s"} skipped</li>}
         {sheet.headerRow < 0 && <li><Sparkles size={13} /> No header row — read from the values</li>}
-        {sheet.sections > 0 && <li><Check size={13} /> {sheet.sections} section label{sheet.sections === 1 ? "" : "s"} used as status</li>}
+        {grid?.tabs ? <li><Check size={13} /> {grid.tabs.length} stage tabs joined — each tab's name is the status</li> : sheet.sections > 0 && <li><Check size={13} /> {sheet.sections} section label{sheet.sections === 1 ? "" : "s"} used as status</li>}
+        {sheet.tabStatus && <li><Check size={13} /> Tab “{sheet.tabStatus}” used as the status</li>}
+        {cellsRead > 0 && <li><Sparkles size={13} /> {plural(cellsRead, "hard-to-read cell")} read</li>}
       </ul>
-      {gmail.ai && <Button size="sm" variant="secondary" onClick={() => void askAi()} loading={aiState === "busy"} disabled={aiState === "busy"} title="Sends only your headers, a few sample values (emails and phone numbers hidden) and status words"><Sparkles size={14} /> {aiState === "done" ? "Ask AI again" : unsure.length || needs.length ? `Ask AI about ${unsure.length + needs.length} unsure item${unsure.length + needs.length === 1 ? "" : "s"}` : "Ask AI to double-check"}</Button>}
+      {gmail.ai && <Button size="sm" variant="secondary" onClick={() => void askAi()} loading={aiState === "busy"} disabled={aiState === "busy"} title="Sends only your headers, the first rows when the header is unclear, a few sample values and cells it couldn't read — emails and phone numbers hidden"><Sparkles size={14} /> {aiState === "busy" ? "AI is reading…" : aiState === "done" || aiState === "error" ? "Ask AI again" : unsure.length || needs.length ? `Ask AI about ${unsure.length + needs.length} unsure item${unsure.length + needs.length === 1 ? "" : "s"}` : "Ask AI to double-check"}</Button>}
     </div>
-    {aiNote && <p className={`si-ai-note ${aiState}`}><Sparkles size={13} /> {aiNote}</p>}
-    {book && book.sheets.length > 1 && <div className="si-tabs" role="tablist" aria-label="Which tab">{book.sheets.map((s, i) => <button type="button" role="tab" key={s.name + i} aria-selected={i === sheetIndex} className={i === sheetIndex ? "on" : ""} onClick={() => { setSheetIndex(i); load(s.rows, `${book.name} · ${s.name}`); }}>{s.name}<small>{s.rows.filter((r) => r.some(Boolean)).length}</small></button>)}</div>}
+    {aiState === "busy" && !aiNote && <p className="si-ai-note busy" role="status"><Sparkles size={13} /> The AI is reading the parts the rules weren't sure about — you can change anything meanwhile.</p>}
+    {aiNote && <p className={`si-ai-note ${aiState}`} role="status"><Sparkles size={13} /> {aiNote}</p>}
+    {!gmail.ai && (unsure.length > 0 || needs.length > 0 || unread > 0) && <p className="si-ai-note idle"><Sparkles size={13} /> An AI key reads what the rules weren't sure about by itself — add Claude or Gemini in Settings → Your API keys. Everything below still works without one.</p>}
+    {book && book.sheets.length > 1 && <div className="si-tabs" role="tablist" aria-label="Which tab">
+      {mergeable && <button type="button" role="tab" aria-selected={sheetIndex === MERGED} className={sheetIndex === MERGED ? "on" : ""} onClick={() => openTab(book.sheets, MERGED, book.name)}>All stage tabs<small>{mergeable.count}</small></button>}
+      {book.sheets.map((s, i) => <button type="button" role="tab" key={s.name + i} aria-selected={i === sheetIndex} className={i === sheetIndex ? "on" : ""} onClick={() => openTab(book.sheets, i, book.name)}>{s.name}<small>{s.rows.filter((r) => r.some(Boolean)).length}</small></button>)}
+    </div>}
 
     <section className="si-section" aria-label="Columns">
       <header><strong>Your columns</strong><span>What each one becomes in the CRM. Change any of them.</span></header>
@@ -222,7 +319,8 @@ export function ImportReport({ summary, youtube }: { summary: ImportSummary; you
     <ul>
       {translated.slice(0, 6).map((s) => <li key={s.raw}>“{s.raw}” → <b>{labelOf(s.status as EntityStatus, summary.kind || "creator") || s.status}</b> <small>×{s.count}</small></li>)}
       {translated.length > 6 && <li>+{translated.length - 6} more status words translated</li>}
-      {fixes.map(([what, n]) => <li key={what}>{n} {what}</li>)}
+      {summary.tabs && <li>{summary.tabs.length} stage tabs joined — {summary.tabs.slice(0, 4).map((t) => `“${t}”`).join(", ")}{summary.tabs.length > 4 ? ` +${summary.tabs.length - 4}` : ""} became each row's status</li>}
+      {fixes.map(([what, n]) => <li key={what}>{what === AI_FIX ? <>{plural(n, "hard-to-read cell")} read by {summary.aiBy || "AI"}{summary.aiCells?.length ? <> — {summary.aiCells.map((c, i) => <span key={c.raw}>{i ? ", " : ""}“{c.raw}” → {c.value}</span>)}</> : null}</> : <>{n} {n === 1 ? what.replace(/^\w+/, (w) => ONE[w] || w) : what}</>}</li>)}
       {summary.guessedNames > 0 && <li>{summary.guessedNames} missing name{summary.guessedNames === 1 ? "" : "s"} taken from the handle or email{youtube ? " — YouTube puts the real channel name in" : ""}</li>}
       {summary.kept.length > 0 && <li>Kept in notes: {summary.kept.slice(0, 4).join(", ")}{summary.kept.length > 4 ? ` +${summary.kept.length - 4}` : ""}</li>}
       {summary.ignored.length > 0 && <li>Not imported: {summary.ignored.slice(0, 4).join(", ")}</li>}
