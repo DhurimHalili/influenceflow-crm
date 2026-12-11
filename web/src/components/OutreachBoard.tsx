@@ -382,7 +382,7 @@ function TrackingCheck({ box }: { box: string }) {
   const since = Date.now() - 30 * 86400000;
   const gone = (data.emailEvents || []).filter((e) => e.gone && (!box || (e.mailbox || "") === box) && new Date(e.gone_at || e.at).getTime() >= since).sort((a, b) => (b.gone_at || b.at).localeCompare(a.gone_at || a.at));
   if (!cover.length && !gone.length) return null;
-  const known = new Set([...data.creators.flatMap((c) => [c.contact_email, c.secondary_email || "", ...(c.team || []).filter((t) => !t.removed).map((t) => t.email)]), ...data.contacts.map((p) => p.email)].map((e) => (e || "").toLowerCase()).filter(Boolean));
+  const known = new Set([...data.creators.flatMap((c) => [c.contact_email, c.secondary_email || "", ...(c.past_emails || []).map((p) => p.email), ...(c.team || []).filter((t) => !t.removed).map((t) => t.email)]), ...data.contacts.map((p) => p.email)].map((e) => (e || "").toLowerCase()).filter(Boolean));
   const sent = cover.reduce((s, x) => s + x.sent, 0);
   const pending = cover.reduce((s, x) => s + x.pending, 0);
   const warmup = cover.reduce((s, x) => s + (x.warmup || 0), 0);

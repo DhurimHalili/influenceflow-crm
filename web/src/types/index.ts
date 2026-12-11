@@ -310,6 +310,10 @@ export interface TeamMember {
   at?: string;
   /** Removed by you: kept so Gmail never links it again. */
   removed?: boolean;
+  /** Gmail thinks it's their OWN new address (they said so, or their name / handle is in it). */
+  own?: boolean;
+  /** You answered "it's their team": the profile never asks to make it the main email again. */
+  checked?: boolean;
 }
 
 /** Numbers YouTube gave for one of an influencer's extra channels (youtube-sync "channels"). */
@@ -360,6 +364,8 @@ export interface Creator {
   secondary_email: string;
   /** Who the second address belongs to, e.g. "Manager". */
   secondary_email_label: string;
+  /** Their earlier main emails, newest first: still theirs for Gmail, never written to (lib/creatorEmails.ts). */
+  past_emails?: { email: string; until: string; why?: string }[];
   channel_link: string;
   /** Every social profile; the main one is mirrored in channel_link/platform. */
   socials: SocialLink[];

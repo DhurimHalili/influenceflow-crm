@@ -17,6 +17,7 @@ import { draftHtml, pickSendAs, pickTarget, bodyOf as replyBodyOf, quoteBlock, r
 import { brandClosedBy, readBrandReply, type BrandIntent } from "../_shared/brandReply.ts";
 import { classifyIncoming, guardNo, isReaction, mergeReading, myReplyIntent, notAReply, READER_VERSION, referralOf, stripQuoted, type IncomingKind, type TeamRole } from "../_shared/replyReader.ts";
 import { answerKind, pairFit, questionKind } from "../../../web/src/lib/followupPairing.ts";
+import { looksLikeTheirs, pastEmailsOf, saysOwnAddress, selfReferralOf, toCurrent } from "../../../web/src/lib/creatorEmails.ts";
 import { canFollow, cancelOnReply, doneWithToday, fillFor, flushOne, insertQueue, loadWorld, mailboxDays, planFor, poolOf, prepareOne, rowsOf, tick, type Kit, type PlanRow, type Row as AutoRow } from "./autopilot.ts";
 import { brandPoolOf, brandQueued, loadBrandWorld, splitLane } from "./brandAutopilot.ts";
 import { guardMailboxes } from "./guard.ts";
@@ -98,7 +99,7 @@ type Admin = SupabaseClient;
 type TokenRow = { id: string; user_id: string; access_token: string | null; refresh_token: string; expiry: string | null; email: string | null; scopes: string; history_id: string | null; last_sync_at: string | null; backfilled: string[] | null; sync_error?: string; connected_at?: string | null; updated_at?: string | null; send_day?: string | null; send_count?: number; leads_scanned_at?: string | null; coverage?: unknown; lead_queue?: string[] | null; read_at?: string | null; watch_expires_at?: string | null; read_lock_until?: string | null; track_lock_until?: string | null; inbound_at?: string | null };
 /** A CRM record an address belongs to; `via: "team"` = the address is on its team list (a manager / agency), not its own. */
 type Entity = { type: "creator" | "brand"; id: string; name?: string; via?: "team" };
-type TeamMember = { email: string; role?: string; removed?: boolean };
+type TeamMember = { email: string; role?: string; removed?: boolean; own?: boolean };
 type Meta = { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; payload?: { headers?: { name: string; value: string }[] } };
 type EventRow = { user_id: string; gmail_id: string; thread_id: string; direction: "out" | "in"; entity_type: "creator" | "brand"; entity_id: string; counterpart: string; subject: string; snippet: string; at: string; mailbox: string; message_key: string; scheduled: boolean; reply_kind: IncomingKind; in_reply_to: string; kind_v: number; intent?: BrandIntent; intent_to?: string; intent_until?: string | null };
 /** Gmail thread → the CRM records already in it (per mailbox: thread ids belong to one). */
@@ -247,7 +248,7 @@ function addressBook(admin: Admin, userId: string, own: Set<string>, fresh = fal
 }
 async function loadAddressBook(admin: Admin, userId: string, own: Set<string>) {
   const [creators, contacts] = await Promise.all([
-    admin.from("creators").select("id, name, contact_email, secondary_email, team").eq("user_id", userId).is("archived_at", null),
+    admin.from("creators").select("id, name, contact_email, secondary_email, past_emails, team").eq("user_id", userId).is("archived_at", null),
     admin.from("brand_contacts").select("brand_id, email").eq("user_id", userId),
   ]);
   const map = new Map<string, Entity[]>();
@@ -263,6 +264,8 @@ async function loadAddressBook(admin: Admin, userId: string, own: Set<string>) {
     const me: Entity = { type: "creator", id: c.id, name: c.name || "" };
     add(c.contact_email, me);
     add(c.secondary_email, me);
+    // Their earlier addresses (the main email changed): still theirs — a late reply from one counts.
+    for (const p of pastEmailsOf(c.past_emails)) add(p.email, me);
     // Their manager / agent / team: mail with them counts for this creator.
     for (const t of (Array.isArray(c.team) ? c.team : []) as TeamMember[]) if (t && typeof t.email === "string" && !t.removed) add(t.email, { ...me, via: "team" });
   }
@@ -1147,7 +1150,12 @@ async function replyDraft(admin: Admin, userId: string, rows: TokenRow[], thread
     const sendAs = (await gmail<{ sendAs?: SendAs[] }>(token, "/settings/sendAs").catch(() => null))?.sendAs || [];
     const own = new Set([...rows.map(mailboxOf), ...sendAs.map((s) => (s.sendAsEmail || "").toLowerCase())].filter(Boolean));
     const sorted = [...thread.messages].sort((a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0));
-    const to = replyRecipients(latest, own, sorted.filter((m) => !(m.labelIds || []).includes("DRAFT")));
+    let to = replyRecipients(latest, own, sorted.filter((m) => !(m.labelIds || []).includes("DRAFT")));
+    // An influencer who moved inboxes: the reply goes to their main email, never an earlier one.
+    if (ev.entity_type === "creator") {
+      const { data: c } = await admin.from("creators").select("contact_email, past_emails").eq("id", ev.entity_id).eq("user_id", userId).maybeSingle();
+      if (c) to = toCurrent(to, c);
+    }
     if (!to.length) return { error: "Couldn't tell who to answer in that conversation.", status: 422, code: "no_recipient", url, mailbox: box };
     const from = pickSendAs(latest, own, sendAs, box);
     const full = await gmail<Msg>(token, `/messages/${latest.id}?format=full`).catch(() => null);
@@ -1397,19 +1405,21 @@ async function lease(admin: Admin, id: string, column: "track_lock_until" | "rea
 const release = (admin: Admin, id: string, column: "track_lock_until" | "read_lock_until") => admin.from("gmail_tokens").update({ [column]: null }).eq("id", id);
 
 /** Link a manager / agent / team address to a creator, once, and say so. Never your own address, never one you removed. */
-async function linkTeam(admin: Admin, userId: string, creatorId: string, email: string, role: TeamRole, why: string, own: Set<string>) {
+async function linkTeam(admin: Admin, userId: string, creatorId: string, email: string, role: TeamRole, why: string, own: Set<string>, theirs = false) {
   const e = email.toLowerCase().trim();
   if (!VALID_EMAIL.test(e) || own.has(e) || ownDomains(own).has(e.split("@")[1] || "")) return false;
-  const { data: c } = await admin.from("creators").select("id, name, contact_email, secondary_email, team, archived_at").eq("id", creatorId).eq("user_id", userId).maybeSingle();
+  const { data: c } = await admin.from("creators").select("id, name, contact_email, secondary_email, past_emails, team, youtube, socials, archived_at").eq("id", creatorId).eq("user_id", userId).maybeSingle();
   if (!c || c.archived_at) return false;
-  if ([...addresses(c.contact_email || ""), ...addresses(c.secondary_email || "")].includes(e)) return false;
+  if ([...addresses(c.contact_email || ""), ...addresses(c.secondary_email || ""), ...pastEmailsOf(c.past_emails).map((p) => p.email)].includes(e)) return false;
   const team = (Array.isArray(c.team) ? c.team : []) as (TeamMember & Record<string, unknown>)[];
   if (team.some((t) => t && t.email === e) || team.length >= 12) return false;
-  const next = [...team, { email: e, role, name: "", source: "gmail", why: why.slice(0, 160), at: new Date().toISOString() }];
+  // Their own new address (they said so, or their name / channel handle is in it): the profile asks whether to make it main.
+  const isOwn = theirs || (role === "team" && looksLikeTheirs(e, c));
+  const next = [...team, { email: e, role, name: "", source: "gmail", why: why.slice(0, 160), at: new Date().toISOString(), ...(isOwn ? { own: true } : {}) }];
   const { error } = await admin.from("creators").update({ team: next }).eq("id", creatorId).eq("user_id", userId);
   if (error) return false;
-  const label = role === "team" ? "someone on their team" : `their ${role}`;
-  await admin.from("activities").insert({ user_id: userId, text: `Gmail: linked ${label} (${e}) to ${c.name} — ${why}. Emails with them now count for ${c.name}.`.slice(0, 500), at: new Date().toISOString(), entity_type: "creator", entity_id: creatorId });
+  const label = isOwn ? "what looks like their own new address" : role === "team" ? "someone on their team" : `their ${role}`;
+  await admin.from("activities").insert({ user_id: userId, text: `Gmail: linked ${label} (${e}) to ${c.name} — ${why}. Emails with it now count for ${c.name}.${isOwn ? " Make it the main email on their profile." : ""}`.slice(0, 500), at: new Date().toISOString(), entity_type: "creator", entity_id: creatorId });
   return true;
 }
 
@@ -1418,11 +1428,17 @@ async function learnTeams(admin: Admin, userId: string, rows: EventRow[], own: S
   let linked = 0;
   for (const r of rows) {
     if (r.direction !== "in" || r.entity_type !== "creator") continue;
-    const ref = referralOf(r.snippet || "", [...own, r.counterpart]);
+    // "Contact me at my business email x@…": their own address, not a manager's.
+    const self = selfReferralOf(r.snippet || "", [...own, r.counterpart]);
+    if (self && !book.get(self)?.some((x) => x.id === r.entity_id) && (await linkTeam(admin, userId, r.entity_id, self, "team", `they asked you to write to them there in “${r.subject || "(no subject)"}”`, own, true))) {
+      linked++;
+      book.set(self, [...(book.get(self) || []), { type: "creator", id: r.entity_id, via: "team" }]);
+    }
+    const ref = self ? null : referralOf(r.snippet || "", [...own, r.counterpart]);
     if (ref && !book.get(ref.email)?.some((x) => x.id === r.entity_id) && (await linkTeam(admin, userId, r.entity_id, ref.email, ref.role, `they pointed you to them in “${r.subject || "(no subject)"}”`, own))) linked++;
     // Answered from an address that isn't theirs, inside their thread: their side.
     // One manager can look after several of your creators: link her to each one whose thread she answers in.
-    if ((r.reply_kind === "team" || r.reply_kind === "managed_no") && !book.get(r.counterpart)?.some((x) => x.id === r.entity_id) && (await linkTeam(admin, userId, r.entity_id, r.counterpart, "team", `answered in your thread “${r.subject || "(no subject)"}”`, own))) {
+    if ((r.reply_kind === "team" || r.reply_kind === "managed_no") && !book.get(r.counterpart)?.some((x) => x.id === r.entity_id) && (await linkTeam(admin, userId, r.entity_id, r.counterpart, "team", `answered in your thread “${r.subject || "(no subject)"}”`, own, saysOwnAddress(r.snippet || "")))) {
       linked++;
       book.set(r.counterpart, [...(book.get(r.counterpart) || []), { type: "creator", id: r.entity_id, via: "team" }]);
     }

@@ -25,7 +25,7 @@ export function creatorClashes(creators: Creator[], draft: { name: string; email
     if (c.id === ignoreId) continue;
     const reasons: ClashReason[] = [];
     if (name.length >= 2 && nameKey(c.name) === name) reasons.push("name");
-    if (emails.size && [c.contact_email, c.secondary_email || ""].some((e) => e && emails.has(emailKey(e)))) reasons.push("email");
+    if (emails.size && [c.contact_email, c.secondary_email || "", ...(c.past_emails || []).map((p) => p.email)].some((e) => e && emails.has(emailKey(e)))) reasons.push("email");
     if (links.size && [c.channel_link, ...(c.socials || []).map((s) => s.url)].some((u) => u && links.has(socialKey(u)))) reasons.push("profile");
     if (reasons.length) out.push({ creator: c, reasons, archived: !!c.archived_at });
   }
@@ -57,7 +57,7 @@ export function similarCreators(creators: Creator[], typed: string, exclude: Set
 /** Same matching as the influencer list's search box. */
 export const matchesCreatorQuery = (c: Creator, query: string) => {
   const q = query.toLowerCase().replace(/^@/, "");
-  return !q || [c.name, c.contact_email, c.secondary_email || "", c.niche, c.country || "", c.channel_link, ...(c.socials || []).flatMap((s) => [s.handle, s.url])].some((v) => (v || "").toLowerCase().includes(q));
+  return !q || [c.name, c.contact_email, c.secondary_email || "", ...(c.past_emails || []).map((p) => p.email), c.niche, c.country || "", c.channel_link, ...(c.socials || []).flatMap((s) => [s.handle, s.url])].some((v) => (v || "").toLowerCase().includes(q));
 };
 
 // ---------------------------------------------------------------------------
@@ -86,12 +86,14 @@ const isEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 /** "Who could be whom": the identifying keys of one record. `primary` = their own address (a second address may be a shared manager). */
 type Key = { reason: DupReason; value: string; shown: string; primary?: boolean };
 
-export function creatorKeys(c: Pick<Creator, "name" | "contact_email" | "secondary_email" | "channel_link" | "socials" | "youtube">): Key[] {
+export function creatorKeys(c: Pick<Creator, "name" | "contact_email" | "secondary_email" | "past_emails" | "channel_link" | "socials" | "youtube">): Key[] {
   const keys: Key[] = [];
   const email = emailKey(c.contact_email || "");
   if (isEmail(email)) keys.push({ reason: "email", value: email, shown: email, primary: true });
   const second = emailKey(c.secondary_email || "");
   if (isEmail(second) && second !== email) keys.push({ reason: "email", value: second, shown: second });
+  // An earlier main email of theirs (they moved inboxes): still identifies them.
+  for (const p of c.past_emails || []) { const old = emailKey(p.email); if (isEmail(old) && old !== email && old !== second) keys.push({ reason: "email", value: old, shown: old }); }
   const links = new Set<string>();
   for (const s of [{ url: c.channel_link, platform: "" }, ...(c.socials || [])]) {
     // A website or link page is often shared (an agency site), so it never makes two people one.

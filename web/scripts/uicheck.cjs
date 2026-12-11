@@ -411,6 +411,18 @@ if (process.env.SOON) {
   brands.find((b) => b.id === 'b9').pipeline_status = 'contacted'; brands.find((b) => b.id === 'b10').pipeline_status = 'contacted';
   out('brand', 'b2', 'greta@kuchenwerk.de', 21); out('brand', 'b9', 'rina@brightline.io', 18); out('brand', 'b9', 'jenna@brightline.io', 3); out('brand', 'b10', 'cam@quietfox.com', 1);
 }
+// MOVE=1 (Dec 11 2026 — an influencer asked to be written to at a new business address; Gmail had linked it as "team"):
+// mv1 shows the "writing from a new address" question; mv2 has a 74-character name, long addresses, four earlier
+// emails (two shown + "Show all 4") and a real manager on the team (no question, "Make main" on the row).
+// Open /#/app/influencers/mv1 (check '.own-hint', '.contact-block'); click the profile's Edit and change the email
+// to see '.main-email-note'.
+if (process.env.MOVE) {
+  const mv = (id, name, extra) => ({ id, user_id: U, name, channel_link: `https://youtube.com/@${id}`, niche: 'Tech', avg_views: 48000, platform: 'YouTube', pipeline_status: 'negotiating', status_source: 'gmail', on_roster: false, date_contacted: iso(now - 70 * day).slice(0, 10), notes: '', archived_at: null, created_at: iso(now - 80 * day), updated_at: iso(now - day), status_updated_at: iso(now - day), priority: 'none', rates: {}, rate_meta: {}, rate_history: [], socials: [], country: 'India', contact_channel: 'email', email_followups: true, secondary_email: '', secondary_email_label: '', past_emails: [], team: [], ...extra });
+  creators.push(mv('mv1', 'Nova', { contact_email: 'nova.k2004@bk.ru', channel_link: 'https://youtube.com/@novaorbit', youtube: { handle: 'novaorbit', title: 'Nova' }, socials: [{ platform: 'YouTube', handle: 'novaorbit', url: 'https://youtube.com/@novaorbit' }], team: [{ email: 'business@novaorbit.com', role: 'team', name: '', source: 'gmail', why: 'answered in your thread “Re: Quick idea for your channel”', at: iso(now - 0.25 * day) }] }));
+  creators.push(mv('mv2', 'Hardware Haven Weekly — Deep Dives, Teardowns and Long-Form Repair Marathons', { contact_email: 'partnerships.and.sponsorships@hardwarehavenweeklydeepdives.com', secondary_email: 'bookings@hardwarehavenweekly.tv', secondary_email_label: 'Bookings', past_emails: [{ email: 'hardwarehavenweekly.original.channel.inbox@gmail.com', until: iso(now - 20 * day), why: 'Changed by you' }, { email: 'hhw@outlook.com', until: iso(now - 60 * day) }, { email: 'teardowns@hhw.io', until: iso(now - 120 * day) }, { email: 'old@hhw.io', until: iso(now - 300 * day) }], team: [{ email: 'jane.alexandra.montgomery-smythe@talentrepresentationgroup.com', role: 'manager', name: '', source: 'gmail', why: 'they pointed you to them in “Re: Sponsorship for January — three videos”', at: iso(now - 9 * day) }] }));
+  const me = (dir, d, who) => ({ ...ev(dir, d, 'mv1', who, 'mv00000000000001'), entity_type: 'creator', subject: 'Re: Quick idea for your channel', snippet: dir === 'in' ? 'Hi Dhurim, Yes, I\'m interested. Please pitch me at my listed rates.' : 'Hey Nova, we are looking to pitch to two brands. Are you interested?' });
+  events.push(me('out', 1, 'nova.k2004@bk.ru'), { ...me('in', 0.25, 'business@novaorbit.com'), reply_kind: 'team' });
+}
 const tables = { inbound_leads: inbound, creator_files: files, creator_brands: creatorBrands, creator_web: creatorWeb, profiles: [profile], brands, brand_contacts: contacts, email_events: events, creators, brand_people: people, campaigns: [{ id: 'k1', user_id: U, brand_id: 'b8', name: 'Atlas Q1', status: 'active', agreed_payment: 12000, archived_at: null, created_at: iso(now - 5 * day), start_date: '', due_date: '', creator_ids: [] }], meetings: [], activities, followups: handLogged };
 
 (async () => {
