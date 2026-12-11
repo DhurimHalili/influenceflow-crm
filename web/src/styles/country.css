@@ -1,0 +1,36 @@
+/* Where an influencer is based (CountryTag.tsx): the country picker's code plate + the name, in the table, the board,
+   the cards and the profile. Selectors are two classes deep on purpose: the cards' platform dot (`.cc-id > span i`) and
+   the board's stat row (`.kanban-item a > span`) would otherwise restyle the plate and the row. */
+.ctag { display: inline-flex; align-items: flex-start; gap: 6px; min-width: 0; max-width: 100%; color: var(--text-soft); font-size: 11.5px; font-weight: 600; font-style: normal; line-height: 16px; white-space: normal; }
+.ctag .ctag-code { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: auto; min-width: 24px; height: 16px; padding: 0 4px; border-radius: 4px; color: var(--accent); background: rgba(var(--accent-rgb), .1); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .2); font-size: 9.5px; font-weight: 800; font-style: normal; letter-spacing: .06em; line-height: 1; }
+.ctag .ctag-code.is-free { color: var(--text-soft); background: var(--surface-alt); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.ctag .ctag-name { min-width: 0; overflow-wrap: anywhere; }
+/* Not set: said once, quietly — a dashed empty plate, never a red flag. */
+.ctag.is-none { color: var(--muted); font-weight: 500; }
+.ctag.is-none .ctag-code { color: var(--muted); background: transparent; box-shadow: none; border: 1px dashed var(--line-strong); }
+
+/* Table: the third line of the person — name, how to reach them, where they are. */
+.person-cell .ctag-row { display: flex; width: max-content; max-width: 260px; margin-top: 4px; }
+/* Board: under "niche / platform", above the numbers. */
+.kanban-item a > .ctag-kb { display: flex; justify-content: flex-start; margin: -4px 0 9px; font-size: 11px; }
+/* Cards: under "platform · niche", wrapping instead of an ellipsis — a country name is never cut. */
+.cc-id > .ctag-card { display: flex; gap: 6px; margin-top: 5px; overflow: visible; white-space: normal; color: var(--text-soft); font-size: 12px; }
+.cc-id > .ctag-card.is-none { color: var(--muted); }
+
+/* Profile: plate, name, region — then their clock. */
+.ctag-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ctag.ctag-lg { align-items: center; gap: 7px; padding: 2px 9px 2px 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 12px; line-height: 18px; }
+.ctag.ctag-lg .ctag-code { min-width: 26px; height: 18px; border-radius: 999px; font-size: 10px; }
+.ctag-region { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.ctag-region::before { content: "·"; margin-right: 7px; }
+.ctag-clock { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--text-soft); font-size: 11.5px; font-weight: 650; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ctag-clock.awake { color: color-mix(in srgb, var(--success) 78%, var(--text)); border-color: color-mix(in srgb, var(--success) 38%, var(--line)); background: color-mix(in srgb, var(--success) 8%, var(--surface-solid)); }
+.ctag-clock.asleep { border-style: dashed; }
+.ctag-clock .ctag-there { margin-left: -1px; color: var(--muted); font-weight: 500; }
+button.ctag.ctag-add { align-items: center; gap: 6px; padding: 2px 9px 2px 3px; border: 1px dashed var(--line-strong); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; line-height: 18px; cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out, background .15s ease-out; }
+button.ctag.ctag-add .ctag-code { min-width: 18px; height: 18px; padding: 0; border-radius: 999px; }
+button.ctag.ctag-add.is-suggest { color: var(--text-soft); }
+button.ctag.ctag-add.is-suggest .ctag-code { min-width: 26px; padding: 0 4px; }
+button.ctag.ctag-add:hover { color: var(--accent); border-color: rgba(var(--accent-rgb), .45); background: rgba(var(--accent-rgb), .06); }
+button.ctag.ctag-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { button.ctag.ctag-add { transition: none; } }

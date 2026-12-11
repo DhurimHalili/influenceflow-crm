@@ -390,6 +390,9 @@ if (process.env.PLACE && process.env.FIX) {
   for (const b of brands) if (doms[b.id]) b.domain = doms[b.id];
   const where = ['United States', 'Germany', 'Brazil', 'Japan', 'United Kingdom', 'Mexico', 'France', 'Canada', 'India', 'Spain', 'Nigeria', 'Australia', 'United Arab Emirates', 'Poland', 'Argentina', 'South Korea', 'Italy', 'Netherlands'];
   creators.forEach((c, i) => { c.country = where[i % where.length]; });
+  // PLACE=edge (Dec 10 2026 — the country in every view): the longest listed name on the longest creator name, one
+  // with no country, one typed by hand that the list doesn't know.
+  if (process.env.PLACE === 'edge') { creators[1].country = 'Saint Vincent and the Grenadines'; creators[2].country = ''; creators[3].country = 'Kurdistan'; creators[4].country = ''; creators[4].youtube = { country: 'DE' }; }
 }
 // SOON=1 (Dec 10 2026 — "Coming up"): every-day ("Same time") rules; follow-ups that open later today at a clock time
 // and tomorrow, for influencers and for brands (per person). Run with FIXNOW and CLOCK at the same moment, e.g.
