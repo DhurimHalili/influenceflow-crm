@@ -1050,3 +1050,59 @@
   .touch-list > li.thread-divider > em { border-radius: 10px; }
   .touch-list > li.thread-divider > em svg { display: none; }
 }
+
+/* An influencer's own addresses over time (components/CreatorEmails.tsx): the "new address" question,
+   earlier emails under the main one, "Make main" on a team row, and the note in Edit. */
+.own-hint { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 14px; margin: 0 0 14px; padding: 14px 16px; border: 1.5px solid color-mix(in srgb, var(--accent) 55%, var(--line)); border-radius: 16px; background: linear-gradient(100deg, var(--accent-soft), var(--surface-solid) 78%); animation: own-in .15s ease-out both; }
+.own-hint-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: var(--accent-contrast, #fff); }
+.own-hint-text { display: grid; gap: 6px; min-width: 0; }
+.own-hint-text b { font-size: 15px; line-height: 1.3; }
+.own-hint-move { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; font-size: 13px; }
+.own-hint-move s, .own-hint-move strong { min-width: 0; max-width: 100%; padding: 3px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-solid); }
+.own-hint-move s { color: var(--muted); text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.own-hint-move strong { color: var(--text); font-weight: 750; border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.own-hint-move svg { flex: none; color: var(--accent); }
+.own-hint-text small { color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.own-hint-text p { margin: 0; color: var(--text-soft, var(--text)); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.own-hint-actions { grid-column: 2; display: flex; gap: 8px; flex-wrap: wrap; }
+@container (max-width: 460px) { .own-hint-actions { grid-column: 1 / -1; } .own-hint-actions .btn { flex: 1 1 auto; justify-content: center; } }
+@keyframes own-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+
+.contact-block .earlier-emails { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-strong); min-width: 0; }
+.earlier-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; color: var(--muted); }
+.earlier-head em { flex: none; padding: 1px 7px; border-radius: 8px; background: var(--surface-solid); border: 1px solid var(--line); color: var(--text-soft, var(--text)); font-style: normal; font-size: 11px; font-weight: 700; }
+.contact-block .earlier-head small { font-size: 11px; text-transform: none; }
+.earlier-emails ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.earlier-emails li { display: grid; gap: 0; min-width: 0; padding: 4px 0; }
+.earlier-emails li + li { border-top: 1px solid var(--line); }
+.earlier-addr { min-width: 0; color: var(--text-soft, var(--text)); font-size: 12.5px; font-weight: 600; }
+.earlier-acts { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.contact-block .earlier-until { flex: 1; min-width: 0; margin: 0; font-size: 11px; text-transform: none; }
+.earlier-use, .earlier-more { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--accent); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; transition: background .15s ease-out, border-color .15s ease-out; }
+.earlier-use:hover, .earlier-more:hover { background: var(--accent-soft); }
+.earlier-more { justify-self: start; padding: 0 4px; }
+.earlier-x { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; transition: color .15s ease-out, border-color .15s ease-out; }
+.earlier-x:hover { color: var(--danger); border-color: var(--line); }
+.earlier-use:focus-visible, .earlier-x:focus-visible, .earlier-more:focus-visible, .team-main-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.team-main-btn { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: border-color .15s ease-out, color .15s ease-out; }
+.team-main-btn:hover { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 520px) { .team-main-btn { width: 30px; padding: 0; justify-content: center; } .team-main-label { display: none; } }
+
+.main-email-note { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 12px; background: var(--accent-soft); font-size: 13px; }
+.main-email-note > svg { flex: none; margin-top: 2px; color: var(--accent); }
+.main-email-note > div { display: grid; gap: 4px; min-width: 0; }
+.main-email-note b { overflow-wrap: anywhere; }
+.main-email-note span { color: var(--muted); line-height: 1.45; }
+.main-email-note.is-drop { border-color: var(--line); background: var(--surface-alt); }
+.main-email-note.is-drop > svg { color: var(--muted); }
+.main-email-keep { display: inline-flex; align-items: center; gap: 8px; margin-top: 2px; font-weight: 600; cursor: pointer; }
+.main-email-keep input { width: 16px; height: 16px; accent-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .own-hint { animation: none; } .earlier-use, .earlier-more, .earlier-x, .team-main-btn { transition: none; } }
+.contact-block strong.contact-email { white-space: normal; text-overflow: clip; }
+/* Team card: the address keeps at least 250px; when the card is narrower, Make main and Remove drop to their own line. */
+.team-list { container-type: inline-size; }
+.team-list li { flex-wrap: wrap; row-gap: 6px; }
+.team-list .team-main { flex: 1 1 250px; }
+.team-list .team-main-btn { margin-left: auto; }
+@container (max-width: 360px) { .team-list .team-main-btn { width: auto; padding: 0 9px; } .team-list .team-main-label { display: inline; } }

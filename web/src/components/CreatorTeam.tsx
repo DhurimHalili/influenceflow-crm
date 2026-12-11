@@ -1,9 +1,10 @@
-import { Mail, Plus, Sparkles, UserRound, X } from "lucide-react";
+import { ArrowUpToLine, Mail, Plus, Sparkles, UserRound, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
 import { firstName, isValidEmail, relativeTime } from "../lib/utils";
 import type { Creator, TeamMember, TeamRole } from "../types";
+import { Addr, useMakeMain } from "./CreatorEmails";
 import { Button } from "./ui";
 
 // The people who speak for a creator: manager, agent, agency, assistant, team.
@@ -32,6 +33,7 @@ export function CreatorTeam({ creator }: { creator: Creator }) {
   const team = creator.team || [];
   const live = team.filter((t) => !t.removed);
   const name = firstName(creator.name);
+  const makeMain = useMakeMain();
 
   const save = (next: TeamMember[], activity: string) => data.updateCreator(creator.id, { team: next }, { activity });
 
@@ -59,9 +61,10 @@ export function CreatorTeam({ creator }: { creator: Creator }) {
     {live.length ? <ul className="team-list">{live.map((t) => <li key={t.email}>
       <span className="team-ico" aria-hidden="true">{t.source === "gmail" ? <Sparkles size={13} /> : <UserRound size={13} />}</span>
       <span className="team-main">
-        <span className="team-line"><em className={`team-role role-${t.role}`}>{roleLabel(t.role)}</em><a href={`mailto:${t.email}`} title={`Email ${t.email}`}><Mail size={12} /> <span>{t.email.split("@")[0]}@<wbr />{t.email.split("@")[1]}</span></a></span>
+        <span className="team-line"><em className={`team-role role-${t.role}`}>{roleLabel(t.role)}</em><a href={`mailto:${t.email}`} title={`Email ${t.email}`}><Mail size={12} /> <span><Addr email={t.email} /></span></a></span>
         <small>{t.source === "gmail" ? `Linked by Gmail${t.why ? ` — ${t.why}` : ""}` : "Added by you"}{t.at ? ` · ${relativeTime(t.at)}` : ""}</small>
       </span>
+      <button type="button" className="team-main-btn" onClick={() => makeMain(creator, t.email, `${t.email} was on their team`)} aria-label={`Make ${t.email} ${name}'s main email`} title={`Make it ${name}'s main email — the current one is kept as an earlier email`}><ArrowUpToLine size={13} aria-hidden="true" /><span className="team-main-label">Make main</span></button>
       <button type="button" className="team-x" onClick={() => remove(t)} aria-label={`Remove ${t.email} from ${name}'s team`} title="Remove"><X size={14} /></button>
     </li>)}</ul> : !adding && <p className="team-empty">When {name} points you to a manager or someone answers for them, Gmail links them here. Emails with them count for {name}.</p>}
     {adding && <form className="team-form" onSubmit={add} noValidate>

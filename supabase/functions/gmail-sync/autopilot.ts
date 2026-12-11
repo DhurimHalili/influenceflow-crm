@@ -31,6 +31,7 @@ import { rankFollowups, QuotaExhausted } from "../_shared/ai.ts";
 import { asMember } from "../_shared/keyring.ts";
 import { bodyOf, headerOf, htmlToText, isAutoReply, isMine, pickSendAs, pickTarget, quoteAttr, quoteBlock, replyRaw, replyRecipients, replySubject, sentHtml, sentText, type Msg, type SendAs } from "../_shared/replyDraft.ts";
 import type { Creator, EmailEvent, Followup, FollowupRules } from "../../../web/src/lib/autopilot.ts";
+import { toCurrent } from "../../../web/src/lib/creatorEmails.ts";
 import { brandPoolOf, brandQueued, brandReason, cancelBrandOnReply, loadBrandWorld, threadStarts, type BrandWorld } from "./brandAutopilot.ts";
 
 type Admin = SupabaseClient;
@@ -68,7 +69,7 @@ export type World = {
   brandWorld?: BrandWorld;
 };
 
-const CREATOR_COLS = "id, name, country, youtube, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, primary_thread, primary_thread_at, new_thread_gap, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, contact_email, team, benched_at";
+const CREATOR_COLS = "id, name, country, youtube, pipeline_status, archived_at, contact_channel, email_followups, followup_snooze_until, primary_thread, primary_thread_at, new_thread_gap, date_contacted, status_source, status_updated_at, lost_at, lost_reason, created_at, contact_email, past_emails, team, benched_at";
 const EVENT_COLS = "gmail_id, thread_id, direction, entity_type, entity_id, at, mailbox, scheduled, reply_kind, message_key, in_reply_to, subject, counterpart, gone";
 
 /** The member's follow-up rules, read the same way as the app (`rulesFrom`). */
@@ -508,7 +509,9 @@ export async function sendOne(admin: Admin, kit: Kit, q: QueueRow, rows: Row[], 
     const lastKnown = [...w.events, ...(w.brandWorld?.events || [])].filter((e) => e.thread_id === q.thread_id && e.direction === "out" && !e.scheduled).map((e) => e.gmail_id);
     if (!lastKnown.includes(latest.id) && !ours.has(latest.id) && Number(latest.internalDate || 0) > new Date(q.created_at).getTime() - 60_000) return { status: "cancelled", reason: "you_followed_up" };
     const sorted = [...real].sort((a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0));
-    const to = replyRecipients(latest, own, sorted);
+    // An influencer who moved inboxes: the follow-up goes to their main email, never an earlier one.
+    const who = q.creator_id ? w.creators.find((c) => c.id === q.creator_id) : undefined;
+    const to = who ? toCurrent(replyRecipients(latest, own, sorted), who) : replyRecipients(latest, own, sorted);
     if (!to.length) return { status: "failed", reason: "no_recipient" };
     // A brand person's follow-up goes to that person: if the thread now answers someone else, it doesn't go.
     if (q.brand_id && !to.some((a) => String(a).toLowerCase().includes((q.to_email || "").toLowerCase()))) return { status: "cancelled", reason: "gone" };

@@ -16,9 +16,10 @@ import { mergeSocialLists } from "../lib/socials";
 import { withDealMath } from "../lib/deal";
 import { rememberTheme } from "../lib/boot";
 import { copyStoreOk, readPair, writePair } from "../lib/workspaceCopy";
+import { pastEmailsOf } from "../lib/creatorEmails";
 
 type NewCreator = Omit<Creator, "id" | "user_id" | "created_at" | "status_updated_at" | "archived_at" | "on_roster" | "followup_count" | "last_followup_at" | "lost_reason" | "lost_at" | "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label"> &
-  Partial<Pick<Creator, "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label">>;
+  Partial<Pick<Creator, "draft_subject" | "draft_body" | "stars_engagement" | "rates" | "secondary_email" | "secondary_email_label" | "past_emails">>;
 type NewBrand = Omit<Brand, "id" | "user_id" | "created_at" | "archived_at" | "lost_reason" | "lost_at" | "status_updated_at" | "draft_subject" | "draft_body"> &
   Partial<Pick<Brand, "draft_subject" | "draft_body">>;
 type UpdateOpts = { quiet?: boolean; activity?: string };
@@ -108,7 +109,7 @@ type DataContextValue = WorkspaceData & {
  */
 const keepAddresses = (kept: Creator, copies: (Creator | undefined)[]): TeamMember[] | undefined => {
   const team = [...(kept.team || [])];
-  const has = new Set([kept.contact_email, kept.secondary_email, ...team.map((t) => t.email)].map((e) => (e || "").trim().toLowerCase()).filter(Boolean));
+  const has = new Set([kept.contact_email, kept.secondary_email, ...pastEmailsOf(kept.past_emails).map((p) => p.email), ...team.map((t) => t.email)].map((e) => (e || "").trim().toLowerCase()).filter(Boolean));
   for (const copy of copies) {
     if (!copy) continue;
     for (const raw of [copy.contact_email, copy.secondary_email]) {
@@ -153,6 +154,7 @@ const upgradeWorkspace = (value: WorkspaceData, userId: string): WorkspaceData =
     country: c.country || "",
     secondary_email: c.secondary_email || "",
     secondary_email_label: c.secondary_email_label || "",
+    past_emails: pastEmailsOf(c.past_emails),
     priority: c.priority || "none",
     next_action_date: c.next_action_date || null,
   })),
@@ -686,6 +688,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       draft_body: value.draft_body || "",
       secondary_email: value.secondary_email || "",
       secondary_email_label: value.secondary_email_label || "",
+      past_emails: pastEmailsOf(value.past_emails),
       stars_engagement: value.stars_engagement || 0,
       rates: value.rates || { ...EMPTY_RATES },
       date_contacted: contactDateFor(value.pipeline_status, value.date_contacted),
@@ -717,6 +720,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       draft_body: value.draft_body || "",
       secondary_email: value.secondary_email || "",
       secondary_email_label: value.secondary_email_label || "",
+      past_emails: pastEmailsOf(value.past_emails),
       stars_engagement: value.stars_engagement || 0,
       rates: value.rates || { ...EMPTY_RATES },
       date_contacted: contactDateFor(value.pipeline_status, value.date_contacted),
@@ -877,7 +881,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       );
       // An address that only the duplicate had keeps counting for them: Gmail
       // matches mail by address, so it moves to their team instead of vanishing.
-      const finalCreators = creatorsWithHistory.map((item) => (item.id === keepId ? { ...item, team: keepAddresses(item, [kept, removed]) } : item));
+      // Earlier addresses of both stay earlier addresses (still theirs for Gmail, never written to).
+      const finalCreators = creatorsWithHistory.map((item) => (item.id === keepId ? { ...item, team: keepAddresses(item, [kept, removed]), past_emails: pastEmailsOf([...(item.past_emails || []), ...(kept?.past_emails || []), ...(removed?.past_emails || [])].filter((p) => p.email !== (item.contact_email || "").trim().toLowerCase())) } : item));
       const emailEvents = (current.emailEvents || []).filter((e) => !(e.entity_id === removeId && (current.emailEvents || []).some((k) => k.entity_id === keepId && k.gmail_id === e.gmail_id))).map((e) => (e.entity_id === removeId ? { ...e, entity_id: keepId } : e));
       return addActivity({ ...current, creators: finalCreators, campaigns, meetings, followups, activities, emailEvents }, `Merged ${removed?.name} into ${kept?.name}; emails, files and history moved over`, "creator", keepId);
     });

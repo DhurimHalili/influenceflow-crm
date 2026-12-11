@@ -1,6 +1,6 @@
 import { ArchiveRestore, Check, ClipboardPaste, ExternalLink, RotateCcw, UserCheck, Wand2 } from "lucide-react";
 import { nicheLabels } from "../lib/niches";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useData } from "../contexts/DataContext";
 import { useToast } from "../contexts/ToastContext";
@@ -141,9 +141,9 @@ function ClashNotice({ draft }: { draft: CreatorDraft }) {
 // Form UI: paste-anything box, essentials, socials, then folded sections.
 // ---------------------------------------------------------------------------
 
-type Props = { draft: CreatorDraft; setDraft: (draft: CreatorDraft) => void; mode: "add" | "edit" };
+type Props = { draft: CreatorDraft; setDraft: (draft: CreatorDraft) => void; mode: "add" | "edit"; emailNote?: ReactNode };
 
-export function CreatorFields({ draft, setDraft, mode }: Props) {
+export function CreatorFields({ draft, setDraft, mode, emailNote }: Props) {
   const data = useData();
   const { open, toggle } = useFolds("if.creator-form-open");
   // Your own niches first, then the CRM's list (the same names YouTube reads give).
@@ -307,6 +307,7 @@ export function CreatorFields({ draft, setDraft, mode }: Props) {
       <div className="cf-auto cf-niche-wrap"><label className="field-wrap cf-niche"><span className="field-label">Niche</span><input className="field" list="cf-niches" value={draft.niche} onChange={(event) => setDraft({ ...draft, niche: event.target.value })} placeholder="Tech, beauty, travel…" /><datalist id="cf-niches">{niches.map((n) => <option key={n} value={n} />)}</datalist></label><AutoHint field="niche" draft={draft} setDraft={setDraft} />{draft.youtube?.sub_niche && sameAuto("niche", draft.niche, draft.youtube.niche) && <span className="cf-subniche">Sub-niche: <b>{draft.youtube.sub_niche}</b></span>}</div>
       <div className="cf-auto"><CountryPicker value={draft.country} onChange={(country) => setDraft({ ...draft, country })} /><AutoHint field="country" draft={draft} setDraft={setDraft} /></div>
     </div>
+    {emailNote}
     <SecondaryEmailField email={draft.secondary_email} label={draft.secondary_email_label} onChange={(patch) => setDraft({ ...draft, ...patch })} />
 
     {mode === "add" && <ClashNotice draft={draft} />}
